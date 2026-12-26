@@ -1657,7 +1657,7 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
 }
 - (void)refreshWorkspaceTabBar{
  BOOL hidden=[self workspaceWantsHiddenTabBar];for(UIViewController *v in self.viewControllers)if([v isKindOfClass:TFWorkspaceSplit.class])[(TFWorkspaceSplit *)v updateReturnHomeButton:hidden&&v==self.selectedViewController];
- if(@available(iOS 18.0,*)){if(self.isTabBarHidden!=hidden)[self setTabBarHidden:hidden animated:NO];}
+ if(@available(iOS 18.0,*)){SEL getSel=NSSelectorFromString(@"isTabBarHidden");SEL setSel=NSSelectorFromString(@"setTabBarHidden:animated:");if([self respondsToSelector:getSel]&&[self respondsToSelector:setSel]){BOOL cur=((BOOL(*)(id,SEL))objc_msgSend)(self,getSel);if(cur!=hidden)((void(*)(id,SEL,BOOL,BOOL))objc_msgSend)(self,setSel,hidden,NO);}else self.tabBar.hidden=hidden;}
  else{if(self.legacyInsetOwner){UIEdgeInsets insets=self.legacyInsetOwner.additionalSafeAreaInsets;insets.bottom+=self.legacyInsetAdjustment;self.legacyInsetOwner.additionalSafeAreaInsets=insets;self.legacyInsetOwner=nil;self.legacyInsetAdjustment=0;}
  self.tabBar.hidden=hidden;if(hidden){UIViewController *owner=self.selectedViewController;CGFloat height=MAX(0,self.tabBar.bounds.size.height-self.view.safeAreaInsets.bottom);UIEdgeInsets insets=owner.additionalSafeAreaInsets;insets.bottom-=height;owner.additionalSafeAreaInsets=insets;self.legacyInsetOwner=owner;self.legacyInsetAdjustment=height;}}
 }
