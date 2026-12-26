@@ -469,6 +469,65 @@ static BOOL ChangeProjectFile(NSString *root,NSString *old,NSString *replacement
  if(!replacement)[fm removeItemAtPath:dest error:nil];MarkSaved(root);return YES;
 }
 
+
+// Rewrites a project-relative path equal to or inside old; nil when a
+// deleted folder (replacement nil) contained the path.
+static NSString *ProjectPathByRewritingPrefix(NSString *path, NSString *old, NSString *replacement){
+ if([path isEqual:old])return replacement;
+ NSString *prefix=[old stringByAppendingString:@"/"];
+ if([path hasPrefix:prefix])return replacement?[replacement stringByAppendingString:[path substringFromIndex:old.length]]:nil;
+ return path;
+}
+// Folder counterpart of ChangeProjectFile: the folder move and the
+// manifest prefix rewrite (sources/forcedIncludes/prefixHeader) are
+// committed together, with rollback on failure.
+static BOOL ChangeProjectFolder(NSString *root,NSString *old,NSString *replacement,NSError **error){TMCGitLease *lease __attribute__((objc_precise_lifetime))=[TMCGitLease tryWrite];if(!lease){if(error)*error=[NSError errorWithDomain:@"TweakForge.Git" code:2 userInfo:@{NSLocalizedDescriptionKey:@"(جيت) في العملية يرجى تعديل الملف في وقت لاحق"}];return NO;}
+ NSFileManager *fm=NSFileManager.defaultManager;NSString *source=Child(root,old),*dest=replacement?Child(root,replacement):nil;
+ NSString *reason=nil;NSDictionary *attributes=source?[fm attributesOfItemAtPath:source error:error]:nil;
+ if(![attributes[NSFileType] isEqual:NSFileTypeDirectory])reason=@"لقد تغير المجلد من فضلك أعيد فتح قائمة الملفات.";
+ else if(!dest)reason=@"المسار المستهدف الذي يتجاوز دليل المشروع.";
+ else if([replacement isEqual:old]||[replacement hasPrefix:[old stringByAppendingString:@"/"]])reason=@"لا يمكن نقل مجلد إلى نفسه أو إلى مجلد داخله.";
+ else if([fm fileExistsAtPath:dest])reason=@"نفس ملف الاسم موجود بالفعل، استخدام اسم آخر.";
+ if(reason){if(error)*error=[NSError errorWithDomain:@"TweakForge.Files" code:1 userInfo:@{NSLocalizedDescriptionKey:reason}];return NO;}
+ NSString *manifest=[root stringByAppendingPathComponent:@"MobileCompiler.json"];NSData *data=[NSData dataWithContentsOfFile:manifest];NSMutableDictionary *config=nil;BOOL changed=NO;
+ if(data){id value=[NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:error];if(![value isKindOfClass:NSDictionary.class]){if(error&&!*error)*error=[NSError errorWithDomain:@"TweakForge.Files" code:2 userInfo:@{NSLocalizedDescriptionKey:@"يرجى تعديل استمارة MobileCompiler.js ل JSON على."}];return NO;}config=value;
+  for(NSString *key in @[@"sources",@"forcedIncludes"]){if(![config[key] isKindOfClass:NSArray.class])continue;NSMutableArray *paths=[NSMutableArray new];for(id path in config[key]){NSString *next=[path isKindOfClass:NSString.class]?ProjectPathByRewritingPrefix(path,old,replacement):path;if(![next isEqual:path])changed=YES;[paths addObject:next];}config[key]=paths;}
+  NSString *prefix=config[@"prefixHeader"];
+  if([prefix isKindOfClass:NSString.class]){NSString *next=ProjectPathByRewritingPrefix(prefix,old,replacement);if(![next isEqual:prefix]){changed=YES;config[@"prefixHeader"]=next;}}
+ }
+ if(![fm moveItemAtPath:source toPath:dest error:error])return NO;
+ if(changed&&!JSONWrite(config,manifest,error)){[fm moveItemAtPath:dest toPath:source error:nil];return NO;}
+ MarkSaved(root);return YES;
+}
+
+@interface StudioMoveDestination : UITableViewController
+@property (nonatomic, copy) NSArray<NSString *> *destinations;
+@property (nonatomic, copy) void (^selection)(NSString *folder);
+@end
+@implementation StudioMoveDestination
+- (void)viewDidLoad{[super viewDidLoad];ApplyTheme(self);self.title=@"نقل إلى…";self.view.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section{return self.destinations.count;}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath{
+ UITableViewCell *cell=[tableView dequeueReusableCellWithIdentifier:@"destination"]?:[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"destination"];
+ NSString *folder=self.destinations[indexPath.row];
+ cell.textLabel.text=folder.length?folder:@"جذر المشروع";
+ cell.textLabel.semanticContentAttribute=folder.length?UISemanticContentAttributeForceLeftToRight:UISemanticContentAttributeForceRightToLeft;
+ cell.imageView.image=[UIImage systemImageNamed:@"folder"];
+ cell.accessoryType=UITableViewCellAccessoryNone;
+ return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath{
+ [tableView deselectRowAtIndexPath:indexPath animated:YES];
+ if(indexPath.row>=self.destinations.count)return;
+ NSString *folder=self.destinations[indexPath.row];
+ void (^selection)(NSString *)=self.selection;
+ [self.navigationController popViewControllerAnimated:YES];
+ id<UIViewControllerTransitionCoordinator> coordinator=self.navigationController.transitionCoordinator;
+ if(coordinator)[coordinator animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context){if(!context.isCancelled&&selection)selection(folder);}];
+ else if(selection)selection(folder);
+}
+@end
+
 @interface StudioFiles : UITableViewController <UISearchResultsUpdating,UISearchControllerDelegate,UIDocumentPickerDelegate>
 @property NSString *root;@property NSString *currentFolder; @property(copy) void (^selection)(NSString *); @property(copy) void (^changed)(NSString *,NSString *); @property BOOL readOnly; @property UILabel *fileTitle; @property NSLayoutConstraint *titleWidth; @property NSArray *files; @property NSArray *visibleFiles; @property NSDictionary *modificationDates; @property UISegmentedControl *sortControl; @property UISearchController *fileSearch; @property NSString *pendingFile; @property BOOL selectionMode; @property NSMutableSet<NSString *> *selectedFiles; @property UIBarButtonItem *addButton;
 @end
@@ -485,10 +544,11 @@ static BOOL ChangeProjectFile(NSString *root,NSString *old,NSString *replacement
  if(self.selectionMode){
   self.navigationItem.rightBarButtonItems=@[select];
   UIBarButtonItem *all=[[UIBarButtonItem alloc] initWithTitle:@"تحديد الكل" style:UIBarButtonItemStylePlain target:self action:@selector(selectAllFiles)];all.enabled=self.visibleFiles.count>0;
-  UIBarButtonItem *deleteAll=[[UIBarButtonItem alloc] initWithTitle:@"حذف الكل" style:UIBarButtonItemStylePlain target:self action:@selector(confirmDeleteAllFiles)];deleteAll.enabled=self.visibleFiles.count>0;deleteAll.tintColor=UIColor.secondaryLabelColor;
+  UIBarButtonItem *deleteAll=[[UIBarButtonItem alloc] initWithTitle:@"حذف الكل" style:UIBarButtonItemStylePlain target:self action:@selector(confirmDeleteAllFiles)];deleteAll.enabled=self.visibleFiles.count>0;deleteAll.tintColor=UIColor.systemRedColor;
   UIBarButtonItem *space=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
-  UIBarButtonItem *remove=[[UIBarButtonItem alloc] initWithTitle:[NSString stringWithFormat:@"حذف (%lu)",(unsigned long)self.selectedFiles.count] style:UIBarButtonItemStylePlain target:self action:@selector(confirmDeleteSelectedFiles)];remove.enabled=self.selectedFiles.count>0;remove.tintColor=UIColor.secondaryLabelColor;
-  self.toolbarItems=@[all,space,deleteAll,space,remove];
+  UIBarButtonItem *remove=[[UIBarButtonItem alloc] initWithTitle:[NSString stringWithFormat:@"حذف (%lu)",(unsigned long)self.selectedFiles.count] style:UIBarButtonItemStylePlain target:self action:@selector(confirmDeleteSelectedFiles)];remove.enabled=self.selectedFiles.count>0;remove.tintColor=UIColor.systemRedColor;
+  UIBarButtonItem *move=[[UIBarButtonItem alloc] initWithTitle:[NSString stringWithFormat:@"نقل (%lu)",(unsigned long)self.selectedFiles.count] style:UIBarButtonItemStylePlain target:self action:@selector(moveSelectedFiles)];move.enabled=self.selectedFiles.count>0;
+  self.toolbarItems=@[all,space,move,space,deleteAll,space,remove];
  }else{
   self.navigationItem.rightBarButtonItems=self.addButton?@[select,self.addButton]:@[select];
   self.toolbarItems=@[];
@@ -558,6 +618,93 @@ static BOOL ChangeProjectFile(NSString *root,NSString *old,NSString *replacement
  [a addAction:[UIAlertAction actionWithTitle:@"حذف الكل" style:UIAlertActionStyleDestructive handler:^(id action){[weak deleteFilesAtPaths:paths];}]];
  [self presentViewController:a animated:YES completion:nil];
 }
+
+- (NSArray<NSString *> *)moveDestinationsForPaths:(NSArray<NSString *> *)paths{
+ NSString *parent=self.currentFolder?:@"";
+ NSMutableArray<NSString *> *folders=[NSMutableArray array];
+ NSMutableArray<NSString *> *stack=[NSMutableArray arrayWithObject:@""];
+ NSFileManager *fm=NSFileManager.defaultManager;
+ while(stack.count){
+  NSString *folder=stack.lastObject;[stack removeLastObject];
+  NSString *directory=folder.length?[self.root stringByAppendingPathComponent:folder]:self.root;
+  for(NSString *name in [fm contentsOfDirectoryAtPath:directory error:nil]?:@[]){
+   // Hidden entries (including .git/.ipa-build) are not shown by this
+   // browser, and build output is not a destination.
+   if([name hasPrefix:@"."]||[name isEqualToString:@"Output"])continue;
+   NSString *relative=folder.length?[folder stringByAppendingPathComponent:name]:name;
+   NSString *full=[self.root stringByAppendingPathComponent:relative];
+   if([fm destinationOfSymbolicLinkAtPath:full error:nil])continue;
+   BOOL isDir=NO;
+   if(![fm fileExistsAtPath:full isDirectory:&isDir]||!isDir)continue;
+   BOOL insideSource=NO;
+   for(NSString *source in paths)if([relative isEqualToString:source]||[relative hasPrefix:[source stringByAppendingString:@"/"]])insideSource=YES;
+   if(insideSource)continue;
+   [stack addObject:relative];
+   if(![relative isEqualToString:parent])[folders addObject:relative];
+  }
+ }
+ [folders sortUsingSelector:@selector(localizedStandardCompare:)];
+ if(parent.length)[folders insertObject:@"" atIndex:0];
+ return folders;
+}
+- (void)presentMovePickerForPaths:(NSArray<NSString *> *)paths{
+ if(self.readOnly||!paths.count)return;
+ NSArray<NSString *> *destinations=[self moveDestinationsForPaths:paths];
+ if(!destinations.count){[self showFileAlert:@"لا توجد وجهة متاحة" message:@"لا يوجد مجلد آخر يمكن النقل إليه."];return;}
+ StudioMoveDestination *picker=[[StudioMoveDestination alloc] initWithStyle:UITableViewStyleInsetGrouped];
+ picker.destinations=destinations;
+ __weak typeof(self) weak=self;
+ picker.selection=^(NSString *folder){[weak movePaths:paths toFolder:folder];};
+ [self.navigationController pushViewController:picker animated:YES];
+}
+- (void)moveSelectedFiles{
+ if(!self.selectionMode||!self.selectedFiles.count)return;
+ [self presentMovePickerForPaths:[self.selectedFiles.allObjects sortedArrayUsingSelector:@selector(localizedStandardCompare:)]];
+}
+- (void)movePaths:(NSArray<NSString *> *)paths toFolder:(NSString *)folder{
+ if(self.readOnly)return;
+ NSString *destinationFolder=folder?:@"";
+ if([destinationFolder isEqualToString:self.currentFolder?:@""])return;
+ NSMutableArray<NSString *> *collisions=[NSMutableArray array];
+ NSMutableArray<NSString *> *invalid=[NSMutableArray array];
+ for(NSString *path in paths){
+  NSString *next=destinationFolder.length?[destinationFolder stringByAppendingPathComponent:path.lastPathComponent]:path.lastPathComponent;
+  NSString *source=Child(self.root,path);
+  if(!source||![NSFileManager.defaultManager fileExistsAtPath:source]||
+     [destinationFolder isEqualToString:path]||[destinationFolder hasPrefix:[path stringByAppendingString:@"/"]]||
+     [@[@"MobileCompiler.json",@"control"] containsObject:path])
+   [invalid addObject:path.lastPathComponent];
+  NSString *destination=Child(self.root,next);
+  if(destination&&[NSFileManager.defaultManager fileExistsAtPath:destination])[collisions addObject:path.lastPathComponent];
+ }
+ if(invalid.count){[self showFileAlert:@"تعذر النقل" message:@"لا يمكن نقل عنصر إلى نفسه أو إلى مجلد داخله، ولا يمكن نقل ملفي إعدادات المشروع الثابتين."];return;}
+ if(collisions.count){[self showFileAlert:@"موجود مسبقاً" message:[NSString stringWithFormat:@"يوجد عنصر بهذا الاسم في مجلد الوجهة:\n%@",[collisions componentsJoinedByString:@"\n"]]];return;}
+ NSMutableArray<NSString *> *failed=[NSMutableArray array];
+ for(NSString *path in paths){
+  NSString *next=destinationFolder.length?[destinationFolder stringByAppendingPathComponent:path.lastPathComponent]:path.lastPathComponent;
+  BOOL isDir=NO;
+  [NSFileManager.defaultManager fileExistsAtPath:Child(self.root,path) isDirectory:&isDir];
+  NSError *error=nil;
+  BOOL ok=isDir?ChangeProjectFolder(self.root,path,next,&error):ChangeProjectFile(self.root,path,next,&error);
+  if(ok){if(self.changed)self.changed(path,next);}
+  else [failed addObject:path.lastPathComponent];
+ }
+ self.selectionMode=NO;[self.selectedFiles removeAllObjects];
+ [self reloadFiles];
+ if(failed.count)[self showFileAlert:@"تعذر نقل بعض العناصر" message:[failed componentsJoinedByString:@"\n"]];
+}
+- (void)openEntryAtPath:(NSString *)path{
+ BOOL isDir=NO;
+ [NSFileManager.defaultManager fileExistsAtPath:[self.root stringByAppendingPathComponent:path] isDirectory:&isDir];
+ if(isDir){
+  StudioFiles *next=[StudioFiles new];
+  next.root=self.root;next.currentFolder=path;next.readOnly=self.readOnly;next.selection=self.selection;next.changed=self.changed;
+  [self.navigationController pushViewController:next animated:YES];
+  return;
+ }
+ if(self.fileSearch.active){self.pendingFile=path;self.fileSearch.active=NO;}
+ else [self finishSelection:path];
+}
 - (void)createEntryFolder:(BOOL)folder{UIAlertController *alert=[UIAlertController alertControllerWithTitle:folder?@"إنشاء مجلد":@"إنشاء ملف" message:@"اكتب الاسم داخل المجلد الحالي." preferredStyle:UIAlertControllerStyleAlert];[alert addTextFieldWithConfigurationHandler:^(UITextField *field){field.placeholder=folder?@"Sources":@"Tweak.x";field.autocapitalizationType=UITextAutocapitalizationTypeNone;}];__weak typeof(self) weakSelf=self;[alert addAction:[UIAlertAction actionWithTitle:@"إنشاء" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){NSString *name=[alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(![weakSelf validEntryName:name]){[weakSelf showFileAlert:@"اسم غير صالح" message:@"استخدم اسماً واحداً بلا / أو رموز ممنوعة."];return;}NSString *path=[[weakSelf currentDirectoryPath] stringByAppendingPathComponent:name];if([NSFileManager.defaultManager fileExistsAtPath:path]){[weakSelf showFileAlert:@"موجود مسبقاً" message:@"يوجد ملف أو مجلد بهذا الاسم."];return;}NSError *error=nil;BOOL ok=folder?[NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:NO attributes:nil error:&error]:[@"" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error];if(!ok)[weakSelf showFileAlert:@"تعذر الإنشاء" message:error.localizedDescription?:@""];[weakSelf reloadFiles];}]];[alert addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:alert animated:YES completion:nil];}
 - (void)createFile{ [self createEntryFolder:NO]; }
 - (void)createFolder{ [self createEntryFolder:YES]; }
@@ -578,8 +725,8 @@ static BOOL ChangeProjectFile(NSString *root,NSString *old,NSString *replacement
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath{UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];NSString *path=self.visibleFiles[indexPath.row];cell.textLabel.text=path.lastPathComponent;cell.textLabel.numberOfLines=1;cell.textLabel.lineBreakMode=NSLineBreakByTruncatingTail;cell.detailTextLabel.lineBreakMode=NSLineBreakByTruncatingTail;cell.accessibilityLabel=path;cell.textLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];cell.textLabel.textColor=FileColor(path);NSDate *modified=self.modificationDates[path];NSString *time=modified?SavedTimeLabel(modified,NSDate.date):@"غير معروف";NSString *type=path.pathExtension.length?path.pathExtension.uppercaseString:@"الثقة";NSString *folder=path.stringByDeletingLastPathComponent;cell.detailTextLabel.text=[NSString stringWithFormat:@"%@... modified to %@ %@",type,time,folder.length?folder:@"Project Root Director"];cell.detailTextLabel.font=[UIFont systemFontOfSize:10];cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;cell.imageView.image=[UIImage systemImageNamed:FileSymbol(path)];cell.imageView.tintColor=FileColor(path);cell.accessoryType=self.selectionMode?([self.selectedFiles containsObject:path]?UITableViewCellAccessoryCheckmark:UITableViewCellAccessoryNone):UITableViewCellAccessoryNone;return cell;}
 - (void)finishSelection:(NSString *)path{[self.navigationController popViewControllerAnimated:YES];if(self.selection)self.selection(path);}
 - (void)didDismissSearchController:(UISearchController *)search{if(self.pendingFile){NSString *path=self.pendingFile;self.pendingFile=nil;[self finishSelection:path];}}
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath{[tableView deselectRowAtIndexPath:indexPath animated:YES];NSString *path=self.visibleFiles[indexPath.row];if(self.selectionMode){if([self.selectedFiles containsObject:path])[self.selectedFiles removeObject:path];else[self.selectedFiles addObject:path];[self updateSelectionActions];[tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];return;}BOOL isDir=NO;[NSFileManager.defaultManager fileExistsAtPath:[self.root stringByAppendingPathComponent:path] isDirectory:&isDir];if(isDir){StudioFiles *next=[StudioFiles new];next.root=self.root;next.currentFolder=path;next.readOnly=self.readOnly;next.selection=self.selection;[self.navigationController pushViewController:next animated:YES];return;}if(self.fileSearch.active){self.pendingFile=path;self.fileSearch.active=NO;}else[self finishSelection:path];}
-- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point{if(self.selectionMode||indexPath.row>=self.visibleFiles.count)return nil;NSString *path=self.visibleFiles[indexPath.row];__weak typeof(self) weak=self;NSMutableArray *actions=[NSMutableArray arrayWithObject:[UIAction actionWithTitle:@"فتح" image:[UIImage systemImageNamed:@"doc.text"] identifier:nil handler:^(__unused UIAction *action){[weak finishSelection:path];}]];[actions addObject:[UIAction actionWithTitle:@"مشاركة" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(__unused UIAction *action){[weak shareFile:path];}]];if(!self.readOnly){[actions addObject:[UIAction actionWithTitle:@"إعادة تسمية" image:[UIImage systemImageNamed:@"pencil"] identifier:nil handler:^(__unused UIAction *action){[weak renameFile:path];}]];[actions addObject:[UIAction actionWithTitle:@"حذف" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(__unused UIAction *action){[weak deleteFile:path];}]];}return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested){return [UIMenu menuWithTitle:path.lastPathComponent children:actions];}];}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath{[tableView deselectRowAtIndexPath:indexPath animated:YES];NSString *path=self.visibleFiles[indexPath.row];if(self.selectionMode){if([self.selectedFiles containsObject:path])[self.selectedFiles removeObject:path];else[self.selectedFiles addObject:path];[self updateSelectionActions];[tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];return;}[self openEntryAtPath:path];}
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point{if(self.selectionMode||indexPath.row>=self.visibleFiles.count)return nil;NSString *path=self.visibleFiles[indexPath.row];__weak typeof(self) weak=self;NSMutableArray *actions=[NSMutableArray arrayWithObject:[UIAction actionWithTitle:@"فتح" image:[UIImage systemImageNamed:@"doc.text"] identifier:nil handler:^(__unused UIAction *action){[weak openEntryAtPath:path];}]];[actions addObject:[UIAction actionWithTitle:@"مشاركة" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(__unused UIAction *action){[weak shareFile:path];}]];if(!self.readOnly){[actions addObject:[UIAction actionWithTitle:@"إعادة تسمية" image:[UIImage systemImageNamed:@"pencil"] identifier:nil handler:^(__unused UIAction *action){[weak renameFile:path];}]];[actions addObject:[UIAction actionWithTitle:@"نقل إلى…" image:[UIImage systemImageNamed:@"folder"] identifier:nil handler:^(__unused UIAction *action){[weak presentMovePickerForPaths:@[path]];}]];[actions addObject:[UIAction actionWithTitle:@"حذف" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(__unused UIAction *action){[weak deleteFile:path];}]];}return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested){return [UIMenu menuWithTitle:path.lastPathComponent children:actions];}];}
 - (void)updateFileTitle{self.title=[NSString stringWithFormat:@"%@（%lu）",ProjectName(self.root),(unsigned long)self.files.count];self.fileTitle.text=self.title;self.fileTitle.accessibilityLabel=self.title;}
 - (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];self.titleWidth.constant=MAX(80,MIN(280,self.view.bounds.size.width-150));}
 - (void)fileChanged:(NSString *)old replacement:(NSString *)replacement{
@@ -592,12 +739,39 @@ static BOOL ChangeProjectFile(NSString *root,NSString *old,NSString *replacement
  UIActivityViewController *sheet=[[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:file]] applicationActivities:nil];sheet.popoverPresentationController.sourceView=self.view;sheet.popoverPresentationController.sourceRect=CGRectMake(CGRectGetMidX(self.view.bounds),CGRectGetMidY(self.view.bounds),1,1);[self presentViewController:sheet animated:YES completion:nil];
 }
 - (void)renameFile:(NSString *)path{
- if(self.readOnly)return;UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Rename File" message:@"وسيجري في وقت واحد استكمال مسار التكوين الواضح والتقديم المفتوح. يرجى التحقق من أسماء الملفات في الشفرة المصدرية تشمل كويتي و Makefile." preferredStyle:UIAlertControllerStyleAlert];
- [a addTextFieldWithConfigurationHandler:^(UITextField *field){field.text=path.lastPathComponent;field.accessibilityLabel=@"اسم الملف";field.autocapitalizationType=UITextAutocapitalizationTypeNone;field.autocorrectionType=UITextAutocorrectionTypeNo;}];
- [a addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];[a addAction:[UIAlertAction actionWithTitle:@"حفظ" style:UIAlertActionStyleDefault handler:^(id action){NSString *name=[a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(!NameOK(name)){Message(self,@"اسم خاطئ",@"من فضلك املأ اسم ملف واحد ولا تتضمن كلمة \"سيمبول\".");return;}NSString *next=[path.stringByDeletingLastPathComponent stringByAppendingPathComponent:name];if([next isEqual:path])return;NSError *error=nil;if(!ChangeProjectFile(self.root,path,next,&error)){Message(self,@"الاسم غير مكتمل",error.localizedDescription);return;}[self fileChanged:path replacement:next];}]];[self presentViewController:a animated:YES completion:nil];
+ if(self.readOnly)return;
+ BOOL isDir=NO;
+ [NSFileManager.defaultManager fileExistsAtPath:[self.root stringByAppendingPathComponent:path] isDirectory:&isDir];
+ UIAlertController *a=[UIAlertController alertControllerWithTitle:isDir?@"إعادة تسمية المجلد":@"إعادة تسمية الملف" message:isDir?@"سيُحدَّث مسار المجلد ومراجع ملفاته في إعدادات المشروع.":@"سيُحدَّث مسار الملف ومراجعه في إعدادات المشروع." preferredStyle:UIAlertControllerStyleAlert];
+ [a addTextFieldWithConfigurationHandler:^(UITextField *field){field.text=path.lastPathComponent;field.accessibilityLabel=isDir?@"اسم المجلد":@"اسم الملف";field.autocapitalizationType=UITextAutocapitalizationTypeNone;field.autocorrectionType=UITextAutocorrectionTypeNo;}];
+ [a addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];
+ [a addAction:[UIAlertAction actionWithTitle:@"حفظ" style:UIAlertActionStyleDefault handler:^(id action){
+  NSString *name=[a.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if(isDir?![self validEntryName:name]:!NameOK(name)){Message(self,@"اسم غير صالح",@"استخدم اسماً واحداً بلا / أو رموز ممنوعة.");return;}
+  NSString *next=[path.stringByDeletingLastPathComponent stringByAppendingPathComponent:name];
+  if([next isEqual:path])return;
+  NSError *error=nil;
+  BOOL ok=isDir?ChangeProjectFolder(self.root,path,next,&error):ChangeProjectFile(self.root,path,next,&error);
+  if(!ok){Message(self,@"تعذرت إعادة التسمية",error.localizedDescription);return;}
+  [self fileChanged:path replacement:next];
+ }]];
+ [self presentViewController:a animated:YES completion:nil];
 }
 - (void)deleteFile:(NSString *)path{
- if(self.readOnly)return;UIAlertController *a=[UIAlertController alertControllerWithTitle:@"Confirm Delete File؟" message:[NSString stringWithFormat:@"تحذف من البند الحالي%@(ب) وحذف الإشارة المرجعية للتشكيل التجميعي الصريح. هذا الإجراءغير قابلة للاسترداد.",path] preferredStyle:UIAlertControllerStyleAlert];[a addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];[a addAction:[UIAlertAction actionWithTitle:@"حذف" style:UIAlertActionStyleDefault handler:^(id action){NSError *error=nil;if(!ChangeProjectFile(self.root,path,nil,&error)){Message(self,@"تحذف ناقصة",error.localizedDescription);return;}[self fileChanged:path replacement:nil];}]];[self presentViewController:a animated:YES completion:nil];
+ if(self.readOnly)return;
+ BOOL isDir=NO;
+ [NSFileManager.defaultManager fileExistsAtPath:[self.root stringByAppendingPathComponent:path] isDirectory:&isDir];
+ UIAlertController *a=[UIAlertController alertControllerWithTitle:isDir?@"حذف المجلد؟":@"حذف الملف؟" message:isDir?[NSString stringWithFormat:@"سيُحذف المجلد «%@» وكل ما يحتويه نهائياً، وستُحذف مراجع ملفاته من إعدادات المشروع.",path]:[NSString stringWithFormat:@"سيُحذف الملف «%@» نهائياً، وستُحذف مراجعته من إعدادات المشروع.",path] preferredStyle:UIAlertControllerStyleAlert];
+ [a addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];
+ [a addAction:[UIAlertAction actionWithTitle:@"حذف" style:UIAlertActionStyleDestructive handler:^(id action){
+  // Folder delete reuses the multi-delete path: manifest purge,
+  // changed(path,nil) for open tabs, and reload.
+  if(isDir){[self deleteFilesAtPaths:@[path]];return;}
+  NSError *error=nil;
+  if(!ChangeProjectFile(self.root,path,nil,&error)){Message(self,@"تعذر حذف الملف",error.localizedDescription);return;}
+  [self fileChanged:path replacement:nil];
+ }]];
+ [self presentViewController:a animated:YES completion:nil];
 }
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)table trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)index{
  if(self.selectionMode||index.row>=self.visibleFiles.count)return nil;NSString *path=self.visibleFiles[index.row];__weak typeof(self) weak=self;
@@ -1018,8 +1192,25 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
 }
 - (void)home{if(![self save])return;[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(save) object:nil];if(self.busy){Message(self,@"البناء الجاري",@"يرجى الانتظار إلى رجوع في نهاية البناء الحالي لتجنب وقف سجل المنتج.");return;}[self persistWorkspace];[self.navigationController popToRootViewControllerAnimated:YES];}
 - (void)files{[self.proEditor resignEditor];if(![self save])return;StudioFiles *v=[[StudioFiles alloc] initWithStyle:UITableViewStyleInsetGrouped];v.root=self.root;v.readOnly=self.busy;__weak typeof(self) w=self;v.selection=^(NSString *p){[w openFile:p];};v.changed=^(NSString *old,NSString *replacement){
- StudioEditor *editor=w;if(!editor)return;NSUInteger index=[editor.opened indexOfObject:old];if(index!=NSNotFound){if(replacement)editor.opened[index]=replacement;else[editor.opened removeObjectAtIndex:index];}
- if([editor.filename isEqual:old]){if(replacement){editor.dirty=NO;editor.filename=nil;[editor removeProEditor];[editor openFile:replacement];}else{editor.dirty=NO;[editor showEmptyEditor];NSString *next=editor.opened.firstObject;if(!next&&[NSFileManager.defaultManager fileExistsAtPath:Child(editor.root,@"control")])next=@"control";if(next)[editor openFile:next];}}
+  StudioEditor *editor=w;if(!editor)return;
+  // old may be a folder: rewrite/remove every open tab inside it.
+  for(NSUInteger index=0;index<editor.opened.count;){
+   NSString *next=ProjectPathByRewritingPrefix(editor.opened[index],old,replacement);
+   if(!next){[editor.opened removeObjectAtIndex:index];continue;}
+   editor.opened[index]=next;index++;
+  }
+  for(NSString *key in editor.documentPositions.allKeys){
+   NSString *next=ProjectPathByRewritingPrefix(key,old,replacement);
+   if([next isEqual:key])continue;
+   id position=editor.documentPositions[key];
+   [editor.documentPositions removeObjectForKey:key];
+   if(next&&position)editor.documentPositions[next]=position;
+  }
+  NSString *current=editor.filename?ProjectPathByRewritingPrefix(editor.filename,old,replacement):nil;
+  if(editor.filename&&![current isEqual:editor.filename]){
+   if(current){editor.dirty=NO;editor.filename=nil;[editor removeProEditor];[editor openFile:current];}
+   else{editor.dirty=NO;[editor showEmptyEditor];NSString *next=editor.opened.firstObject;if(!next&&[NSFileManager.defaultManager fileExistsAtPath:Child(editor.root,@"control")])next=@"control";if(next)[editor openFile:next];}
+  }
  [editor updateTabs];[editor persistWorkspace];editor.title=ProjectName(editor.root);
  };[self.navigationController pushViewController:v animated:YES];}
 - (void)sourceControl{if(self.busy){Message(self,@"البناء الجاري",@"يرجى الانتظار حتى الانتهاء من البناء قبل تنفيذ عمليات غيت.");return;}[self.proEditor resignEditor];if(![self save])return;__weak typeof(self) weak=self;UIViewController *v=TMCGitController(self.root,^{StudioEditor *editor=weak;if(!editor)return;editor.diagnosticsStamp=nil;editor.cachedDiagnostics=nil;if(editor.editorVisible){if(editor.filename&&![NSFileManager.defaultManager fileExistsAtPath:Child(editor.root,editor.filename)])[editor showEmptyEditor];else[editor recheckDisk];editor.title=ProjectName(editor.root);}});[self.navigationController pushViewController:v animated:YES];}
@@ -1502,7 +1693,7 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
   self.navigationItem.rightBarButtonItems=@[select];
   UIBarButtonItem *all=[[UIBarButtonItem alloc] initWithTitle:@"تحديد الكل" style:UIBarButtonItemStylePlain target:self action:@selector(selectAllProjects)];all.enabled=self.visibleProjects.count>0;
   UIBarButtonItem *space=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
-  UIBarButtonItem *remove=[[UIBarButtonItem alloc] initWithTitle:[NSString stringWithFormat:@"تحذف%lu）",(unsigned long)self.selectedProjects.count] style:UIBarButtonItemStylePlain target:self action:@selector(deleteSelectedProjects)];remove.enabled=self.selectedProjects.count>0;remove.tintColor=UIColor.secondaryLabelColor;
+  UIBarButtonItem *remove=[[UIBarButtonItem alloc] initWithTitle:[NSString stringWithFormat:@"تحذف%lu）",(unsigned long)self.selectedProjects.count] style:UIBarButtonItemStylePlain target:self action:@selector(deleteSelectedProjects)];remove.enabled=self.selectedProjects.count>0;remove.tintColor=UIColor.systemRedColor;
   self.toolbarItems=@[all,space,remove];
  }else{
   UIBarButtonItem *recycle=[[UIBarButtonItem alloc] initWithTitle:@"المهملات" style:UIBarButtonItemStylePlain target:self action:@selector(showTrash)];

@@ -1199,7 +1199,7 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
         UIBarButtonItem *deleteAll = [[UIBarButtonItem alloc]
             initWithTitle:ZSIPLoc(@"حذف الكل", @"Delete All") style:UIBarButtonItemStylePlain
                    target:self action:@selector(confirmDeleteAllLibraries)];
-        deleteAll.tintColor = UIColor.secondaryLabelColor;
+        deleteAll.tintColor = UIColor.systemRedColor;
         UIBarButtonItem *space = [[UIBarButtonItem alloc]
             initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
         UIBarButtonItem *remove = [[UIBarButtonItem alloc]
@@ -1208,7 +1208,7 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
                     style:UIBarButtonItemStylePlain target:self
                    action:@selector(confirmDeleteSelectedLibraries)];
         remove.enabled = self.selectedLibraryPaths.count > 0;
-        remove.tintColor = UIColor.secondaryLabelColor;
+        remove.tintColor = UIColor.systemRedColor;
         self.toolbarItems = @[all, space, deleteAll, space, remove];
     } else {
         self.toolbarItems = @[];

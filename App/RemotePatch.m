@@ -117,6 +117,10 @@ static BOOL ZSRemotePatchCompilerFlag(NSString *flag) {
     return NO;
 }
 
+// A legacy single-argument "-rpath,@executable_path/..." patch flag
+// is accepted here but normalized to the native two-argument form
+// in +buildSettings; ld64.lld rejects the comma form, so it must
+// never reach the linker raw.
 static BOOL ZSRemotePatchLinkerFlag(NSString *flag) {
     if (!flag.length || flag.length > 160 || [flag containsString:@" "]) return NO;
     NSSet *exact = [NSSet setWithArray:@[@"-dead_strip", @"-no_dead_strip", @"-fixup_chains",
@@ -257,7 +261,20 @@ static BOOL ZSRemotePatchValidate(NSDictionary *patch, NSString **reason) {
                 id values = buildSettings[key];
                 if (!values) continue;
                 if (![values isKindOfClass:NSArray.class] || [values count] > 50) { *reason = key; return NO; }
-                for (id value in values) {
+                for (NSUInteger flagIndex = 0; flagIndex < [values count];
+                     flagIndex++) {
+                    id value = values[flagIndex];
+                    // Native two-argument "-rpath" PATH form: validate
+                    // the pair through the legacy single-argument rule.
+                    if ([key isEqual:@"linkerFlags"] &&
+                        [value isEqual:@"-rpath"] &&
+                        flagIndex + 1 < [values count] &&
+                        [values[flagIndex + 1] isKindOfClass:NSString.class] &&
+                        ZSRemotePatchLinkerFlag([@"-rpath,"
+                            stringByAppendingString:values[flagIndex + 1]])) {
+                        flagIndex++;
+                        continue;
+                    }
                     BOOL valid = [value isKindOfClass:NSString.class] &&
                         ([key isEqual:@"compilerFlags"] ? ZSRemotePatchCompilerFlag(value)
                                                         : ZSRemotePatchLinkerFlag(value));
@@ -696,7 +713,28 @@ static void ZSRemotePatchShowToast(NSString *text, BOOL spinning, float progress
     ZSRemotePatchLoadCached();
     id value;
     @synchronized (self) { value = ZSRemotePatchCurrent[@"settings"][@"build"]; }
-    return [value isKindOfClass:NSDictionary.class] ? value : @{};
+    if (![value isKindOfClass:NSDictionary.class]) return @{};
+    // Normalize legacy "-rpath,PATH" linker flags (including ones in
+    // an already-cached patch) to "-rpath" + PATH before any caller
+    // appends them to a linker command line.
+    id flags = value[@"linkerFlags"];
+    if (![flags isKindOfClass:NSArray.class]) return value;
+    NSMutableArray *normalized = [NSMutableArray array];
+    BOOL changed = NO;
+    for (id flag in flags) {
+        if ([flag isKindOfClass:NSString.class] &&
+            [flag hasPrefix:@"-rpath,"]) {
+            [normalized addObject:@"-rpath"];
+            [normalized addObject:[flag substringFromIndex:7]];
+            changed = YES;
+        } else {
+            [normalized addObject:flag];
+        }
+    }
+    if (!changed) return value;
+    NSMutableDictionary *copy = [value mutableCopy];
+    copy[@"linkerFlags"] = normalized;
+    return copy;
 }
 
 + (NSDictionary<NSString *, id> *)generatedPlistOverrides {

@@ -302,12 +302,21 @@ static NSArray<NSString *> *IPAProjectLinkArguments(
         @"@executable_path/../../Frameworks", @"/usr/lib/swift"]];
     for (NSUInteger i = 0; i < flags.count; i++) {
         NSString *flag = flags[i];
+        // ld64.lld does not understand the compiler-driver -Wl, form:
+        // normalize it to the native two-argument linker form here so
+        // every consumer (host and extensions) passes valid arguments.
         if ([flag hasPrefix:@"-Wl,-needed_framework,"] &&
             IPAValidLinkName([flag substringFromIndex:22])) {
-            [arguments addObject:flag];
+            [arguments addObjectsFromArray:@[@"-needed_framework",
+                [flag substringFromIndex:22]]];
         } else if ([flag hasPrefix:@"-Wl,-rpath,"] &&
                    [rpaths containsObject:[flag substringFromIndex:11]]) {
-            [arguments addObject:flag];
+            [arguments addObjectsFromArray:@[@"-rpath",
+                [flag substringFromIndex:11]]];
+        } else if ([flag isEqualToString:@"-rpath"] &&
+                   i + 1 < flags.count &&
+                   [rpaths containsObject:flags[i + 1]]) {
+            [arguments addObjectsFromArray:@[flag, flags[++i]]];
         } else if ([flag isEqualToString:@"-needed_framework"] &&
                    i + 1 < flags.count && IPAValidLinkName(flags[i + 1])) {
             [arguments addObjectsFromArray:@[flag, flags[++i]]];
@@ -322,12 +331,23 @@ static NSArray<NSString *> *IPAProjectLinkArguments(
             [arguments addObject:flag];
         } else {
             if (errorMessage) *errorMessage = [NSString stringWithFormat:
-                @"علم رابط غير مسموح في linkerFlags: %@ (المسموح: -Wl,-needed_framework,NAME و-needed_framework NAME و-weak_framework NAME و-framework NAME و-lNAME و-Wl,-rpath لمسارات معروفة).",
+                @"علم رابط غير مسموح في linkerFlags: %@ (المسموح: -Wl,-needed_framework,NAME و-needed_framework NAME و-weak_framework NAME و-framework NAME و-lNAME و-Wl,-rpath أو -rpath لمسارات معروفة).",
                 flag];
             return nil;
         }
     }
     return arguments;
+}
+// Final link errors carry the linker status and its captured output
+// (tail-capped; the full output is already in the build log) so a
+// silent-looking failure is diagnosable from the error alone.
+static NSString *IPALinkFailureDetail(int linkStatus, NSString *linkOutput) {
+    NSString *output = linkOutput ?: @"";
+    if (output.length > 6000)
+        output = [@"\u2026" stringByAppendingString:
+            [output substringFromIndex:output.length - 6000]];
+    return [NSString stringWithFormat:@" (linkStatus=%d)%@", linkStatus,
+        output.length ? [@"\n" stringByAppendingString:output] : @""];
 }
 static NSSet<NSString *> *IPAFrameworkNames(void) {
     return [NSSet setWithArray:@[
@@ -1975,7 +1995,7 @@ static BOOL IPABuildKeyboardExtension(NSString *projectPath, NSString *buildDir,
         if (linkOutput.length) log(linkOutput);
     }
     if (linkStatus != 0 || ![fm fileExistsAtPath:linkedPath]) {
-        *errorMessage = @"فشل ربط امتداد لوحة المفاتيح. تأكد من الكلاس الرئيسي ومن الإطارات المستخدمة في Keyboard. راجع سجل البناء.";
+        *errorMessage = [NSString stringWithFormat:@"فشل ربط امتداد لوحة المفاتيح. تأكد من الكلاس الرئيسي ومن الإطارات المستخدمة في Keyboard. راجع سجل البناء.%@", IPALinkFailureDetail(linkStatus, linkOutput)];
         return NO;
     }
     NSString *executablePath = [appexDir stringByAppendingPathComponent:executableName];
@@ -2625,11 +2645,16 @@ static BOOL IPAEmbedFrameworks(NSDictionary *embedded, NSString *appDir,
                                void (^log)(NSString *),
                                NSString **errorMessage) {
     NSArray<NSString *> *embedPaths = embedded[@"embedPaths"];
-    if (!embedPaths.count) return YES;
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *destinationDir = [appDir stringByAppendingPathComponent:@"Frameworks"];
+    // Frameworks may also arrive verbatim via Resources/Frameworks
+    // (dlopen-only frameworks kept out of the link); they land in
+    // app/Frameworks through the resource copy and still need the
+    // signature-space/permission fixup below.
+    if (!embedPaths.count &&
+        ![fm fileExistsAtPath:destinationDir]) return YES;
     NSError *error = nil;
-    if (![fm createDirectoryAtPath:destinationDir
+    if (embedPaths.count && ![fm createDirectoryAtPath:destinationDir
        withIntermediateDirectories:YES attributes:nil error:&error]) {
         if (errorMessage) *errorMessage = [NSString stringWithFormat:
             @"تعذر إنشاء مجلد Frameworks: %@", error.localizedDescription ?: @""];
@@ -2687,6 +2712,32 @@ static BOOL IPAEmbedFrameworks(NSDictionary *embedded, NSString *appDir,
              ofItemAtPath:binary error:nil];
         log([NSString stringWithFormat:@"ضُمّن داخل Frameworks: %@",
              source.lastPathComponent]);
+    }
+    // Fix up frameworks that arrived via Resources/Frameworks (not in
+    // embedPaths): reserve signer room and restore the executable
+    // bit, exactly like the embedded ones above, so dlopen-only
+    // frameworks copied verbatim still load after external signing.
+    NSMutableSet<NSString *> *embeddedNames = [NSMutableSet set];
+    for (NSString *source in embedPaths)
+        [embeddedNames addObject:source.lastPathComponent];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:destinationDir
+                                                   error:nil] ?: @[]) {
+        if (![name.pathExtension isEqualToString:@"framework"] ||
+            [embeddedNames containsObject:name]) continue;
+        NSString *binary = [[destinationDir
+            stringByAppendingPathComponent:name]
+            stringByAppendingPathComponent:
+                name.stringByDeletingPathExtension];
+        if (![fm fileExistsAtPath:binary]) continue;
+        NSString *reserveError = nil;
+        if (!IPAReserveCodeSignatureSpace(binary, &reserveError))
+            log([NSString stringWithFormat:
+                @"تنبيه: تعذر حجز مساحة توقيع في %@: %@",
+                name, reserveError ?: @""]);
+        [fm setAttributes:@{NSFilePosixPermissions: @0755}
+             ofItemAtPath:binary error:nil];
+        log([NSString stringWithFormat:
+            @"إطار من الموارد داخل Frameworks: %@", name]);
     }
     return YES;
 }
@@ -3384,8 +3435,8 @@ static BOOL IPABuildGenericExtensions(NSString *projectPath, NSString *buildDir,
         }
         if (linkStatus != 0 || ![fm fileExistsAtPath:linkedPath]) {
             if (errorMessage) *errorMessage = [NSString stringWithFormat:
-                @"فشل ربط الامتداد %@. تأكد من الكلاس الرئيسي ومن الإطارات. راجع سجل البناء.",
-                extensionName];
+                @"فشل ربط الامتداد %@. تأكد من الكلاس الرئيسي ومن الإطارات. راجع سجل البناء.%@",
+                extensionName, IPALinkFailureDetail(linkStatus, linkOutput)];
             return NO;
         }
         NSString *executablePath = [appexDir
@@ -4342,9 +4393,44 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         [linkArguments addObjectsFromArray:@[@"-F", embedded[@"stubDir"]]];
     [linkArguments addObjectsFromArray:@[@"-F",
         [projectPath stringByAppendingPathComponent:@"Frameworks"]]];
-    for (NSString *framework in embedded[@"frameworkNames"])
-        if (![allFrameworks containsObject:framework])
-            [linkArguments addObjectsFromArray:@[@"-framework", framework]];
+    // Host embedded-framework selection, mirroring the extension keys:
+    // IPAProject.json "linkEmbedded": false links no embedded
+    // framework into the host, and "embeddedFrameworks": "A,B"
+    // (present, even when empty) links only the named ones. Default
+    // keeps the old behaviour (every embedded framework links).
+    // Frameworks the host only dlopens (clang/lld/perl/ToolchainKit
+    // in the self-build) must be excluded: linking them makes lld
+    // parse their generated stubs (ToolchainKit alone is ~132k
+    // symbols) for no direct reference. Static/dylib link inputs
+    // below are unaffected and always link. The -F search paths
+    // above stay, so -needed_framework still resolves an excluded
+    // framework, and every embedded framework is still copied into
+    // the app by IPAEmbedFrameworks.
+    BOOL hostLinkEmbedded = YES;
+    id hostLinkEmbeddedValue = config[@"linkEmbedded"];
+    if ([hostLinkEmbeddedValue isKindOfClass:NSNumber.class])
+        hostLinkEmbedded = [hostLinkEmbeddedValue boolValue];
+    BOOL hasHostEmbeddedSelection = config[@"embeddedFrameworks"] != nil;
+    NSMutableSet<NSString *> *hostEmbeddedSelection = [NSMutableSet set];
+    if (hasHostEmbeddedSelection)
+        for (NSString *entry in IPAListValue(
+                 IPAConfigString(config, @"embeddedFrameworks", @"")))
+            [hostEmbeddedSelection addObject:entry.lowercaseString];
+    NSUInteger hostEmbeddedLinked = 0;
+    for (NSString *framework in embedded[@"frameworkNames"]) {
+        if ([allFrameworks containsObject:framework]) continue;
+        if (!hostLinkEmbedded) continue;
+        if (hasHostEmbeddedSelection &&
+            ![hostEmbeddedSelection containsObject:framework.lowercaseString])
+            continue;
+        [linkArguments addObjectsFromArray:@[@"-framework", framework]];
+        hostEmbeddedLinked++;
+    }
+    if (hasHostEmbeddedSelection || !hostLinkEmbedded)
+        log([NSString stringWithFormat:
+            @"إطارات مضمّنة مرتبطة بالمضيف: %lu من %lu.",
+            (unsigned long)hostEmbeddedLinked,
+            (unsigned long)[embedded[@"frameworkNames"] count]]);
     [linkArguments addObjectsFromArray:embedded[@"linkInputs"]];
     // IPAProject.json linkerFlags (allowlisted), e.g.
     // -Wl,-needed_framework,libLLVM for a framework that must load
@@ -4379,7 +4465,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         linkStatus = TMCRunCompilerTool(linkArguments, &linkOutput);
         if (linkOutput.length) log(linkOutput);
     }
-    if (linkStatus != 0 || ![fm fileExistsAtPath:linkedExecutablePath]) { *errorMessage = @"فشل ربط الملف التنفيذي. تأكد من وجود main ومن الإطارات والمكتبات. راجع سجل البناء."; [fm removeItemAtPath:finalIPA error:nil]; return NO; }
+    if (linkStatus != 0 || ![fm fileExistsAtPath:linkedExecutablePath]) { *errorMessage = [NSString stringWithFormat:@"فشل ربط الملف التنفيذي. تأكد من وجود main ومن الإطارات والمكتبات. راجع سجل البناء.%@", IPALinkFailureDetail(linkStatus, linkOutput)]; [fm removeItemAtPath:finalIPA error:nil]; return NO; }
     [fm removeItemAtPath:executablePath error:nil];
     if (![fm moveItemAtPath:linkedExecutablePath toPath:executablePath error:&error]) { *errorMessage = [NSString stringWithFormat:@"تعذر وضع الملف التنفيذي داخل الحزمة: %@", error.localizedDescription ?: @"خطأ غير معروف"]; [fm removeItemAtPath:finalIPA error:nil]; return NO; }
     NSString *executableError = nil;
@@ -4578,6 +4664,44 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
 }
 - (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView { return [scrollView viewWithTag:1]; }
 @end
+
+@interface IPAMoveDestinationViewController : UITableViewController
+@property (nonatomic, copy) NSArray<NSString *> *destinations;
+@property (nonatomic, copy) void (^selection)(NSString *folder);
+@end
+@implementation IPAMoveDestinationViewController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"نقل إلى…";
+    self.view.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+}
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.destinations.count; }
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"destination"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"destination"];
+    NSString *folder = self.destinations[indexPath.row];
+    cell.textLabel.text = folder.length ? folder : @"جذر المشروع";
+    cell.textLabel.semanticContentAttribute = folder.length ? UISemanticContentAttributeForceLeftToRight : UISemanticContentAttributeForceRightToLeft;
+    cell.imageView.image = [UIImage systemImageNamed:@"folder"];
+    cell.accessoryType = UITableViewCellAccessoryNone;
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (indexPath.row >= self.destinations.count) return;
+    NSString *folder = self.destinations[indexPath.row];
+    void (^selection)(NSString *) = self.selection;
+    [self.navigationController popViewControllerAnimated:YES];
+    id<UIViewControllerTransitionCoordinator> coordinator = self.navigationController.transitionCoordinator;
+    if (coordinator) {
+        [coordinator animateAlongsideTransition:nil completion:^(__unused id<UIViewControllerTransitionCoordinatorContext> context) {
+            if (!context.isCancelled && selection) selection(folder);
+        }];
+    } else if (selection) {
+        selection(folder);
+    }
+}
+@end
 @interface IPAFileListViewController : UITableViewController <UIDocumentPickerDelegate, PHPickerViewControllerDelegate>
 { NSArray<NSString *> *_files; BOOL _selectionMode; NSMutableSet<NSString *> *_selectedNames; UIBarButtonItem *_addButton; }
 @property (nonatomic, copy) NSString *projectPath;
@@ -4588,6 +4712,98 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
 - (NSString *)currentDirectoryPath{return self.currentFolder.length?[self.projectPath stringByAppendingPathComponent:self.currentFolder]:self.projectPath;}
 - (NSString *)pathForEntry:(NSString *)name{return [[self currentDirectoryPath] stringByAppendingPathComponent:name];}
 - (BOOL)validEntryName:(NSString *)name{return name.length&&![name containsString:@"/"]&&![name isEqualToString:@"."]&&![name isEqualToString:@".."]&&[name rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"\\:*?<>|"]].location==NSNotFound&&![name containsString:[NSString stringWithFormat:@"%c",34]];}
+
+- (NSArray<NSString *> *)moveDestinationsForNames:(NSArray<NSString *> *)names {
+    NSString *parent = self.currentFolder ?: @"";
+    NSMutableArray<NSString *> *sources = [NSMutableArray array];
+    for (NSString *name in names)
+        [sources addObject:parent.length ? [parent stringByAppendingPathComponent:name] : name];
+    NSMutableArray<NSString *> *folders = [NSMutableArray array];
+    NSMutableArray<NSString *> *stack = [NSMutableArray arrayWithObject:@""];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    while (stack.count) {
+        NSString *folder = stack.lastObject;
+        [stack removeLastObject];
+        NSString *directory = folder.length ? [self.projectPath stringByAppendingPathComponent:folder] : self.projectPath;
+        for (NSString *name in [fm contentsOfDirectoryAtPath:directory error:nil] ?: @[]) {
+            // Build output and version-control internals are not destinations,
+            // matching what reload hides in this browser.
+            if ([name hasPrefix:@".ipa-build"] || [name hasPrefix:@"Output"] || [name isEqualToString:@".git"]) continue;
+            NSString *relative = folder.length ? [folder stringByAppendingPathComponent:name] : name;
+            NSString *full = [self.projectPath stringByAppendingPathComponent:relative];
+            if ([fm destinationOfSymbolicLinkAtPath:full error:nil]) continue;
+            BOOL isDir = NO;
+            if (![fm fileExistsAtPath:full isDirectory:&isDir] || !isDir) continue;
+            BOOL insideSource = NO;
+            for (NSString *source in sources)
+                if ([relative isEqualToString:source] || [relative hasPrefix:[source stringByAppendingString:@"/"]]) insideSource = YES;
+            if (insideSource) continue;
+            [stack addObject:relative];
+            if (![relative isEqualToString:parent]) [folders addObject:relative];
+        }
+    }
+    [folders sortUsingSelector:@selector(localizedStandardCompare:)];
+    if (parent.length) [folders insertObject:@"" atIndex:0];
+    return folders;
+}
+- (void)presentMovePickerForNames:(NSArray<NSString *> *)names {
+    if (!names.count) return;
+    NSArray<NSString *> *destinations = [self moveDestinationsForNames:names];
+    if (!destinations.count) {
+        IPAShowAlert(self, @"لا توجد وجهة متاحة", @"لا يوجد مجلد آخر يمكن النقل إليه.");
+        return;
+    }
+    IPAMoveDestinationViewController *picker = [[IPAMoveDestinationViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    picker.destinations = destinations;
+    __weak typeof(self) weakSelf = self;
+    picker.selection = ^(NSString *folder) { [weakSelf moveEntriesNamed:names toFolder:folder]; };
+    [self.navigationController pushViewController:picker animated:YES];
+}
+- (void)moveSelectedEntries {
+    if (!_selectionMode || !_selectedNames.count) return;
+    [self presentMovePickerForNames:[_selectedNames.allObjects sortedArrayUsingSelector:@selector(localizedStandardCompare:)]];
+}
+- (void)moveEntriesNamed:(NSArray<NSString *> *)names toFolder:(NSString *)folder {
+    NSString *parent = self.currentFolder ?: @"";
+    NSString *destinationFolder = folder ?: @"";
+    if ([destinationFolder isEqualToString:parent]) return;
+    NSMutableArray<NSString *> *collisions = [NSMutableArray array];
+    NSMutableArray<NSString *> *invalid = [NSMutableArray array];
+    for (NSString *name in names) {
+        NSString *source = parent.length ? [parent stringByAppendingPathComponent:name] : name;
+        if ([destinationFolder isEqualToString:source] ||
+            [destinationFolder hasPrefix:[source stringByAppendingString:@"/"]] ||
+            ![NSFileManager.defaultManager fileExistsAtPath:[self pathForEntry:name]])
+            [invalid addObject:name];
+        NSString *destinationRelative = destinationFolder.length ? [destinationFolder stringByAppendingPathComponent:name] : name;
+        if ([NSFileManager.defaultManager fileExistsAtPath:[self.projectPath stringByAppendingPathComponent:destinationRelative]])
+            [collisions addObject:name];
+    }
+    if (invalid.count) {
+        IPAShowAlert(self, @"تعذر النقل", @"لا يمكن نقل عنصر إلى نفسه أو إلى مجلد داخله.");
+        return;
+    }
+    if (collisions.count) {
+        IPAShowAlert(self, @"موجود مسبقاً",
+                     [NSString stringWithFormat:@"يوجد عنصر بهذا الاسم في مجلد الوجهة:\n%@", [collisions componentsJoinedByString:@"\n"]]);
+        return;
+    }
+    NSMutableArray<NSString *> *failed = [NSMutableArray array];
+    for (NSString *name in names) {
+        NSString *destinationRelative = destinationFolder.length ? [destinationFolder stringByAppendingPathComponent:name] : name;
+        NSError *error = nil;
+        if (![NSFileManager.defaultManager moveItemAtPath:[self pathForEntry:name]
+                                                   toPath:[self.projectPath stringByAppendingPathComponent:destinationRelative]
+                                                    error:&error])
+            [failed addObject:name];
+    }
+    _selectionMode = NO;
+    [_selectedNames removeAllObjects];
+    [self updateSelectionActions];
+    [self reload];
+    if (failed.count)
+        IPAShowAlert(self, @"تعذر نقل بعض العناصر", [failed componentsJoinedByString:@"\n"]);
+}
 - (void)createEntryFolder:(BOOL)folder{UIAlertController *alert=[UIAlertController alertControllerWithTitle:folder?@"إنشاء مجلد":@"إنشاء ملف" message:@"اكتب الاسم داخل المجلد الحالي." preferredStyle:UIAlertControllerStyleAlert];[alert addTextFieldWithConfigurationHandler:^(UITextField *field){field.placeholder=folder?@"Sources":@"ViewController.m";field.autocapitalizationType=UITextAutocapitalizationTypeNone;}];__weak typeof(self) weakSelf=self;[alert addAction:[UIAlertAction actionWithTitle:@"إنشاء" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){NSString *name=[alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(![weakSelf validEntryName:name]){IPAShowAlert(weakSelf,@"اسم غير صالح",@"استخدم اسماً واحداً بلا / أو رموز ممنوعة.");return;}NSString *path=[weakSelf pathForEntry:name];if([NSFileManager.defaultManager fileExistsAtPath:path]){IPAShowAlert(weakSelf,@"موجود مسبقاً",@"يوجد ملف أو مجلد بهذا الاسم.");return;}NSError *error=nil;BOOL ok=folder?[NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:NO attributes:nil error:&error]:[@"" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error];if(!ok)IPAShowAlert(weakSelf,@"تعذر الإنشاء",error.localizedDescription?:@"");[weakSelf reload];}]];[alert addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:alert animated:YES completion:nil];}
 - (void)createFile{ [self createEntryFolder:NO]; }
 - (void)createFolder{ [self createEntryFolder:YES]; }
@@ -4820,14 +5036,18 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
         UIBarButtonItem *deleteAll = [[UIBarButtonItem alloc] initWithTitle:@"حذف الكل" style:UIBarButtonItemStylePlain
                                                                      target:self action:@selector(confirmDeleteAllEntries)];
         deleteAll.enabled = _files.count > 0;
-        deleteAll.tintColor = UIColor.secondaryLabelColor;
+        deleteAll.tintColor = UIColor.systemRedColor;
         UIBarButtonItem *space = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
+        UIBarButtonItem *move = [[UIBarButtonItem alloc]
+            initWithTitle:[NSString stringWithFormat:@"نقل (%lu)", (unsigned long)_selectedNames.count]
+                    style:UIBarButtonItemStylePlain target:self action:@selector(moveSelectedEntries)];
+        move.enabled = _selectedNames.count > 0;
         UIBarButtonItem *remove = [[UIBarButtonItem alloc]
             initWithTitle:[NSString stringWithFormat:@"حذف (%lu)", (unsigned long)_selectedNames.count]
                     style:UIBarButtonItemStylePlain target:self action:@selector(confirmDeleteSelectedEntries)];
         remove.enabled = _selectedNames.count > 0;
-        remove.tintColor = UIColor.secondaryLabelColor;
-        self.toolbarItems = @[all, space, deleteAll, space, remove];
+        remove.tintColor = UIColor.systemRedColor;
+        self.toolbarItems = @[all, space, move, space, deleteAll, space, remove];
     } else {
         self.navigationItem.rightBarButtonItems = _addButton ? @[select, _addButton] : @[select];
         self.toolbarItems = @[];
@@ -4960,8 +5180,7 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
             [alert addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];
             [alert addAction:[UIAlertAction actionWithTitle:@"حفظ" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *confirm) {
                 NSString *name = IPATrim(alert.textFields.firstObject.text ?: @"");
-                NSCharacterSet *invalid = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"].invertedSet;
-                if (!name.length || [name isEqual:@"."] || [name isEqual:@".."] || [name rangeOfCharacterFromSet:invalid].location != NSNotFound) {
+                if (![self validEntryName:name]) {
                     IPAShowAlert(self, @"اسم غير صالح", @"استخدم اسماً واحداً للملف من دون مسارات أو محارف خاصة.");
                     return;
                 }
@@ -4974,10 +5193,13 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
             }]];
             [self presentViewController:alert animated:YES completion:nil];
         }];
+        UIAction *move = [UIAction actionWithTitle:@"نقل إلى…" image:[UIImage systemImageNamed:@"folder"] identifier:nil handler:^(__unused UIAction *action) {
+            [self presentMovePickerForNames:@[relative]];
+        }];
         UIAction *remove = [UIAction actionWithTitle:@"حذف الملف" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(__unused UIAction *action) {
             [self confirmDeleteFileAtIndexPath:indexPath];
         }];
-        return [UIMenu menuWithTitle:relative children:@[open, share, rename, remove]];
+        return [UIMenu menuWithTitle:relative children:@[open, share, rename, move, remove]];
     }];
 }
 - (void)addFile {

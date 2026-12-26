@@ -9,6 +9,7 @@
 #import <mach-o/loader.h>
 #import <dlfcn.h>
 #import <pthread.h>
+#import <unistd.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "DebPackage.h"
 #import "PackageLinking.h"
@@ -64,6 +65,46 @@ static void *TMCIsolatedLLVMHandle(void) {
     });
     return handle;
 }
+// lld diagnostics capture: macho::link writes to llvm::outs()/errs(),
+// raw_fd_ostreams bound to fd 1/2, not to the ios_system streams or
+// the tmpfile TMCRunCompilerTool reads back. Redirect fd 1/2 onto
+// the capture file for the duration of the link, flush the LLVM
+// streams (outs() is buffered; errs() is not), then restore. The
+// flush entry is llvm::raw_ostream::flush() under the isolated
+// llvn rename, matching the outs/errs/macho symbols resolved below;
+// if it ever fails to resolve, unbuffered errs() still lands in the
+// capture. A raw_string_ostream would need constructing a C++
+// object (and std::string) from this .m file through guessed
+// mangled names/layout, which cannot be verified against the
+// packaged framework here and could crash the builder; fd capture
+// reads the same streams lld actually writes to.
+typedef struct {
+    int savedOut;
+    int savedErr;
+    void *llvmOut;
+    void *llvmErr;
+    void (*flush)(void *);
+} TMCLLDCapture;
+static void TMCRestoreLLDCapture(void *opaque) {
+    TMCLLDCapture *capture = opaque;
+    if (capture->flush) {
+        if (capture->llvmOut) capture->flush(capture->llvmOut);
+        if (capture->llvmErr && capture->llvmErr != capture->llvmOut)
+            capture->flush(capture->llvmErr);
+    }
+    fflush(stdout);
+    fflush(stderr);
+    if (capture->savedOut >= 0) {
+        dup2(capture->savedOut, STDOUT_FILENO);
+        close(capture->savedOut);
+        capture->savedOut = -1;
+    }
+    if (capture->savedErr >= 0) {
+        dup2(capture->savedErr, STDERR_FILENO);
+        close(capture->savedErr);
+        capture->savedErr = -1;
+    }
+}
 static void *invokeTool(void *opaque) {
     ToolInvocation *call = opaque;
     @autoreleasepool {
@@ -83,7 +124,24 @@ static void *invokeTool(void *opaque) {
             if (removeHandler) removeHandler();
         } else if (call->macho) {
             TMCLLVM14Argv arguments = {(const char *const *)call->argv, (size_t)call->argc};
+            TMCLLDCapture capture = {.savedOut = -1, .savedErr = -1,
+                .llvmOut = call->llvmOut, .llvmErr = call->llvmErr,
+                .flush = dlsym(TMCIsolatedLLVMHandle(),
+                               "_ZN4llvn11raw_ostream5flushEv")};
+            int captureFd = call->errors ? fileno(call->errors) : -1;
+            if (captureFd >= 0) {
+                fflush(call->errors);
+                if (call->log && call->log != call->errors) fflush(call->log);
+                capture.savedOut = dup(STDOUT_FILENO);
+                capture.savedErr = dup(STDERR_FILENO);
+                if (capture.savedOut >= 0) dup2(captureFd, STDOUT_FILENO);
+                if (capture.savedErr >= 0) dup2(captureFd, STDERR_FILENO);
+            }
+            // Cleanup handler so fd 1/2 are restored even if lld's
+            // fatal-error path exits this thread.
+            pthread_cleanup_push(TMCRestoreLLDCapture, &capture);
             call->status = call->macho(arguments, false, call->llvmOut, call->llvmErr) ? 0 : 1;
+            pthread_cleanup_pop(1);
         } else call->status = call->entry(call->argc, call->argv);
         pthread_cleanup_pop(1);
         fflush(call->log);
@@ -124,8 +182,17 @@ static int runToolOutput(NSArray<NSString *> *arguments, FILE *input, FILE *log,
     if (!call.entry) { fprintf(errors, "Missing compiler entry: %s\n", dlerror()); return 127; }
     call.argv = calloc(arguments.count + 1, sizeof(char *));
     for (NSUInteger i = 0; i < arguments.count; i++) call.argv[i] = strdup(arguments[i].UTF8String);
+    // The default iOS pthread stack is 512 KB; lld/clang recursion
+    // over very large inputs (self-build link) can exhaust it. Give
+    // the tool thread the same 64 MB stack as the build thread.
     pthread_t worker;
-    int creation = pthread_create(&worker, NULL, invokeTool, &call);
+    pthread_attr_t attributes;
+    pthread_attr_init(&attributes);
+    pthread_attr_setstacksize(&attributes, 64 * 1024 * 1024);
+    int creation = pthread_create(&worker, &attributes, invokeTool, &call);
+    pthread_attr_destroy(&attributes);
+    if (creation != 0)
+        creation = pthread_create(&worker, NULL, invokeTool, &call);
     if (creation == 0) pthread_join(worker, NULL);
     else call.status = creation;
     for (NSUInteger i = 0; i < arguments.count; i++) free(call.argv[i]);
@@ -139,7 +206,7 @@ int TMCRunCompilerTool(NSArray<NSString *> *arguments, NSString **output) {
     FILE *log = tmpfile();
     if (!log) return 127;
     int status = runToolOutput(arguments, NULL, log, log);
-    if (output) { fflush(log); fseek(log, 0, SEEK_END); long length = ftell(log); fseek(log, 0, SEEK_SET); NSMutableData *data = [NSMutableData dataWithLength:length > 0 ? length : 0]; if (length > 0) fread(data.mutableBytes, 1, length, log); *output = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @""; }
+    if (output) { fflush(log); fseek(log, 0, SEEK_END); long length = ftell(log); fseek(log, 0, SEEK_SET); NSMutableData *data = [NSMutableData dataWithLength:length > 0 ? length : 0]; if (length > 0) fread(data.mutableBytes, 1, length, log); *output = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding] ?: @""; }
     fclose(log); return status;
 }
 
