@@ -5884,7 +5884,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
 - (void)buildHeader {
     // Solid colors only: a tinted card whose width always
     // follows the table width (see layoutHeader), never a fixed frame.
-    _headerView = [UIView new];
+    _headerView = [UIView new]; _headerView.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     _headerView.backgroundColor = UIColor.clearColor;
     _headerCard = [UIView new];
     _headerCard.backgroundColor = [ZSTheme.accentColor colorWithAlphaComponent:0.12];
@@ -5946,9 +5946,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     // tableHeaderView re-enters layout and watchdog-kills scene creation.
     if (fabs(_headerView.frame.size.width - width) > 0.5 ||
         fabs(_headerView.frame.size.height - 264) > 0.5) {
-        _headerView.frame = CGRectMake(0, 0, width, 264);
-        if (self.tableView.tableHeaderView == _headerView)
-            self.tableView.tableHeaderView = _headerView;
+        _headerView.frame = CGRectMake(0, 0, width, 264); // frame only, never reassign
     }
 }
 - (void)refreshHeader {
@@ -5986,8 +5984,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     [self buildHeader];
     [self reload];
 }
-- (void)viewWillLayoutSubviews { [super viewWillLayoutSubviews]; [self layoutHeader]; }
-- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reload]; }
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self layoutHeader]; [self reload]; }
 - (void)reload {
     NSMutableArray *projects = [NSMutableArray array]; NSFileManager *fm = NSFileManager.defaultManager;
     NSString *latest = nil; NSDate *latestDate = nil;
