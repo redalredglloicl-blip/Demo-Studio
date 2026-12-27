@@ -42,8 +42,26 @@ static NSString *ZSKeychainGet(NSString *key) {
     return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
 }
 static NSString *ZSBase64URL(NSData *d) {
-    return [[[d base64EncodedStringWithOptions:0] stringByReplacingOccurrencesOfString:@"+" withString:@"-"]
-            stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    // RFC 7636 base64url WITHOUT padding. Keeping the trailing "=" made
+    // Google reject sign-in: "Code Challenge must be base64 encoded"
+    // (invalid_request 400) — the raw "=" also corrupts query/form parsing
+    // of code_challenge and code_verifier.
+    NSString *s = [[[d base64EncodedStringWithOptions:0]
+        stringByReplacingOccurrencesOfString:@"+" withString:@"-"]
+        stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+    while ([s hasSuffix:@"="]) s = [s substringToIndex:s.length - 1];
+    return s;
+}
+static NSString *ZSPercentEncode(NSString *s) {
+    // Strict RFC 3986 unreserved set only, so values containing : / = &
+    // (redirect_uri, scope, verifier) survive query and form encoding.
+    static NSCharacterSet *allowed;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        allowed = [NSCharacterSet characterSetWithCharactersInString:
+            @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+    });
+    return [s stringByAddingPercentEncodingWithAllowedCharacters:allowed];
 }
 static NSString *ZSRandomString(void) {
     uint8_t bytes[32]; SecRandomCopyBytes(kSecRandomDefault, sizeof(bytes), bytes);
@@ -52,8 +70,7 @@ static NSString *ZSRandomString(void) {
 static void ZSFormPOST(NSString *url, NSDictionary *params, void (^done)(NSDictionary *json, NSError *err)) {
     NSMutableArray *pairs = [NSMutableArray array];
     for (NSString *k in params)
-        [pairs addObject:[NSString stringWithFormat:@"%@=%@", k,
-            [params[k] stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet]]];
+        [pairs addObject:[NSString stringWithFormat:@"%@=%@", k, ZSPercentEncode(params[k])]];
     NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
     r.HTTPMethod = @"POST";
     r.HTTPBody = [[pairs componentsJoinedByString:@"&"] dataUsingEncoding:NSUTF8StringEncoding];
@@ -199,10 +216,9 @@ static BOOL ZSRestoreZip(NSData *zip) {
     NSString *url = [NSString stringWithFormat:
         @"https://accounts.google.com/o/oauth2/v2/auth?client_id=%@&redirect_uri=%@&response_type=code"
          "&scope=%@&code_challenge=%@&code_challenge_method=S256&access_type=offline&prompt=consent",
-        ZSClientID(), redirect,
-        [@"openid email profile https://www.googleapis.com/auth/drive.appdata"
-            stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet],
-        challenge];
+        ZSPercentEncode(ZSClientID()), ZSPercentEncode(redirect),
+        ZSPercentEncode(@"openid email profile https://www.googleapis.com/auth/drive.appdata"),
+        ZSPercentEncode(challenge)];
     __weak typeof(self) weak = self;
     self.session = [[ASWebAuthenticationSession alloc]
         initWithURL:[NSURL URLWithString:url] callbackURLScheme:ZSRedirectScheme()
