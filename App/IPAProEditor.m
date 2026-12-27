@@ -134,6 +134,21 @@
   @[@"'([^'\\\\]|\\\\.)*'",UIColor.systemGreenColor],
   @[@"//.*",UIColor.systemGrayColor],
   @[@"/\\*[\\s\\S]*?\\*/",UIColor.systemGrayColor]];
+ // Complete coverage pass (all languages): types, calls, properties,
+ // attributes, Logos directives, hex numbers; strings/comments last so
+ // they win over keywords inside them.
+ NSMutableArray *allRules=[rules mutableCopy];
+ [allRules addObjectsFromArray:@[
+  @[@"\\b[A-Z][A-Za-z0-9_]*\\b",UIColor.systemTealColor],
+  @[@"\\b[a-z_][A-Za-z0-9_]*(?=\\s*\\()",UIColor.systemBlueColor],
+  @[@"(?<=\\.)[A-Za-z_][A-Za-z0-9_]*",UIColor.systemIndigoColor],
+  @[@"@[A-Za-z_][A-Za-z0-9_]*",UIColor.systemPurpleColor],
+  @[@"%[a-zA-Z]+",UIColor.systemPinkColor],
+  @[@"\\b0[xX][0-9A-Fa-f]+\\b|\\b[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?[fFlLuU]*\\b",UIColor.systemOrangeColor],
+  @[@"\\b[A-Z][A-Z0-9_]{2,}\\b",UIColor.systemYellowColor],
+  @[@"@?\"([^\"\\\\]|\\\\.)*\"|`([^`\\\\]|\\\\.)*`|'([^'\\\\]|\\\\.)*'",UIColor.systemGreenColor],
+  @[@"//.*|/\\*[\\s\\S]*?\\*/",UIColor.systemGrayColor]]];
+ rules=allRules;
  static NSMutableDictionary *regexCache;static dispatch_once_t regexOnce;dispatch_once(&regexOnce,^{regexCache=[NSMutableDictionary dictionary];});
  for(NSArray *rule in rules){NSRegularExpression *regex=regexCache[rule[0]];if(!regex){regex=[NSRegularExpression regularExpressionWithPattern:rule[0] options:0 error:nil];if(regex)regexCache[rule[0]]=regex;}
   [regex enumerateMatchesInString:text options:0 range:visibleRange usingBlock:^(NSTextCheckingResult *result,NSMatchingFlags flags,BOOL *stop){[attr addAttribute:NSForegroundColorAttributeName value:rule[1] range:result.range];}];}

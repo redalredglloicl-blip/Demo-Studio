@@ -14,6 +14,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <JavaScriptCore/JavaScriptCore.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <QuartzCore/QuartzCore.h>
 #include <mach-o/loader.h>
 #include <mach/machine.h>
 #include <math.h>
@@ -5413,7 +5414,7 @@ static NSDictionary *IPAPendingMove;
       [self addSectionHeader:@"الأيقونة والملفات" stack:stack]; _iconPreview = [UIImageView new]; _iconPreview.contentMode = UIViewContentModeScaleAspectFit; [_iconPreview.heightAnchor constraintEqualToConstant:96].active = YES; [stack addArrangedSubview:_iconPreview]; [self refreshIconPreview];
     [self buttonWithTitle:@"ملفات المشروع" action:@selector(openFiles) stack:stack];
     [self buttonWithTitle:@"اختيار أيقونة من الاستوديو أو الملفات" action:@selector(chooseIconSource) stack:stack];
-    [self addSectionHeader:@"البناء والمشاركة" stack:stack]; _buildButton = [self buttonWithTitle:@"بناء IPA" action:@selector(buildIPA) stack:stack]; _buildButton.backgroundColor=UIColor.whiteColor; _buildButton.layer.borderColor=UIColor.whiteColor.CGColor; [_buildButton setTitleColor:UIColor.blackColor forState:UIControlStateNormal]; [_buildButton setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateDisabled]; [_buildButton.heightAnchor constraintEqualToConstant:52].active=YES;
+    [self addSectionHeader:@"البناء والمشاركة" stack:stack]; _buildButton = [self buttonWithTitle:@"بناء IPA" action:@selector(buildIPA) stack:stack]; _buildButton.backgroundColor=ZSTheme.accentColor; _buildButton.layer.borderColor=ZSTheme.accentColor.CGColor; [_buildButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; [_buildButton setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateDisabled];
     _buildProgress = [ZSBuildProgressView new]; _buildProgress.hidden = YES; [stack addArrangedSubview:_buildProgress];
     _shareButton = [self buttonWithTitle:@"مشاركة / تصدير IPA" action:@selector(shareIPA) stack:stack]; _shareButton.alpha=_shareButton.enabled?1:0.45; _shareButton.enabled = NO;
     UILabel *logLabel = [UILabel new]; logLabel.text = @"سجل البناء"; logLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]; logLabel.textColor=UIColor.labelColor; [stack addArrangedSubview:logLabel];
@@ -5878,15 +5879,142 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
 @end
 @interface IPAProjectListViewController : UITableViewController
 @end
-@implementation IPAProjectListViewController { NSArray<NSString *> *_projects; }
+@implementation IPAProjectListViewController {
+    NSArray<NSString *> *_projects;
+    UIView *_headerView; UIView *_headerCard; UILabel *_headerTitle; UILabel *_headerSubtitle;
+    UIButton *_createButton; UIButton *_openLatestButton; NSString *_latestProjectPath;
+}
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (UIButton *)headerButtonWithTitle:(NSString *)title symbol:(NSString *)symbol action:(SEL)action primary:(BOOL)primary {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *config = primary ? [UIButtonConfiguration filledButtonConfiguration]
+                                            : [UIButtonConfiguration tintedButtonConfiguration];
+    config.title = title;
+    config.image = [UIImage systemImageNamed:symbol];
+    config.imagePadding = 10;
+    config.cornerStyle = UIButtonConfigurationCornerStyleLarge;
+    config.contentInsets = NSDirectionalEdgeInsetsMake(14, 18, 14, 18);
+    config.baseBackgroundColor = primary ? ZSTheme.accentColor
+                                         : [ZSTheme.accentColor colorWithAlphaComponent:0.14];
+    config.baseForegroundColor = primary ? UIColor.whiteColor : ZSTheme.accentColor;
+    button.configuration = config;
+    button.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+- (void)buildHeader {
+    // Solid colors only: a tinted card whose width always
+    // follows the table width (see layoutHeader), never a fixed frame.
+    _headerView = [UIView new];
+    _headerView.backgroundColor = UIColor.clearColor;
+    _headerCard = [UIView new];
+    _headerCard.backgroundColor = [ZSTheme.accentColor colorWithAlphaComponent:0.12];
+    _headerCard.layer.cornerRadius = 20;
+    _headerCard.layer.borderWidth = 0.5;
+    _headerCard.layer.borderColor = [ZSTheme.accentColor colorWithAlphaComponent:0.35].CGColor;
+    _headerCard.clipsToBounds = YES;
+    _headerCard.translatesAutoresizingMaskIntoConstraints = NO;
+    [_headerView addSubview:_headerCard];
+
+    UIImageView *logo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"ZenithStudioLogo"]];
+    logo.contentMode = UIViewContentModeScaleAspectFit;
+    [logo.widthAnchor constraintEqualToConstant:56].active = YES;
+    [logo.heightAnchor constraintEqualToConstant:56].active = YES;
+    _headerTitle = [UILabel new];
+    _headerTitle.text = @"بناء IPA";
+    _headerTitle.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];
+    _headerTitle.textColor = UIColor.labelColor;
+    _headerSubtitle = [UILabel new];
+    _headerSubtitle.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    _headerSubtitle.textColor = UIColor.secondaryLabelColor;
+    _headerSubtitle.numberOfLines = 0;
+    UIStackView *titles = [[UIStackView alloc] initWithArrangedSubviews:@[_headerTitle, _headerSubtitle]];
+    titles.axis = UILayoutConstraintAxisVertical; titles.spacing = 2;
+    UIStackView *brandRow = [[UIStackView alloc] initWithArrangedSubviews:@[logo, titles]];
+    brandRow.axis = UILayoutConstraintAxisHorizontal;
+    brandRow.alignment = UIStackViewAlignmentCenter; brandRow.spacing = 12;
+    brandRow.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+
+    _createButton = [self headerButtonWithTitle:@"إنشاء مشروع" symbol:@"plus"
+                                         action:@selector(createProject) primary:YES];
+    _openLatestButton = [self headerButtonWithTitle:@"فتح أحدث مشروع" symbol:@"folder"
+                                             action:@selector(openLatestProject) primary:NO];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[brandRow, _createButton, _openLatestButton]];
+    stack.axis = UILayoutConstraintAxisVertical; stack.spacing = 12;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [_headerCard addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [_headerCard.topAnchor constraintEqualToAnchor:_headerView.topAnchor constant:12],
+        [_headerCard.leadingAnchor constraintEqualToAnchor:_headerView.leadingAnchor constant:16],
+        [_headerCard.trailingAnchor constraintEqualToAnchor:_headerView.trailingAnchor constant:-16],
+        [_headerCard.bottomAnchor constraintEqualToAnchor:_headerView.bottomAnchor constant:-12],
+        [stack.topAnchor constraintEqualToAnchor:_headerCard.topAnchor constant:16],
+        [stack.leadingAnchor constraintEqualToAnchor:_headerCard.leadingAnchor constant:16],
+        [stack.trailingAnchor constraintEqualToAnchor:_headerCard.trailingAnchor constant:-16],
+        [stack.bottomAnchor constraintEqualToAnchor:_headerCard.bottomAnchor constant:-16],
+    ]];
+    [self layoutHeader];
+    self.tableView.tableHeaderView = _headerView;
+}
+- (void)layoutHeader {
+    if (!_headerView) return;
+    CGFloat width = self.tableView.bounds.size.width;
+    if (width <= 0) width = self.view.bounds.size.width;
+    if (width <= 0) width = UIScreen.mainScreen.bounds.size.width;
+    // Width is dynamic; height comes from Auto Layout fitting, so rotation,
+    // split view and Dynamic Type all resize the header correctly.
+    _headerView.frame = CGRectMake(0, 0, width, _headerView.frame.size.height);
+    [_headerView setNeedsLayout];
+    [_headerView layoutIfNeeded];
+    CGFloat height = [_headerView systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
+                                withHorizontalFittingPriority:UILayoutPriorityRequired
+                                      verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;
+    if (fabs(_headerView.frame.size.height - height) > 0.5 ||
+        fabs(self.tableView.tableHeaderView.frame.size.width - width) > 0.5) {
+        _headerView.frame = CGRectMake(0, 0, width, height);
+        if (self.tableView.tableHeaderView == _headerView)
+            self.tableView.tableHeaderView = _headerView; // re-assign to apply new size
+    }
+}
+- (void)refreshHeader {
+    if (!_headerCard) return;
+    _headerCard.backgroundColor = [ZSTheme.accentColor colorWithAlphaComponent:0.12];
+    _headerCard.layer.borderColor = [ZSTheme.accentColor colorWithAlphaComponent:0.35].CGColor;
+    _headerTitle.textColor = UIColor.labelColor;
+    _headerSubtitle.textColor = UIColor.secondaryLabelColor;
+    _headerSubtitle.text = _projects.count
+        ? [NSString stringWithFormat:@"%lu مشروعاً", (unsigned long)_projects.count]
+        : @"لا توجد مشاريع بعد";
+    UIButtonConfiguration *create = [_createButton.configuration copy];
+    create.baseBackgroundColor = ZSTheme.accentColor;
+    create.baseForegroundColor = UIColor.whiteColor;
+    _createButton.configuration = create;
+    UIButtonConfiguration *open = [_openLatestButton.configuration copy];
+    open.baseBackgroundColor = [ZSTheme.accentColor colorWithAlphaComponent:0.14];
+    open.baseForegroundColor = ZSTheme.accentColor;
+    _openLatestButton.configuration = open;
+    _openLatestButton.enabled = _latestProjectPath != nil;
+    _openLatestButton.alpha = _openLatestButton.enabled ? 1.0 : 0.45;
+    self.navigationItem.rightBarButtonItem.tintColor = ZSTheme.accentColor;
+    [self layoutHeader];
+}
 - (void)viewDidLoad {
     [super viewDidLoad]; self.title = @"بناء IPA";
+    self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.tableView.separatorColor = UIColor.separatorColor;
+    self.tableView.rowHeight = 72;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(createProject)];
+    self.navigationItem.rightBarButtonItem.tintColor = ZSTheme.accentColor;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshHeader)
+                                               name:ZSThemeChangedNotification object:nil];
+    [self buildHeader];
     [self reload];
 }
+- (void)viewWillLayoutSubviews { [super viewWillLayoutSubviews]; [self layoutHeader]; }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reload]; }
 - (void)reload {
     NSMutableArray *projects = [NSMutableArray array]; NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *latest = nil; NSDate *latestDate = nil;
     for (NSString *name in [fm contentsOfDirectoryAtPath:IPAProjectsRoot() error:nil] ?: @[]) {
         NSString *path = [IPAProjectsRoot() stringByAppendingPathComponent:name]; BOOL isDir = NO;
         if (![fm fileExistsAtPath:path isDirectory:&isDir] || !isDir) continue;
@@ -5897,27 +6025,93 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
             continue;
         }
         [projects addObject:path];
+        NSDate *modified = [fm attributesOfItemAtPath:path error:nil][NSFileModificationDate];
+        if (modified && (!latestDate || [modified compare:latestDate] == NSOrderedDescending)) {
+            latestDate = modified; latest = path;
+        }
     }
-    [projects sortUsingSelector:@selector(compare:)]; _projects = projects; [self.tableView reloadData];
+    [projects sortUsingSelector:@selector(compare:)]; _projects = projects;
+    _latestProjectPath = latest;
+    [self refreshHeader];
+    [self.tableView reloadData];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return _projects.count ? @"المشاريع" : nil; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return _projects.count; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return MAX((NSInteger)_projects.count, 1); }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ipa"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ipa"];
+    cell.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    UIView *selected = [UIView new];
+    selected.backgroundColor = [ZSTheme.accentColor colorWithAlphaComponent:0.16];
+    cell.selectedBackgroundView = selected;
+    cell.textLabel.textColor = UIColor.labelColor;
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    cell.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    if (!_projects.count) {
+        cell.textLabel.text = @"لا توجد مشاريع بعد";
+        cell.detailTextLabel.text = @"أنشئ مشروعك الأول من الزر أعلاه";
+        cell.textLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+        cell.textLabel.textColor = UIColor.secondaryLabelColor;
+        cell.imageView.image = [UIImage systemImageNamed:@"folder.badge.plus"];
+        [ZSTheme styleIconView:cell.imageView color:ZSTheme.accentColor];
+        cell.accessoryType = UITableViewCellAccessoryNone;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
+    }
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     NSString *path = _projects[indexPath.row]; NSDictionary *config = IPAReadConfig(path);
     cell.textLabel.text = IPAConfigString(config, @"displayName", path.lastPathComponent);
     cell.detailTextLabel.text = IPAConfigString(config, @"bundleID", @"");
     cell.textLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-    cell.imageView.image = [ZSTheme avatarImageForName:cell.textLabel.text size:40];
+    cell.imageView.backgroundColor = UIColor.clearColor;
+    cell.imageView.contentMode = UIViewContentModeScaleAspectFit;
+    UIImage *projectIcon = nil;
+    for (NSString *iconRel in @[@"AppIcon.png", @"Resources/AppIcon.png", @"AppIcon.jpg", @"Resources/AppIcon.jpg"]) {
+        NSString *iconPath = [path stringByAppendingPathComponent:iconRel];
+        if ([NSFileManager.defaultManager fileExistsAtPath:iconPath]) {
+            projectIcon = [UIImage imageWithContentsOfFile:iconPath];
+            if (projectIcon) break;
+        }
+    }
+    if (projectIcon) {
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(40, 40)];
+        cell.imageView.image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0,0,40,40) cornerRadius:10] addClip];
+            [projectIcon drawInRect:CGRectMake(0,0,40,40)];
+        }];
+    } else {
+        cell.imageView.image = [ZSTheme avatarImageForName:cell.textLabel.text size:40];
+    }
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator; return cell;
 }
+- (void)pushProjectAtPath:(NSString *)path {
+    if (!path) return;
+    IPAProjectViewController *detail = [IPAProjectViewController new];
+    detail.projectPath = path;
+    if (UIAccessibilityIsReduceMotionEnabled() || !self.navigationController) {
+        [self.navigationController pushViewController:detail animated:YES];
+        return;
+    }
+    // Gentle fade (with the incoming view easing from a slight scale)
+    // instead of the stock slide, matching the tab fade in Studio.
+    CATransition *fade = [CATransition animation];
+    fade.type = kCATransitionFade;
+    fade.duration = 0.28;
+    fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [self.navigationController.view.layer addAnimation:fade forKey:@"IPAProjectOpenFade"];
+    detail.view.transform = CGAffineTransformMakeScale(0.98, 0.98);
+    [self.navigationController pushViewController:detail animated:NO];
+    [UIView animateWithDuration:0.28 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+        detail.view.transform = CGAffineTransformIdentity;
+    } completion:nil];
+}
+- (void)openLatestProject { [self pushProjectAtPath:_latestProjectPath]; }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    IPAProjectViewController *detail = [IPAProjectViewController new]; detail.projectPath = _projects[indexPath.row];
-    [self.navigationController pushViewController:detail animated:YES];
+    if (!_projects.count) return;
+    [self pushProjectAtPath:_projects[indexPath.row]];
 }
-- (void)openProjectAtPath:(NSString *)path { IPAProjectViewController *detail = [IPAProjectViewController new]; detail.projectPath = path; [self.navigationController pushViewController:detail animated:YES]; }
+- (void)openProjectAtPath:(NSString *)path { [self pushProjectAtPath:path]; }
 - (void)renameProjectAtPath:(NSString *)path {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"إعادة تسمية المشروع" message:nil preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field){field.text=path.lastPathComponent;}];
@@ -5961,13 +6155,14 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     [self presentViewController:sheet animated:YES completion:nil];
 }
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if(indexPath.row>=_projects.count)return nil;
     NSString *path=_projects[indexPath.row];__weak typeof(self) weakSelf=self;
     UIContextualAction *remove=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"حذف المشروع" handler:^(__unused UIContextualAction *action,__unused UIView *view,void(^completion)(BOOL)){completion(YES);[weakSelf deleteProjectAtPath:path];}];
     remove.backgroundColor=UIColor.systemRedColor;
     UIContextualAction *rename=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"إعادة تسمية المشروع" handler:^(__unused UIContextualAction *action,__unused UIView *view,void(^completion)(BOOL)){completion(YES);[weakSelf renameProjectAtPath:path];}];
     rename.backgroundColor=UIColor.systemGrayColor;
     UIContextualAction *github=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"GitHub" handler:^(__unused UIContextualAction *action,__unused UIView *view,void(^completion)(BOOL)){completion(YES);[weakSelf showGitHubActionsForProject:path];}];
-    github.backgroundColor=UIColor.secondaryLabelColor;
+    github.backgroundColor=ZSTheme.accentColor;
     UISwipeActionsConfiguration *configuration=[UISwipeActionsConfiguration configurationWithActions:@[remove,rename,github]];configuration.performsFirstActionWithFullSwipe=NO;return configuration;
 }
 - (UIContextMenuConfiguration *)tableView:(UITableView *)tableView contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point {

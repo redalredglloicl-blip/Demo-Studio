@@ -9,15 +9,34 @@ static NSString * const kMode = @"ZSAppearanceMode";
     if (rgba.count == 4) return [UIColor colorWithRed:[rgba[0] doubleValue] green:[rgba[1] doubleValue] blue:[rgba[2] doubleValue] alpha:[rgba[3] doubleValue]];
     return [UIColor colorWithRed:0.35 green:0.45 blue:1.0 alpha:1];
 }
++ (UIColor *)backgroundColor {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithRed:0x1c/255.0 green:0x1c/255.0 blue:0x1e/255.0 alpha:1]
+            : [UIColor colorWithRed:0xf2/255.0 green:0xf2/255.0 blue:0xf7/255.0 alpha:1];
+    }];
+}
++ (UIColor *)cardColor {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithRed:0x2c/255.0 green:0x2c/255.0 blue:0x2e/255.0 alpha:1]
+            : UIColor.whiteColor;
+    }];
+}
 + (void)setAccentColor:(UIColor *)color {
     CGFloat r=0,g=0,b=0,a=1; [color getRed:&r green:&g blue:&b alpha:&a];
     [NSUserDefaults.standardUserDefaults setObject:@[@(r),@(g),@(b),@(a)] forKey:kAccent];
     [self applyGlobally];
     [NSNotificationCenter.defaultCenter postNotificationName:ZSThemeChangedNotification object:nil];
 }
-+ (NSInteger)appearanceMode { return [NSUserDefaults.standardUserDefaults integerForKey:kMode]; }
++ (NSInteger)appearanceMode {
+    if ([NSUserDefaults.standardUserDefaults objectForKey:kMode]) return [NSUserDefaults.standardUserDefaults integerForKey:kMode];
+    NSInteger legacy = [NSUserDefaults.standardUserDefaults integerForKey:@"StudioTheme"];
+    return legacy == 1 ? 1 : (legacy == 2 ? 2 : 0);
+}
 + (void)setAppearanceMode:(NSInteger)mode {
     [NSUserDefaults.standardUserDefaults setInteger:mode forKey:kMode];
+    [NSUserDefaults.standardUserDefaults setInteger:mode forKey:@"StudioTheme"];
     [self applyGlobally];
     [NSNotificationCenter.defaultCenter postNotificationName:ZSThemeChangedNotification object:nil];
 }
@@ -34,6 +53,56 @@ static NSString * const kMode = @"ZSAppearanceMode";
     vc.navigationController.navigationBar.tintColor = [self accentColor];
     vc.tabBarController.tabBar.tintColor = [self accentColor];
 }
++ (void)applyToHierarchy:(UIViewController *)vc {
+    if (!vc) return;
+    vc.overrideUserInterfaceStyle = [self interfaceStyle];
+    if (vc.isViewLoaded) {
+        vc.view.tintColor = [self accentColor];
+        if ([vc isKindOfClass:UITableViewController.class])
+            ((UITableViewController *)vc).tableView.backgroundColor = [self backgroundColor];
+        else if (vc.view.backgroundColor == UIColor.systemBackgroundColor || !vc.view.backgroundColor)
+            vc.view.backgroundColor = [self backgroundColor];
+        [self tintSubviews:vc.view];
+    }
+    if ([vc isKindOfClass:UINavigationController.class]) {
+        UINavigationController *nav = (id)vc;
+        nav.navigationBar.tintColor = [self accentColor];
+        nav.toolbar.tintColor = [self accentColor];
+        for (UIViewController *child in nav.viewControllers) [self applyToHierarchy:child];
+    }
+    if ([vc isKindOfClass:UITabBarController.class]) {
+        UITabBarController *tabs = (id)vc;
+        tabs.tabBar.tintColor = [self accentColor];
+        tabs.tabBar.unselectedItemTintColor = UIColor.secondaryLabelColor;
+        for (UIViewController *child in tabs.viewControllers) [self applyToHierarchy:child];
+    }
+    for (UIViewController *child in vc.childViewControllers) [self applyToHierarchy:child];
+    if (vc.presentedViewController) [self applyToHierarchy:vc.presentedViewController];
+}
++ (void)tintSubviews:(UIView *)view {
+    for (UIView *sub in view.subviews) {
+        sub.tintColor = [self accentColor];
+        if ([sub isKindOfClass:UILabel.class]) {
+            UILabel *label = (id)sub;
+            // Color primary text with accent; keep secondary/tertiary hierarchy.
+            if ([label.textColor isEqual:UIColor.labelColor] || label.tag == 8201)
+                label.textColor = [self accentColor];
+        }
+        if ([sub isKindOfClass:UITableViewCell.class])
+            ((UITableViewCell *)sub).backgroundColor = [self cardColor];
+        if ([sub isKindOfClass:UIButton.class]) {
+            UIButton *button = (id)sub;
+            if (button.configuration && button.configuration.baseForegroundColor &&
+                ![button.configuration.baseForegroundColor isEqual:UIColor.whiteColor] &&
+                ![button.configuration.baseForegroundColor isEqual:UIColor.systemRedColor]) {
+                UIButtonConfiguration *c = [button.configuration copy];
+                c.baseForegroundColor = [self accentColor];
+                button.configuration = c;
+            }
+        }
+        [self tintSubviews:sub];
+    }
+}
 + (void)applyGlobally {
     dispatch_async(dispatch_get_main_queue(), ^{
         for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -41,9 +110,7 @@ static NSString * const kMode = @"ZSAppearanceMode";
             for (UIWindow *window in scene.windows) {
                 window.overrideUserInterfaceStyle = [self interfaceStyle];
                 window.tintColor = [self accentColor];
-                window.rootViewController.overrideUserInterfaceStyle = [self interfaceStyle];
-                if ([window.rootViewController isKindOfClass:UITabBarController.class])
-                    ((UITabBarController *)window.rootViewController).tabBar.tintColor = [self accentColor];
+                [self applyToHierarchy:window.rootViewController];
             }
         }
     });
@@ -74,24 +141,25 @@ static NSString * const kMode = @"ZSAppearanceMode";
     return [self accentColor];
 }
 + (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color {
-    imageView.tintColor = color;
-    imageView.backgroundColor = [color colorWithAlphaComponent:0.16];
-    imageView.layer.cornerRadius = 8;
+    // iOS Settings style: white glyph inside solid colored rounded tile.
+    imageView.tintColor = UIColor.whiteColor;
+    imageView.backgroundColor = color;
+    imageView.layer.cornerRadius = 7;
     imageView.clipsToBounds = YES;
     imageView.contentMode = UIViewContentModeCenter;
+    if (imageView.image) {
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold];
+        UIImage *configured = [imageView.image imageByApplyingSymbolConfiguration:config];
+        if (configured) imageView.image = [configured imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    }
+    [imageView.widthAnchor constraintEqualToConstant:30].active = YES;
+    [imageView.heightAnchor constraintEqualToConstant:30].active = YES;
 }
-+ (void)addGradientToView:(UIView *)view colors:(NSArray<UIColor *> *)colors {
++ (void)solidFillView:(UIView *)view colors:(NSArray<UIColor *> *)colors {
+    // No gradients (user order): solid accent-tinted fill only.
     for (CALayer *layer in [view.layer.sublayers copy])
-        if ([layer.name isEqual:@"ZSThemeGradient"]) [layer removeFromSuperlayer];
-    CAGradientLayer *gradient = [CAGradientLayer layer];
-    gradient.name = @"ZSThemeGradient";
-    gradient.frame = view.bounds;
-    NSMutableArray *cg = [NSMutableArray array];
-    for (UIColor *c in colors) [cg addObject:(id)c.CGColor];
-    gradient.colors = cg;
-    gradient.startPoint = CGPointMake(0, 0); gradient.endPoint = CGPointMake(1, 1);
-    gradient.cornerRadius = view.layer.cornerRadius;
-    [view.layer insertSublayer:gradient atIndex:0];
+        if ([layer.name isEqual:@"ZSSolidFill"]) [layer removeFromSuperlayer];
+    view.backgroundColor = colors.firstObject ?: [self accentColor];
 }
 + (UIImage *)avatarImageForName:(NSString *)name size:(CGFloat)size {
     UIColor *color = [self colorForKey:name ?: @""];
@@ -105,6 +173,19 @@ static NSString * const kMode = @"ZSAppearanceMode";
         CGSize textSize = [letter sizeWithAttributes:attrs];
         [letter drawAtPoint:CGPointMake((size-textSize.width)/2, (size-textSize.height)/2) withAttributes:attrs];
     }];
+}
++ (void)animateProjectOpenInNavigationController:(UINavigationController *)nav {
+    if (!nav || UIAccessibilityIsReduceMotionEnabled()) return;
+    CATransition *transition = [CATransition animation];
+    transition.duration = 0.38;
+    transition.type = kCATransitionFade;
+    transition.subtype = kCATransitionFromRight;
+    transition.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+    [nav.view.layer addAnimation:transition forKey:@"ZSProjectOpen"];
+    CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+    scale.fromValue = @0.97; scale.toValue = @1.0; scale.duration = 0.38;
+    scale.timingFunction = transition.timingFunction;
+    [nav.view.layer addAnimation:scale forKey:@"ZSProjectOpenScale"];
 }
 + (void)playCompletionFeedback {
     UINotificationFeedbackGenerator *gen = [UINotificationFeedbackGenerator new];

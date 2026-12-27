@@ -2859,7 +2859,7 @@ UIViewController *ZSStudioLanguageController(void){return [[ZSStudioLanguagePick
  double f=MIN(1,MAX(0,self.fraction));
  self.fillWidth.constant=self.track.bounds.size.width*f;
  [self.fill layoutIfNeeded];
- [ZSTheme addGradientToView:self.fill colors:@[ZSTheme.accentColor, UIColor.systemPurpleColor, UIColor.systemPinkColor]];
+ self.fill.backgroundColor=ZSTheme.accentColor;
 }
 - (NSString *)clock:(NSTimeInterval)seconds {
  long total=MAX(0,(long)llround(seconds));

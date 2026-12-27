@@ -1,4 +1,5 @@
 #import "IPATools.h"
+#import "ZSTheme.h"
 #import "../Vendor/libarchive-headers/archive.h"
 #import "../Vendor/libarchive-headers/archive_entry.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -1151,8 +1152,7 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
     [super viewDidLoad];
     self.title = ZSIPLoc(@"أدوات IPA", @"IPA Tools");
     self.view.backgroundColor = UIColor.systemBackgroundColor;
-    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    self.navigationController.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [ZSTheme applyToViewController:self];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 52;
     self.selectedLibraryPaths = [NSMutableSet set];

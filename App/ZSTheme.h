@@ -3,6 +3,8 @@ NS_ASSUME_NONNULL_BEGIN
 extern NSString * const ZSThemeChangedNotification;
 @interface ZSTheme : NSObject
 + (UIColor *)accentColor;
++ (UIColor *)backgroundColor;
++ (UIColor *)cardColor;
 + (void)setAccentColor:(UIColor *)color;
 + (NSInteger)appearanceMode; // 0 auto, 1 dark, 2 light
 + (void)setAppearanceMode:(NSInteger)mode;
@@ -12,9 +14,10 @@ extern NSString * const ZSThemeChangedNotification;
 + (UIColor *)colorForKey:(NSString *)key;
 + (UIColor *)colorForFileExtension:(NSString *)ext;
 + (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color;
-+ (void)addGradientToView:(UIView *)view colors:(NSArray<UIColor *> *)colors;
++ (void)solidFillView:(UIView *)view colors:(NSArray<UIColor *> *)colors;
 + (UIImage *)avatarImageForName:(NSString *)name size:(CGFloat)size;
 + (void)playCompletionFeedback;
++ (void)animateProjectOpenInNavigationController:(UINavigationController *)nav;
 @end
 UIViewController *ZSAppearanceController(void);
 NS_ASSUME_NONNULL_END
