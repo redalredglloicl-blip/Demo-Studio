@@ -1996,7 +1996,7 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
     cell.detailTextLabel.numberOfLines = 2;
     if (icon) {
         cell.imageView.image = [UIImage systemImageNamed:icon];
-        cell.imageView.tintColor = UIColor.labelColor;
+        [ZSTheme styleIconView:cell.imageView color:[ZSTheme colorForKey:icon]];
     }
     cell.accessoryType = accessory ? UITableViewCellAccessoryDisclosureIndicator : UITableViewCellAccessoryNone;
     cell.selectionStyle = accessory ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;

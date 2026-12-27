@@ -57,75 +57,29 @@ static NSString * const kMode = @"ZSAppearanceMode";
     vc.navigationController.overrideUserInterfaceStyle = style;
     vc.view.window.overrideUserInterfaceStyle = style;
     vc.view.tintColor = [self accentColor];
+    if ([vc isKindOfClass:UITableViewController.class]) ((UITableViewController *)vc).tableView.backgroundColor = [self backgroundColor];
+    else vc.view.backgroundColor = [self backgroundColor];
     vc.navigationController.navigationBar.tintColor = [self accentColor];
     vc.tabBarController.tabBar.tintColor = [self accentColor];
 }
-+ (void)applyToHierarchy:(UIViewController *)vc {
-    if (!vc) return;
-    vc.overrideUserInterfaceStyle = [self interfaceStyle];
-    if (vc.isViewLoaded) {
-        vc.view.tintColor = [self accentColor];
-        if ([vc isKindOfClass:UITableViewController.class])
-            ((UITableViewController *)vc).tableView.backgroundColor = [self backgroundColor];
-        else if (!vc.view.backgroundColor || vc.view.backgroundColor == UIColor.systemBackgroundColor ||
-                 vc.view.backgroundColor == UIColor.blackColor || vc.view.backgroundColor == UIColor.whiteColor)
-            vc.view.backgroundColor = [self backgroundColor];
-        [self tintSubviews:vc.view];
-    }
-    if ([vc isKindOfClass:UINavigationController.class]) {
-        UINavigationController *nav = (id)vc;
-        nav.navigationBar.tintColor = [self accentColor];
-        nav.toolbar.tintColor = [self accentColor];
-        for (UIViewController *child in nav.viewControllers) [self applyToHierarchy:child];
-    }
-    if ([vc isKindOfClass:UITabBarController.class]) {
-        UITabBarController *tabs = (id)vc;
-        tabs.tabBar.tintColor = [self accentColor];
-        tabs.tabBar.unselectedItemTintColor = UIColor.secondaryLabelColor;
-        for (UIViewController *child in tabs.viewControllers) [self applyToHierarchy:child];
-    }
-    for (UIViewController *child in vc.childViewControllers) [self applyToHierarchy:child];
-    if (vc.presentedViewController) [self applyToHierarchy:vc.presentedViewController];
-}
-+ (void)tintSubviews:(UIView *)view {
-    for (UIView *sub in view.subviews) {
-        sub.tintColor = [self accentColor];
-        if ([sub isKindOfClass:UILabel.class]) {
-            UILabel *label = (id)sub;
-            // Never paint body text with the accent: white/black accents
-            // made whole screens look blank. Only the brand title is tinted.
-            if (label.tag == 8201) label.textColor = [self accentColor];
-        }
-        if ([sub isKindOfClass:UITableViewCell.class])
-            ((UITableViewCell *)sub).backgroundColor = [self cardColor];
-        if ([sub isKindOfClass:UIButton.class]) {
-            UIButton *button = (id)sub;
-            if (button.configuration && button.configuration.baseForegroundColor &&
-                ![button.configuration.baseForegroundColor isEqual:UIColor.whiteColor] &&
-                ![button.configuration.baseForegroundColor isEqual:UIColor.systemRedColor]) {
-                UIButtonConfiguration *c = [button.configuration copy];
-                c.baseForegroundColor = [self accentColor];
-                button.configuration = c;
-            }
-        }
-        [self tintSubviews:sub];
-    }
-}
 + (void)applyGlobally {
-    static NSUInteger generation = 0;
-    NSUInteger mine = ++generation;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (mine != generation) return; // coalesce color-picker drag events
-        for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if (![scene isKindOfClass:UIWindowScene.class]) continue;
-            for (UIWindow *window in scene.windows) {
-                window.overrideUserInterfaceStyle = [self interfaceStyle];
-                window.backgroundColor = [self backgroundColor];
-                window.tintColor = [self accentColor];
-                [self applyToHierarchy:window.rootViewController];
-            }
-        }
+    // Live appearance switch, no restart, no blank screen: only the
+    // window trait + tint change. The old recursive walk repainted every
+    // subview/cell/button on each switch and left blank white/black
+    // screens until relaunch. Dynamic colors resolve per-trait by
+    // themselves, so nothing else needs touching.
+    static dispatch_once_t once; dispatch_once(&once, ^{
+        [UITableView appearance].backgroundColor = [self backgroundColor];
+        [UICollectionView appearance].backgroundColor = [self backgroundColor];
     });
+    for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in scene.windows) {
+            window.overrideUserInterfaceStyle = [self interfaceStyle];
+            window.backgroundColor = [self backgroundColor];
+            window.tintColor = [self accentColor];
+        }
+    }
 }
 + (NSArray<UIColor *> *)palette {
     static NSArray *p; static dispatch_once_t once; dispatch_once(&once, ^{
@@ -185,19 +139,29 @@ static NSString * const kMode = @"ZSAppearanceMode";
     return map[ext] ?: @"doc.fill";
 }
 + (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color {
-    // iOS Settings style: white glyph inside solid colored rounded tile.
+    [self styleIconView:imageView color:color size:36];
+}
++ (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color size:(CGFloat)size {
+    // iOS Settings style: white glyph in solid colored rounded square,
+    // exactly size x size everywhere (no stretched wide/tall tiles).
     imageView.tintColor = UIColor.whiteColor;
     imageView.backgroundColor = color;
-    imageView.layer.cornerRadius = 9;
+    imageView.layer.cornerRadius = size * 0.26;
+    imageView.layer.cornerCurve = kCACornerCurveContinuous;
     imageView.clipsToBounds = YES;
     imageView.contentMode = UIViewContentModeCenter;
-    if (imageView.image) {
-        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold];
+    if (imageView.image && imageView.image.isSymbolImage) {
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:size*0.52 weight:UIImageSymbolWeightSemibold];
         UIImage *configured = [imageView.image imageByApplyingSymbolConfiguration:config];
         if (configured) imageView.image = [configured imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     }
-    [imageView.widthAnchor constraintEqualToConstant:38].active = YES;
-    [imageView.heightAnchor constraintEqualToConstant:38].active = YES;
+    BOOL hasW = NO, hasH = NO;
+    for (NSLayoutConstraint *c in imageView.constraints) {
+        if (c.firstAttribute == NSLayoutAttributeWidth && c.secondItem == nil) { c.constant = size; hasW = YES; }
+        if (c.firstAttribute == NSLayoutAttributeHeight && c.secondItem == nil) { c.constant = size; hasH = YES; }
+    }
+    if (!hasW) [imageView.widthAnchor constraintEqualToConstant:size].active = YES;
+    if (!hasH) [imageView.heightAnchor constraintEqualToConstant:size].active = YES;
 }
 + (void)solidFillView:(UIView *)view colors:(NSArray<UIColor *> *)colors {
     // No gradients (user order): solid accent-tinted fill only.
@@ -242,14 +206,12 @@ static NSString * const kMode = @"ZSAppearanceMode";
 @end
 @implementation ZSAppearanceViewController
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.title = @"المظهر والألوان";
+    [super viewDidLoad]; self.title = @"المظهر والألوان"; self.tableView.backgroundColor = [ZSTheme backgroundColor];
     [ZSTheme applyToViewController:self];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 3 : 1; }
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return @[@"الوضع", @"لون التطبيق", @"معاينة"][s];
-}
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return nil; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     c.textLabel.font = [UIFont systemFontOfSize:17];

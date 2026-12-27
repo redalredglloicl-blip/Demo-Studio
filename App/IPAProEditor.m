@@ -81,6 +81,7 @@
 -(void)hideKeyboard{[self.view endEditing:YES];}
 -(void)symbolTapped:(UIButton *)sender{if(!sender.currentTitle.length)return;[self insertText:sender.currentTitle];[self.editor becomeFirstResponder];}
 -(void)applyFont{UIFont *font=[UIFont monospacedSystemFontOfSize:self.fontSize weight:UIFontWeightRegular];self.editor.font=font;self.gutter.font=font;[NSUserDefaults.standardUserDefaults setFloat:self.fontSize forKey:@"IPAEditorFontSize"];}
+-(void)traitCollectionDidChange:(UITraitCollection *)p{[super traitCollectionDidChange:p];[self highlight];}
 -(void)refreshAll{[self highlight];[self updateGutter];[self updateStatus];}
 -(void)updateGutter{NSString *text=self.editor.text?:@"";NSUInteger lines=1;for(NSUInteger i=0;i<text.length;i++)if([text characterAtIndex:i]=='\n')lines++;
  static NSUInteger lastLines;if(lines!=lastLines){lastLines=lines;NSMutableString *numbers=[NSMutableString stringWithCapacity:lines*4];for(NSUInteger i=1;i<=lines;i++)[numbers appendFormat:@"%lu\n",(unsigned long)i];self.gutter.text=numbers;self.gutter.font=self.editor.font;}
@@ -96,7 +97,7 @@
   NSUInteger to=MIN(text.length,NSMaxRange(charRange)+4000);
   visibleRange=NSMakeRange(from,to-from);}NSRange sel=self.editor.selectedRange;CGPoint offset=self.editor.contentOffset;
  NSMutableAttributedString *attr=[[NSMutableAttributedString alloc] initWithString:text attributes:@{NSFontAttributeName:self.editor.font?:[UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular],NSForegroundColorAttributeName:UIColor.labelColor}];
- NSString *language=self.filePath.pathExtension.lowercaseString;
+ NSString *language=self.filePath.pathExtension.lowercaseString; if([@[@"xm",@"x",@"l"] containsObject:language])language=@"m";
  NSArray *rules=nil;
  if([@[@"swift"] containsObject:language])rules=@[
   @[@"\\b(import|let|var|func|class|struct|enum|protocol|extension|if|else|for|in|while|switch|case|guard|return|throw|try|catch|defer|self|Self|static|final|public|private|internal|async|await|true|false|nil)\\b",UIColor.systemPurpleColor],

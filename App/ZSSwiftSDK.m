@@ -1306,7 +1306,7 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Swift SDK";
-    self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.view.backgroundColor = ZSTheme.backgroundColor;
     UIScrollView *scroll = [UIScrollView new];
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:scroll];

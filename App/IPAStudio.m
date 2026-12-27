@@ -5139,7 +5139,7 @@ static NSDictionary *IPAPendingMove;
     cell.textLabel.font = [UIFont systemFontOfSize:17];
     BOOL isDir = NO; [NSFileManager.defaultManager fileExistsAtPath:[self pathForEntry:_files[indexPath.row]] isDirectory:&isDir];
     cell.imageView.image = [UIImage systemImageNamed:[ZSTheme symbolForFileName:_files[indexPath.row] isDirectory:isDir]];
-    [ZSTheme styleIconView:cell.imageView color:isDir ? UIColor.systemYellowColor : [ZSTheme colorForFileExtension:_files[indexPath.row].pathExtension]];
+    [ZSTheme styleIconView:cell.imageView color:isDir ? UIColor.systemYellowColor : [ZSTheme colorForFileExtension:_files[indexPath.row].pathExtension] size:30];
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -5363,7 +5363,7 @@ static NSDictionary *IPAPendingMove;
     [button.heightAnchor constraintEqualToConstant:44].active = YES; [stack addArrangedSubview:button]; return button;
 }
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.title = @"إعدادات IPA"; self.view.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    [super viewDidLoad]; self.title = @"إعدادات IPA"; self.view.backgroundColor = ZSTheme.backgroundColor;
     __weak typeof(self) weakSelf = self;
     _githubActiveObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) { __strong typeof(weakSelf) strongSelf=weakSelf; if (strongSelf) [strongSelf resumeGitHubDeviceFlow]; }];
     NSDictionary *config = IPAReadConfig(self.projectPath);
@@ -5390,7 +5390,7 @@ static NSDictionary *IPAPendingMove;
         @"minimumIOS": _minimumField.text ?: @"", @"frameworks": _frameworksField.text ?: @"",
         @"libraries": _librariesField.text ?: @"",
     };
-      [self addSectionHeader:@"الأيقونة والملفات" stack:stack]; _iconPreview = [UIImageView new]; _iconPreview.contentMode = UIViewContentModeScaleAspectFill; _iconPreview.clipsToBounds = YES; _iconPreview.layer.cornerRadius = 22; _iconPreview.layer.cornerCurve = kCACornerCurveContinuous; _iconPreview.layer.borderWidth = 0.5; _iconPreview.layer.borderColor = UIColor.separatorColor.CGColor; [_iconPreview.heightAnchor constraintEqualToConstant:96].active = YES; [_iconPreview.widthAnchor constraintEqualToConstant:96].active = YES; [stack addArrangedSubview:_iconPreview]; [self refreshIconPreview];
+      [self addSectionHeader:@"الأيقونة والملفات" stack:stack]; _iconPreview = [UIImageView new]; _iconPreview.contentMode = UIViewContentModeScaleAspectFill; _iconPreview.clipsToBounds = YES; _iconPreview.layer.cornerRadius = 22; _iconPreview.layer.cornerCurve = kCACornerCurveContinuous; _iconPreview.layer.borderWidth = 0.5; _iconPreview.layer.borderColor = UIColor.separatorColor.CGColor; [_iconPreview.heightAnchor constraintEqualToConstant:96].active = YES; [_iconPreview.widthAnchor constraintEqualToConstant:96].active = YES; UIView *iconWrap = [UIView new]; _iconPreview.translatesAutoresizingMaskIntoConstraints = NO; [iconWrap addSubview:_iconPreview]; [NSLayoutConstraint activateConstraints:@[[_iconPreview.centerXAnchor constraintEqualToAnchor:iconWrap.centerXAnchor],[_iconPreview.topAnchor constraintEqualToAnchor:iconWrap.topAnchor],[_iconPreview.bottomAnchor constraintEqualToAnchor:iconWrap.bottomAnchor]]]; [stack addArrangedSubview:iconWrap]; [self refreshIconPreview];
     [self buttonWithTitle:@"ملفات المشروع" action:@selector(openFiles) stack:stack];
     [self buttonWithTitle:@"اختيار أيقونة من الاستوديو أو الملفات" action:@selector(chooseIconSource) stack:stack];
     [self addSectionHeader:@"البناء والمشاركة" stack:stack]; _buildButton = [self buttonWithTitle:@"بناء IPA" action:@selector(buildIPA) stack:stack]; _buildButton.backgroundColor=ZSTheme.accentColor; _buildButton.layer.borderColor=ZSTheme.accentColor.CGColor; [_buildButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; [_buildButton setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateDisabled];
@@ -5895,8 +5895,8 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     _headerCard.translatesAutoresizingMaskIntoConstraints = NO;
     [_headerView addSubview:_headerCard];
 
-    UIImageView *logo = [[UIImageView alloc] initWithImage:[UIImage imageNamed:@"ZenithStudioLogo"]];
-    logo.contentMode = UIViewContentModeScaleAspectFit;
+    UIImageView *logo = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"app.badge.fill"]];
+    [ZSTheme styleIconView:logo color:UIColor.systemBlueColor size:56];
     [logo.widthAnchor constraintEqualToConstant:56].active = YES;
     [logo.heightAnchor constraintEqualToConstant:56].active = YES;
     _headerTitle = [UILabel new];
