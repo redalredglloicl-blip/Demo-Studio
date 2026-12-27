@@ -1,4 +1,5 @@
 #import "IPAStudio.h"
+#import "ZSTheme.h"
 #import "ArchiveImport.h"
 #import "SDKResources.h"
 #import "GitHubRepositories.h"
@@ -348,88 +349,6 @@ static NSString *IPALinkFailureDetail(int linkStatus, NSString *linkOutput) {
             [output substringFromIndex:output.length - 6000]];
     return [NSString stringWithFormat:@" (linkStatus=%d)%@", linkStatus,
         output.length ? [@"\n" stringByAppendingString:output] : @""];
-}
-// Swift autolink stubs (build 81): a Swift object carries LC_LINKER_OPTION
-// autolink directives for -framework UIUtilities (from the UIKit overlay)
-// and -lswiftCompatibility56/-lswiftCompatibilityPacks (runtime
-// back-deployment). The downloaded SDK index ships UIUtilities headers
-// only (no .tbd) and no compatibility archives at all (they live in the
-// Xcode toolchain, which is never redistributed), so the mixed-host lld
-// link failed with "framework/library not found" even though no direct
-// symbol is needed beyond the __swift_FORCE_LOAD markers. Generate link
-// stubs in the build directory: a UIUtilities .tbd pointing at the real
-// SubFrameworks install name, and tiny static archives defining only the
-// FORCE_LOAD symbols (no load command, no fake runtime code; the Swift
-// runtime itself resolves from /usr/lib/swift on device).
-static BOOL IPAWriteArArchive(NSString *path, NSString *memberName, NSData *object) {
-    NSMutableData *archive = [NSMutableData dataWithBytes:"!<arch>\n" length:8];
-    NSString *name = [memberName stringByAppendingString:@"/"];
-    NSMutableString *header = [NSMutableString stringWithFormat:
-        @"%-16s%-12s%-6s%-6s%-8s%-10lu`\n",
-        name.UTF8String, "0", "0", "0", "100644",
-        (unsigned long)object.length];
-    if (header.length != 60) return NO;
-    [archive appendData:[header dataUsingEncoding:NSASCIIStringEncoding]];
-    [archive appendData:object];
-    if (object.length % 2) [archive appendBytes:"\n" length:1];
-    return [archive writeToFile:path atomically:YES];
-}
-static NSString *IPASwiftAutolinkStubDir(NSString *buildDir, NSString *minimum) {
-    NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *dir = [buildDir stringByAppendingPathComponent:@"SwiftAutolinkStubs"];
-    NSString *frameworkDir = [dir stringByAppendingPathComponent:@"UIUtilities.framework"];
-    [fm createDirectoryAtPath:frameworkDir withIntermediateDirectories:YES
-                   attributes:nil error:nil];
-    NSString *tbd =
-        @"--- !tapi-tbd-v3\n"
-        @"archs: [ arm64, arm64e ]\n"
-        @"platform: ios\n"
-        @"flags: [ flat_namespace ]\n"
-        @"install-name: /System/Library/SubFrameworks/UIUtilities.framework/UIUtilities\n"
-        @"current-version: 1\n"
-        @"compatibility-version: 1\n"
-        @"objc-constraint: retain_release\n"
-        @"exports:\n"
-        @"  - archs: [ arm64, arm64e ]\n"
-        @"    objc-classes: [ _UIDebugLogMessage, _UIDebugLogNode, _UIDebugLogNodeTreeStyle, _UIDebugLogStack, __UIDebugLogRootNode ]\n"
-        @"...\n";
-    [tbd writeToFile:[frameworkDir stringByAppendingPathComponent:@"UIUtilities.tbd"]
-          atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    NSArray<NSString *> *libraries = @[
-        @"swiftCompatibility50", @"swiftCompatibility51",
-        @"swiftCompatibility52", @"swiftCompatibility53",
-        @"swiftCompatibility54", @"swiftCompatibility55",
-        @"swiftCompatibility56", @"swiftCompatibility57",
-        @"swiftCompatibility58", @"swiftCompatibility59",
-        @"swiftCompatibility60", @"swiftCompatibility61",
-        @"swiftCompatibility62",
-        @"swiftCompatibilityDynamicReplacements",
-        @"swiftCompatibilityPacks"];
-    for (NSString *library in libraries) {
-        NSString *archivePath = [dir stringByAppendingPathComponent:
-            [NSString stringWithFormat:@"lib%@.a", library]];
-        if ([fm fileExistsAtPath:archivePath]) continue;
-        NSString *sourcePath = [dir stringByAppendingPathComponent:
-            [library stringByAppendingPathExtension:@"c"]];
-        NSString *objectPath = [dir stringByAppendingPathComponent:
-            [library stringByAppendingPathExtension:@"o"]];
-        NSString *code = [NSString stringWithFormat:
-            @"char __swift_FORCE_LOAD_$_%@ = 0;\n", library];
-        if (![code writeToFile:sourcePath atomically:YES
-                      encoding:NSUTF8StringEncoding error:nil]) continue;
-        NSString *output = nil;
-        int status = TMCRunCompilerTool(@[@"clang", @"-cc1", @"-triple",
-            [NSString stringWithFormat:@"arm64-apple-ios%@", minimum],
-            @"-emit-obj", @"-x", @"c", @"-O2",
-            @"-o", objectPath, sourcePath], &output);
-        NSData *object = status == 0
-            ? [NSData dataWithContentsOfFile:objectPath] : nil;
-        if (object.length)
-            // Short member name: ar headers hold 16 bytes, and
-            // "swiftCompatibility56.o" would overflow the field.
-            IPAWriteArArchive(archivePath, @"stub.o", object);
-    }
-    return dir;
 }
 static NSSet<NSString *> *IPAFrameworkNames(void) {
     return [NSSet setWithArray:@[
@@ -3341,16 +3260,8 @@ static BOOL IPABuildGenericExtensions(NSString *projectPath, NSString *buildDir,
             @"-rpath", @"@executable_path/../../Frameworks"] mutableCopy];
         if (!isSwiftExt) [linkArguments addObject:@"-lc++"];
         if (isSwiftExt) {
-            NSString *autolinkStubDir =
-                IPASwiftAutolinkStubDir(buildDir, minimum);
             [linkArguments addObjectsFromArray:@[
                 @"-L", [sdk stringByAppendingPathComponent:@"usr/lib/swift"],
-                @"-F", [sdk stringByAppendingPathComponent:
-                            @"System/Library/SubFrameworks"],
-                @"-F", [sdk stringByAppendingPathComponent:
-                            @"System/Library/PrivateFrameworks"],
-                @"-F", autolinkStubDir,
-                @"-L", autolinkStubDir,
                 @"-rpath", @"/usr/lib/swift"]];
             for (NSString *library in @[@"swiftCore", @"swiftFoundation",
                     @"swiftDispatch", @"swiftObjectiveC", @"swiftUIKit",
@@ -4447,18 +4358,6 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         [linkArguments addObjectsFromArray:@[
             @"-L", [swiftLinkSDK stringByAppendingPathComponent:@"usr/lib/swift"],
             @"-rpath", @"/usr/lib/swift"]];
-        // Autolink directives in the Swift object name UIUtilities
-        // (SubFrameworks, headers-only in the downloaded SDK) and the
-        // swiftCompatibility archives (absent from the SDK); the stub
-        // dir satisfies both without redistributing Apple archives.
-        NSString *autolinkStubDir = IPASwiftAutolinkStubDir(buildDir, minimum);
-        [linkArguments addObjectsFromArray:@[
-            @"-F", [swiftLinkSDK stringByAppendingPathComponent:
-                        @"System/Library/SubFrameworks"],
-            @"-F", [swiftLinkSDK stringByAppendingPathComponent:
-                        @"System/Library/PrivateFrameworks"],
-            @"-F", autolinkStubDir,
-            @"-L", autolinkStubDir]];
         if (hasHostSwift)
             [linkArguments addObjectsFromArray:@[@"-F",
                 [swiftLinkSDK stringByAppendingPathComponent:
@@ -4809,6 +4708,7 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
 @property (nonatomic, copy) NSString *projectPath;
 @property(nonatomic, copy) NSString *currentFolder;
 @end
+static NSDictionary *IPAPendingMove;
 @implementation IPAFileListViewController
 
 - (NSString *)currentDirectoryPath{return self.currentFolder.length?[self.projectPath stringByAppendingPathComponent:self.currentFolder]:self.projectPath;}
@@ -4863,19 +4763,38 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
 }
 - (void)moveSelectedEntries {
     if (!_selectionMode || !_selectedNames.count) return;
-    [self presentMovePickerForNames:[_selectedNames.allObjects sortedArrayUsingSelector:@selector(localizedStandardCompare:)]];
+    IPAPendingMove = @{@"projectPath": self.projectPath ?: @"",
+                       @"sourceFolder": self.currentFolder ?: @"",
+                       @"names": [_selectedNames.allObjects sortedArrayUsingSelector:@selector(localizedStandardCompare:)]};
+    _selectionMode = NO; [_selectedNames removeAllObjects];
+    [self updateSelectionActions]; [self.tableView reloadData];
+    IPAShowAlert(self, @"جاهز للنقل", @"تنقّل الآن لأي مجلد، حتى بالرجوع للصفحة السابقة، ثم اضغط «نقل إلى هنا» بالأسفل.");
+}
+- (void)cancelPendingMove { IPAPendingMove = nil; [self updateSelectionActions]; }
+- (void)confirmPendingMove {
+    if (!IPAPendingMove) return;
+    NSDictionary *pending = IPAPendingMove; IPAPendingMove = nil;
+    [self moveEntriesNamed:pending[@"names"] fromFolder:pending[@"sourceFolder"] toFolder:self.currentFolder ?: @""];
+    [self updateSelectionActions];
 }
 - (void)moveEntriesNamed:(NSArray<NSString *> *)names toFolder:(NSString *)folder {
-    NSString *parent = self.currentFolder ?: @"";
+    [self moveEntriesNamed:names fromFolder:self.currentFolder ?: @"" toFolder:folder];
+}
+- (void)moveEntriesNamed:(NSArray<NSString *> *)names fromFolder:(NSString *)fromFolder toFolder:(NSString *)folder {
+    NSString *parent = fromFolder ?: @"";
     NSString *destinationFolder = folder ?: @"";
     if ([destinationFolder isEqualToString:parent]) return;
+    if ([names containsObject:@"IPAProject.json"] && !parent.length) {
+        IPAShowAlert(self, @"تعذر النقل", @"لا يمكن نقل ملف إعدادات المشروع IPAProject.json.");
+        return;
+    }
     NSMutableArray<NSString *> *collisions = [NSMutableArray array];
     NSMutableArray<NSString *> *invalid = [NSMutableArray array];
     for (NSString *name in names) {
         NSString *source = parent.length ? [parent stringByAppendingPathComponent:name] : name;
         if ([destinationFolder isEqualToString:source] ||
             [destinationFolder hasPrefix:[source stringByAppendingString:@"/"]] ||
-            ![NSFileManager.defaultManager fileExistsAtPath:[self pathForEntry:name]])
+            ![NSFileManager.defaultManager fileExistsAtPath:[self.projectPath stringByAppendingPathComponent:source]])
             [invalid addObject:name];
         NSString *destinationRelative = destinationFolder.length ? [destinationFolder stringByAppendingPathComponent:name] : name;
         if ([NSFileManager.defaultManager fileExistsAtPath:[self.projectPath stringByAppendingPathComponent:destinationRelative]])
@@ -4894,7 +4813,8 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
     for (NSString *name in names) {
         NSString *destinationRelative = destinationFolder.length ? [destinationFolder stringByAppendingPathComponent:name] : name;
         NSError *error = nil;
-        if (![NSFileManager.defaultManager moveItemAtPath:[self pathForEntry:name]
+        NSString *sourceRelative = parent.length ? [parent stringByAppendingPathComponent:name] : name;
+        if (![NSFileManager.defaultManager moveItemAtPath:[self.projectPath stringByAppendingPathComponent:sourceRelative]
                                                    toPath:[self.projectPath stringByAppendingPathComponent:destinationRelative]
                                                     error:&error])
             [failed addObject:name];
@@ -5132,11 +5052,13 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
                                                               target:self action:@selector(toggleSelectionMode)];
     if (_selectionMode) {
         self.navigationItem.rightBarButtonItems = @[select];
-        UIBarButtonItem *all = [[UIBarButtonItem alloc] initWithTitle:@"تحديد الكل" style:UIBarButtonItemStylePlain
+        UIBarButtonItem *all = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.circle"] style:UIBarButtonItemStylePlain
                                                                target:self action:@selector(selectAllEntries)];
+        all.accessibilityLabel = @"تحديد الكل";
         all.enabled = _files.count > 0;
-        UIBarButtonItem *deleteAll = [[UIBarButtonItem alloc] initWithTitle:@"حذف الكل" style:UIBarButtonItemStylePlain
+        UIBarButtonItem *deleteAll = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"trash.slash"] style:UIBarButtonItemStylePlain
                                                                      target:self action:@selector(confirmDeleteAllEntries)];
+        deleteAll.accessibilityLabel = @"حذف الكل";
         deleteAll.enabled = _files.count > 0;
         deleteAll.tintColor = UIColor.systemRedColor;
         UIBarButtonItem *space = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
@@ -5149,12 +5071,27 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
                     style:UIBarButtonItemStylePlain target:self action:@selector(confirmDeleteSelectedEntries)];
         remove.enabled = _selectedNames.count > 0;
         remove.tintColor = UIColor.systemRedColor;
-        self.toolbarItems = @[all, space, move, space, deleteAll, space, remove];
+        UIBarButtonItem *space2 = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
+        UIBarButtonItem *space3 = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
+        move.tintColor = ZSTheme.accentColor;
+        self.toolbarItems = @[all, space, move, space2, deleteAll, space3, remove];
+    } else if (IPAPendingMove && [IPAPendingMove[@"projectPath"] isEqual:self.projectPath]) {
+        self.navigationItem.rightBarButtonItems = _addButton ? @[select, _addButton] : @[select];
+        NSUInteger count = [IPAPendingMove[@"names"] count];
+        BOOL sameFolder = [IPAPendingMove[@"sourceFolder"] isEqual:self.currentFolder ?: @""];
+        UIBarButtonItem *here = [[UIBarButtonItem alloc] initWithTitle:[NSString stringWithFormat:@"نقل (%lu) إلى هنا", (unsigned long)count]
+            style:UIBarButtonItemStyleDone target:self action:@selector(confirmPendingMove)];
+        here.enabled = !sameFolder; here.tintColor = ZSTheme.accentColor;
+        UIBarButtonItem *cancel = [[UIBarButtonItem alloc] initWithTitle:@"إلغاء النقل" style:UIBarButtonItemStylePlain
+            target:self action:@selector(cancelPendingMove)];
+        UIBarButtonItem *space = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
+        self.toolbarItems = @[cancel, space, here];
     } else {
         self.navigationItem.rightBarButtonItems = _addButton ? @[select, _addButton] : @[select];
         self.toolbarItems = @[];
     }
-    [self.navigationController setToolbarHidden:!_selectionMode animated:YES];
+    BOOL showBar = _selectionMode || (IPAPendingMove && [IPAPendingMove[@"projectPath"] isEqual:self.projectPath]);
+    [self.navigationController setToolbarHidden:!showBar animated:YES];
 }
 - (void)toggleSelectionMode {
     _selectionMode = !_selectionMode;
@@ -5219,7 +5156,10 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
     cell.accessoryType = _selectionMode
         ? ([_selectedNames containsObject:_files[indexPath.row]] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone)
         : UITableViewCellAccessoryDisclosureIndicator;
-    cell.imageView.image = [self isImageFileName:_files[indexPath.row]] ? [UIImage imageWithContentsOfFile:[self pathForEntry:_files[indexPath.row]]] : nil;
+    cell.textLabel.font = [UIFont systemFontOfSize:17];
+    BOOL isDir = NO; [NSFileManager.defaultManager fileExistsAtPath:[self pathForEntry:_files[indexPath.row]] isDirectory:&isDir];
+    cell.imageView.image = [UIImage systemImageNamed:isDir ? @"folder.fill" : @"doc.text.fill"];
+    [ZSTheme styleIconView:cell.imageView color:isDir ? UIColor.systemYellowColor : [ZSTheme colorForFileExtension:_files[indexPath.row].pathExtension]];
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -5234,7 +5174,11 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
     }
     NSString *name=_files[indexPath.row];NSString *path=[self pathForEntry:name];BOOL isDir=NO;[NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&isDir];if(isDir){IPAFileListViewController *next=[IPAFileListViewController new];next.projectPath=self.projectPath;next.currentFolder=self.currentFolder.length?[self.currentFolder stringByAppendingPathComponent:name]:name;[self.navigationController pushViewController:next animated:YES];return;}
     if ([self isImageFileName:name]) { IPAImageViewController *viewer=[IPAImageViewController new]; viewer.filePath=path; [self.navigationController pushViewController:viewer animated:YES]; return; }
-    if (![NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil]) { IPAShowAlert(self, @"ملف ثنائي", @"هذا الملف لا يمكن تحريره كنص."); return; }
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+    if ([attrs[NSFileSize] unsignedLongLongValue] > 8*1024*1024) { IPAShowAlert(self, @"ملف ضخم", @"هذا الملف أكبر من 8 MB ولا يمكن تحريره داخل الستوديو."); return; }
+    NSFileHandle *probe = [NSFileHandle fileHandleForReadingAtPath:path];
+    NSData *head = [probe readDataOfLength:65536]; [probe closeFile];
+    if ([head rangeOfData:[NSData dataWithBytes:"\0" length:1] options:0 range:NSMakeRange(0, head.length)].location != NSNotFound) { IPAShowAlert(self, @"ملف ثنائي", @"هذا الملف لا يمكن تحريره كنص."); return; }
     IPAProEditorViewController *editor = [[IPAProEditorViewController alloc] initWithFilePath:path projectPath:self.projectPath];
     [self.navigationController pushViewController:editor animated:YES];
 }
@@ -5260,7 +5204,7 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
         completion(YES);
         [self confirmDeleteFileAtIndexPath:indexPath];
     }];
-    remove.backgroundColor = UIColor.secondaryLabelColor;
+    remove.backgroundColor = UIColor.systemRedColor;
     return [UISwipeActionsConfiguration configurationWithActions:@[remove]];
 }
 - (UIContextMenuConfiguration *)tableView:(UITableView *)tableView contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point {
@@ -5964,6 +5908,8 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     NSString *path = _projects[indexPath.row]; NSDictionary *config = IPAReadConfig(path);
     cell.textLabel.text = IPAConfigString(config, @"displayName", path.lastPathComponent);
     cell.detailTextLabel.text = IPAConfigString(config, @"bundleID", @"");
+    cell.textLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+    cell.imageView.image = [ZSTheme avatarImageForName:cell.textLabel.text size:40];
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator; return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -6017,7 +5963,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     NSString *path=_projects[indexPath.row];__weak typeof(self) weakSelf=self;
     UIContextualAction *remove=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"حذف المشروع" handler:^(__unused UIContextualAction *action,__unused UIView *view,void(^completion)(BOOL)){completion(YES);[weakSelf deleteProjectAtPath:path];}];
-    remove.backgroundColor=UIColor.secondaryLabelColor;
+    remove.backgroundColor=UIColor.systemRedColor;
     UIContextualAction *rename=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"إعادة تسمية المشروع" handler:^(__unused UIContextualAction *action,__unused UIView *view,void(^completion)(BOOL)){completion(YES);[weakSelf renameProjectAtPath:path];}];
     rename.backgroundColor=UIColor.systemGrayColor;
     UIContextualAction *github=[UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:@"GitHub" handler:^(__unused UIContextualAction *action,__unused UIView *view,void(^completion)(BOOL)){completion(YES);[weakSelf showGitHubActionsForProject:path];}];

@@ -1,0 +1,20 @@
+#import <UIKit/UIKit.h>
+NS_ASSUME_NONNULL_BEGIN
+extern NSString * const ZSThemeChangedNotification;
+@interface ZSTheme : NSObject
++ (UIColor *)accentColor;
++ (void)setAccentColor:(UIColor *)color;
++ (NSInteger)appearanceMode; // 0 auto, 1 dark, 2 light
++ (void)setAppearanceMode:(NSInteger)mode;
++ (UIUserInterfaceStyle)interfaceStyle;
++ (void)applyToViewController:(UIViewController *)vc;
++ (void)applyGlobally;
++ (UIColor *)colorForKey:(NSString *)key;
++ (UIColor *)colorForFileExtension:(NSString *)ext;
++ (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color;
++ (void)addGradientToView:(UIView *)view colors:(NSArray<UIColor *> *)colors;
++ (UIImage *)avatarImageForName:(NSString *)name size:(CGFloat)size;
++ (void)playCompletionFeedback;
+@end
+UIViewController *ZSAppearanceController(void);
+NS_ASSUME_NONNULL_END

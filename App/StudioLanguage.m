@@ -1,4 +1,5 @@
 
+#import "ZSTheme.h"
 #import "StudioLanguage.h"
 #import "RemotePatch.h"
 #import <objc/runtime.h>
@@ -11,6 +12,17 @@ static NSArray *ZSSplitFormat(NSString *s){
   [parts addObject:[s substringWithRange:NSMakeRange(last,m.range.location-last)]];last=NSMaxRange(m.range);}
  [parts addObject:[s substringFromIndex:last]];return parts;}
 static NSDictionary *ZSMap(void){static NSDictionary *m;static dispatch_once_t o;dispatch_once(&o,^{m=@{
+@"المظهر والألوان":@"Appearance & Colors",
+@"الوضع":@"Mode",
+@"تلقائي":@"Automatic",
+@"داكن":@"Dark",
+@"فاتح":@"Light",
+@"لون التطبيق":@"App Color",
+@"اختر أي لون":@"Pick any color",
+@"معاينة":@"Preview",
+@"نقل إلى هنا":@"Move Here",
+@"إلغاء النقل":@"Cancel Move",
+@"جاهز للنقل":@"Ready to Move",
 @"بناء IPA":@"Build IPA",
 @"أدوات IPA":@"IPA Tools",
 @"ملف IPA":@"IPA File",
@@ -2800,8 +2812,8 @@ UIViewController *ZSStudioLanguageController(void){return [[ZSStudioLanguagePick
  self.track.clipsToBounds=YES;
  self.track.translatesAutoresizingMaskIntoConstraints=NO;
  self.fill=[UIView new];
- self.fill.backgroundColor=UIColor.labelColor;
- self.fill.layer.cornerRadius=5;
+ self.fill.backgroundColor=ZSTheme.accentColor;
+ self.fill.layer.cornerRadius=5; self.fill.clipsToBounds=YES;
  self.fill.translatesAutoresizingMaskIntoConstraints=NO;
  [self.track addSubview:self.fill];
  self.stageLabel=[UILabel new];
@@ -2846,6 +2858,8 @@ UIViewController *ZSStudioLanguageController(void){return [[ZSStudioLanguagePick
  [super layoutSubviews];
  double f=MIN(1,MAX(0,self.fraction));
  self.fillWidth.constant=self.track.bounds.size.width*f;
+ [self.fill layoutIfNeeded];
+ [ZSTheme addGradientToView:self.fill colors:@[ZSTheme.accentColor, UIColor.systemPurpleColor, UIColor.systemPinkColor]];
 }
 - (NSString *)clock:(NSTimeInterval)seconds {
  long total=MAX(0,(long)llround(seconds));
@@ -2892,7 +2906,7 @@ UIViewController *ZSStudioLanguageController(void){return [[ZSStudioLanguagePick
 - (void)startWithTitle:(NSString *)title stage:(NSString *)stage {
  [self.timer invalidate];
  self.title=title; self.startedAt=NSProcessInfo.processInfo.systemUptime; self.fraction=0; self.renderedFraction=0; self.stage=stage; self.running=YES; self.hidden=NO;
- self.fill.backgroundColor=UIColor.labelColor;
+ self.fill.backgroundColor=ZSTheme.accentColor;
  [ZSBuildActivityManager.shared startWithTitle:ZSStudioLocalized(title) stage:ZSStudioLocalized(stage)];
  __weak typeof(self) weakSelf=self;
  self.timer=[NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(__unused NSTimer *timer){[weakSelf render];}];

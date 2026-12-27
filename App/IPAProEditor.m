@@ -1,4 +1,5 @@
 #import "IPAProEditor.h"
+#import "ZSTheme.h"
 
 @interface IPAProTextView : UITextView
 @property(nonatomic,copy)void (^searchReplaceHandler)(void);
@@ -42,7 +43,7 @@
 // applied on screen but were never saved, so they vanished on return.
 -(void)notifyTextChanged{if(self.onTextChanged)self.onTextChanged();}
 -(instancetype)initWithFilePath:(NSString *)filePath projectPath:(NSString *)projectPath{if((self=[super init])){_filePath=[filePath copy];_projectPath=[projectPath copy];_undoStack=[NSMutableArray array];_redoStack=[NSMutableArray array];_matches=@[];_matchIndex=-1;_wrap=YES;_fontSize=[NSUserDefaults.standardUserDefaults floatForKey:@"IPAEditorFontSize"];if(_fontSize<10||_fontSize>28)_fontSize=14;}return self;}
--(void)viewDidLoad{[super viewDidLoad];self.title=self.filePath.lastPathComponent;self.view.backgroundColor=[UIColor colorWithWhite:0.07 alpha:1];self.view.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
+-(void)viewDidLoad{[super viewDidLoad];self.title=self.filePath.lastPathComponent;self.view.backgroundColor=UIColor.systemBackgroundColor;[ZSTheme applyToViewController:self];self.view.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
  self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"حفظ" style:UIBarButtonItemStyleDone target:self action:@selector(saveFile)];
  self.toolbar=[UIScrollView new];self.toolbar.showsHorizontalScrollIndicator=NO;self.toolbar.delaysContentTouches=NO;self.toolbar.canCancelContentTouches=YES;self.toolbar.backgroundColor=[UIColor colorWithWhite:0.13 alpha:1];[self.view addSubview:self.toolbar];
  NSArray *titles=@[@"بحث",@"الكل",@"نسخ",@"قص",@"لصق",@"حذف",@"تراجع",@"إعادة",@"سطر",@"تعليق",@"تكرار سطر",@"حذف سطر",@"نقل لأعلى",@"نقل لأسفل",@"إزاحة",@"إلغاء إزاحة",@"مقتطفات",@"بحث المشروع",@"خط +",@"خط −",@"التفاف",@"إعادة تسمية",@"مشاركة",@"نسخ الكل",@"حذف الكل"];
@@ -55,7 +56,7 @@
  NSArray *searchTitles=@[@"السابق",@"التالي",@"استبدال",@"الكل"];
  for(NSUInteger i=0;i<searchTitles.count;i++){UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.tag=101+i;[b setTitle:searchTitles[i] forState:UIControlStateNormal];b.tintColor=UIColor.secondaryLabelColor;[b addTarget:self action:@selector(searchTapped:) forControlEvents:UIControlEventTouchUpInside];[self.searchBar addSubview:b];}
  self.gutter=[UITextView new];self.gutter.editable=NO;self.gutter.selectable=NO;self.gutter.scrollEnabled=YES;self.gutter.backgroundColor=[UIColor colorWithWhite:0.1 alpha:1];self.gutter.textColor=UIColor.grayColor;self.gutter.textAlignment=NSTextAlignmentRight;self.gutter.semanticContentAttribute=UISemanticContentAttributeForceLeftToRight;[self.view addSubview:self.gutter];
- self.editor=[IPAProTextView new];self.editor.delegate=self;__weak typeof(self) weakSelf=self;((IPAProTextView *)self.editor).searchReplaceHandler=^{[weakSelf showSearch];};((IPAProTextView *)self.editor).deleteAllHandler=^{[weakSelf confirmDeleteAll];};self.editor.backgroundColor=[UIColor colorWithWhite:0.07 alpha:1];self.editor.textColor=UIColor.whiteColor;self.editor.tintColor=UIColor.secondaryLabelColor;self.editor.semanticContentAttribute=UISemanticContentAttributeForceLeftToRight;self.editor.autocorrectionType=UITextAutocorrectionTypeNo;self.editor.autocapitalizationType=UITextAutocapitalizationTypeNone;self.editor.smartQuotesType=UITextSmartQuotesTypeNo;self.editor.smartDashesType=UITextSmartDashesTypeNo;self.editor.keyboardDismissMode=UIScrollViewKeyboardDismissModeInteractive;self.editor.alwaysBounceVertical=YES;[self.view addSubview:self.editor];
+ self.editor=[IPAProTextView new];self.editor.delegate=self;__weak typeof(self) weakSelf=self;((IPAProTextView *)self.editor).searchReplaceHandler=^{[weakSelf showSearch];};((IPAProTextView *)self.editor).deleteAllHandler=^{[weakSelf confirmDeleteAll];};self.editor.backgroundColor=UIColor.systemBackgroundColor;self.editor.textColor=UIColor.labelColor;self.editor.tintColor=ZSTheme.accentColor;self.editor.semanticContentAttribute=UISemanticContentAttributeForceLeftToRight;self.editor.autocorrectionType=UITextAutocorrectionTypeNo;self.editor.autocapitalizationType=UITextAutocapitalizationTypeNone;self.editor.smartQuotesType=UITextSmartQuotesTypeNo;self.editor.smartDashesType=UITextSmartDashesTypeNo;self.editor.keyboardDismissMode=UIScrollViewKeyboardDismissModeInteractive;self.editor.alwaysBounceVertical=YES;self.editor.layoutManager.allowsNonContiguousLayout=YES;[self.view addSubview:self.editor];
  self.statusLabel=[UILabel new];self.statusLabel.backgroundColor=[UIColor colorWithWhite:0.13 alpha:1];self.statusLabel.textColor=UIColor.whiteColor;self.statusLabel.font=[UIFont systemFontOfSize:13];self.statusLabel.textAlignment=NSTextAlignmentCenter;[self.view addSubview:self.statusLabel];
  [self installSymbolBar];[self applyFont];
  NSError *error=nil;NSString *text=[NSString stringWithContentsOfFile:self.filePath encoding:NSUTF8StringEncoding error:&error];
@@ -81,58 +82,68 @@
 -(void)symbolTapped:(UIButton *)sender{if(!sender.currentTitle.length)return;[self insertText:sender.currentTitle];[self.editor becomeFirstResponder];}
 -(void)applyFont{UIFont *font=[UIFont monospacedSystemFontOfSize:self.fontSize weight:UIFontWeightRegular];self.editor.font=font;self.gutter.font=font;[NSUserDefaults.standardUserDefaults setFloat:self.fontSize forKey:@"IPAEditorFontSize"];}
 -(void)refreshAll{[self highlight];[self updateGutter];[self updateStatus];}
--(void)updateGutter{NSUInteger lines=[self.editor.text componentsSeparatedByString:@"\n"].count;NSMutableString *numbers=[NSMutableString string];for(NSUInteger i=1;i<=lines;i++)[numbers appendFormat:@"%lu\n",(unsigned long)i];self.gutter.text=numbers;self.gutter.font=self.editor.font;self.gutter.contentOffset=CGPointMake(0,self.editor.contentOffset.y);}
--(void)updateStatus{NSRange sel=self.editor.selectedRange;NSString *before=sel.location<=self.editor.text.length?[self.editor.text substringToIndex:sel.location]:@"";NSArray *parts=[before componentsSeparatedByString:@"\n"];NSUInteger line=parts.count;NSUInteger column=[parts.lastObject length]+1;
+-(void)updateGutter{NSString *text=self.editor.text?:@"";NSUInteger lines=1;for(NSUInteger i=0;i<text.length;i++)if([text characterAtIndex:i]=='\n')lines++;
+ static NSUInteger lastLines;if(lines!=lastLines){lastLines=lines;NSMutableString *numbers=[NSMutableString stringWithCapacity:lines*4];for(NSUInteger i=1;i<=lines;i++)[numbers appendFormat:@"%lu\n",(unsigned long)i];self.gutter.text=numbers;self.gutter.font=self.editor.font;}
+ self.gutter.contentOffset=CGPointMake(0,self.editor.contentOffset.y);}
+-(void)updateStatus{NSRange sel=self.editor.selectedRange;NSString *text=self.editor.text?:@"";NSUInteger upto=MIN(sel.location,text.length);NSUInteger line=1,lineStart=0;for(NSUInteger i=0;i<upto;i++)if([text characterAtIndex:i]=='\n'){line++;lineStart=i+1;}NSUInteger column=upto-lineStart+1;
  self.statusLabel.text=[NSString stringWithFormat:@"السطر %lu، العمود %lu • %@",(unsigned long)line,(unsigned long)column,self.dirty?@"غير محفوظ":@"محفوظ"];
  if(!self.embedded)self.title=[NSString stringWithFormat:@"%@%@",self.filePath.lastPathComponent,self.dirty?@" •":@""];}
--(void)highlight{NSString *text=self.editor.text?:@"";if(text.length>250000)return;NSRange sel=self.editor.selectedRange;CGPoint offset=self.editor.contentOffset;
- NSMutableAttributedString *attr=[[NSMutableAttributedString alloc] initWithString:text attributes:@{NSFontAttributeName:self.editor.font?:[UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular],NSForegroundColorAttributeName:UIColor.whiteColor}];
+-(void)highlight{NSString *text=self.editor.text?:@"";NSRange visibleRange=NSMakeRange(0,text.length);
+ if(text.length>60000){CGRect visible=self.editor.bounds;visible.origin.y=self.editor.contentOffset.y;
+  NSRange glyphRange=[self.editor.layoutManager glyphRangeForBoundingRect:visible inTextContainer:self.editor.textContainer];
+  NSRange charRange=[self.editor.layoutManager characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL];
+  NSUInteger from=charRange.location>4000?charRange.location-4000:0;
+  NSUInteger to=MIN(text.length,NSMaxRange(charRange)+4000);
+  visibleRange=NSMakeRange(from,to-from);}NSRange sel=self.editor.selectedRange;CGPoint offset=self.editor.contentOffset;
+ NSMutableAttributedString *attr=[[NSMutableAttributedString alloc] initWithString:text attributes:@{NSFontAttributeName:self.editor.font?:[UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular],NSForegroundColorAttributeName:UIColor.labelColor}];
  NSString *language=self.filePath.pathExtension.lowercaseString;
  NSArray *rules=nil;
  if([@[@"swift"] containsObject:language])rules=@[
-  @[@"\\b(import|let|var|func|class|struct|enum|protocol|extension|if|else|for|in|while|switch|case|guard|return|throw|try|catch|defer|self|Self|static|final|public|private|internal|async|await|true|false|nil)\\b",UIColor.secondaryLabelColor],
-  @[@"\\b(String|Int|Double|Float|Bool|Void|Array|Dictionary|Set|Any|Character|Optional|Zenith)\\b",UIColor.secondaryLabelColor],
-  @[@"\\b[0-9]+(\\.[0-9]+)?\\b",UIColor.secondaryLabelColor],
-  @[@"\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",UIColor.secondaryLabelColor],
+  @[@"\\b(import|let|var|func|class|struct|enum|protocol|extension|if|else|for|in|while|switch|case|guard|return|throw|try|catch|defer|self|Self|static|final|public|private|internal|async|await|true|false|nil)\\b",UIColor.systemPurpleColor],
+  @[@"\\b(String|Int|Double|Float|Bool|Void|Array|Dictionary|Set|Any|Character|Optional|Zenith)\\b",UIColor.systemTealColor],
+  @[@"\\b[0-9]+(\\.[0-9]+)?\\b",UIColor.systemOrangeColor],
+  @[@"\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",UIColor.systemGreenColor],
   @[@"//.*|/\\*[\\s\\S]*?\\*/",UIColor.systemGrayColor]];
  else if([@[@"js",@"mjs"] containsObject:language])rules=@[
-  @[@"\\b(const|let|var|function|class|new|if|else|for|of|in|while|switch|case|break|continue|return|throw|try|catch|finally|async|await|import|export|from|default|true|false|null|undefined|this|typeof|instanceof|Zenith)\\b",UIColor.secondaryLabelColor],
-  @[@"\\b(Array|Object|String|Number|Boolean|Promise|Map|Set|JSON|Math|Date|Error)\\b",UIColor.secondaryLabelColor],
-  @[@"\\b[0-9]+(\\.[0-9]+)?\\b",UIColor.secondaryLabelColor],
-  @[@"`([^`\\\\]|\\\\.)*`|\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",UIColor.secondaryLabelColor],
+  @[@"\\b(const|let|var|function|class|new|if|else|for|of|in|while|switch|case|break|continue|return|throw|try|catch|finally|async|await|import|export|from|default|true|false|null|undefined|this|typeof|instanceof|Zenith)\\b",UIColor.systemPurpleColor],
+  @[@"\\b(Array|Object|String|Number|Boolean|Promise|Map|Set|JSON|Math|Date|Error)\\b",UIColor.systemTealColor],
+  @[@"\\b[0-9]+(\\.[0-9]+)?\\b",UIColor.systemOrangeColor],
+  @[@"`([^`\\\\]|\\\\.)*`|\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",UIColor.systemGreenColor],
   @[@"//.*|/\\*[\\s\\S]*?\\*/",UIColor.systemGrayColor]];
  else if([language isEqual:@"json"])rules=@[
-  @[@"\"([^\"\\\\]|\\\\.)*\"(?=\\s*:)",UIColor.secondaryLabelColor],
-  @[@"\\b(true|false|null)\\b|\\b[0-9]+(\\.[0-9]+)?\\b",UIColor.secondaryLabelColor],
-  @[@"\"([^\"\\\\]|\\\\.)*\"",UIColor.secondaryLabelColor]];
+  @[@"\"([^\"\\\\]|\\\\.)*\"(?=\\s*:)",UIColor.systemTealColor],
+  @[@"\\b(true|false|null)\\b|\\b[0-9]+(\\.[0-9]+)?\\b",UIColor.systemOrangeColor],
+  @[@"\"([^\"\\\\]|\\\\.)*\"",UIColor.systemGreenColor]];
  else if([language isEqual:@"html"])rules=@[
   @[@"<!--([\\s\\S]*?)-->",UIColor.systemGrayColor],
-  @[@"</?[A-Za-z][A-Za-z0-9:-]*|/?>",UIColor.secondaryLabelColor],
-  @[@"\\b[A-Za-z_:][-A-Za-z0-9_:.]*(?=\\s*=)",UIColor.secondaryLabelColor],
-  @[@"\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",UIColor.secondaryLabelColor]];
+  @[@"</?[A-Za-z][A-Za-z0-9:-]*|/?>",UIColor.systemPurpleColor],
+  @[@"\\b[A-Za-z_:][-A-Za-z0-9_:.]*(?=\\s*=)",UIColor.systemTealColor],
+  @[@"\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",UIColor.systemGreenColor]];
  else if([language isEqual:@"css"])rules=@[
-  @[@"[^{}]+(?=\\s*\\{)",UIColor.secondaryLabelColor],
-  @[@"\\b[a-zA-Z-]+(?=\\s*:)",UIColor.secondaryLabelColor],
-  @[@"#[0-9A-Fa-f]{3,8}\\b|\\b[0-9]+(?:\\.[0-9]+)?(?:px|em|rem|vh|vw|%)?\\b",UIColor.secondaryLabelColor],
-  @[@"\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",UIColor.secondaryLabelColor],
+  @[@"[^{}]+(?=\\s*\\{)",UIColor.systemPurpleColor],
+  @[@"\\b[a-zA-Z-]+(?=\\s*:)",UIColor.systemTealColor],
+  @[@"#[0-9A-Fa-f]{3,8}\\b|\\b[0-9]+(?:\\.[0-9]+)?(?:px|em|rem|vh|vw|%)?\\b",UIColor.systemOrangeColor],
+  @[@"\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",UIColor.systemGreenColor],
   @[@"/\\*[\\s\\S]*?\\*/",UIColor.systemGrayColor]];
  else rules=@[
-  @[@"(?m)^\\s*#.*$",UIColor.secondaryLabelColor],
-  @[@"\\b(if|else|for|while|do|switch|case|break|continue|return|void|int|long|short|char|float|double|bool|BOOL|YES|NO|nil|NULL|self|super|new|class|struct|enum|typedef|static|const|extern|@interface|@implementation|@end|@property|@synthesize|@selector|@protocol|@autoreleasepool|import|include)\\b",UIColor.secondaryLabelColor],
-  @[@"\\b(NSString|NSMutableString|NSArray|NSMutableArray|NSDictionary|NSMutableDictionary|NSData|NSError|NSURL|UIView|UIViewController|UIButton|UILabel|UIColor|UIFont|NSUInteger|NSInteger|CGFloat|CGRect|CGPoint|CGSize|id|instancetype)\\b",UIColor.secondaryLabelColor],
-  @[@"\\b[0-9]+(\\.[0-9]+)?\\b",UIColor.secondaryLabelColor],
-  @[@"@?\"([^\"\\\\]|\\\\.)*\"",UIColor.secondaryLabelColor],
-  @[@"'([^'\\\\]|\\\\.)*'",UIColor.secondaryLabelColor],
+  @[@"(?m)^\\s*#.*$",UIColor.systemPinkColor],
+  @[@"\\b(if|else|for|while|do|switch|case|break|continue|return|void|int|long|short|char|float|double|bool|BOOL|YES|NO|nil|NULL|self|super|new|class|struct|enum|typedef|static|const|extern|@interface|@implementation|@end|@property|@synthesize|@selector|@protocol|@autoreleasepool|import|include)\\b",UIColor.systemPurpleColor],
+  @[@"\\b(NSString|NSMutableString|NSArray|NSMutableArray|NSDictionary|NSMutableDictionary|NSData|NSError|NSURL|UIView|UIViewController|UIButton|UILabel|UIColor|UIFont|NSUInteger|NSInteger|CGFloat|CGRect|CGPoint|CGSize|id|instancetype)\\b",UIColor.systemTealColor],
+  @[@"\\b[0-9]+(\\.[0-9]+)?\\b",UIColor.systemOrangeColor],
+  @[@"@?\"([^\"\\\\]|\\\\.)*\"",UIColor.systemGreenColor],
+  @[@"'([^'\\\\]|\\\\.)*'",UIColor.systemGreenColor],
   @[@"//.*",UIColor.systemGrayColor],
   @[@"/\\*[\\s\\S]*?\\*/",UIColor.systemGrayColor]];
- for(NSArray *rule in rules){NSRegularExpression *regex=[NSRegularExpression regularExpressionWithPattern:rule[0] options:0 error:nil];
-  [regex enumerateMatchesInString:text options:0 range:NSMakeRange(0,text.length) usingBlock:^(NSTextCheckingResult *result,NSMatchingFlags flags,BOOL *stop){[attr addAttribute:NSForegroundColorAttributeName value:rule[1] range:result.range];}];}
- if(sel.location<=text.length){NSRange lineRange=[text lineRangeForRange:NSMakeRange(MIN(sel.location,text.length),0)];if(lineRange.length)[attr addAttribute:NSBackgroundColorAttributeName value:[UIColor colorWithWhite:1 alpha:0.07] range:lineRange];}
- for(NSValue *value in self.matches){NSRange range=value.rangeValue;if(NSMaxRange(range)<=text.length)[attr addAttribute:NSBackgroundColorAttributeName value:[UIColor.secondaryLabelColor colorWithAlphaComponent:0.55] range:range];}
+ static NSMutableDictionary *regexCache;static dispatch_once_t regexOnce;dispatch_once(&regexOnce,^{regexCache=[NSMutableDictionary dictionary];});
+ for(NSArray *rule in rules){NSRegularExpression *regex=regexCache[rule[0]];if(!regex){regex=[NSRegularExpression regularExpressionWithPattern:rule[0] options:0 error:nil];if(regex)regexCache[rule[0]]=regex;}
+  [regex enumerateMatchesInString:text options:0 range:visibleRange usingBlock:^(NSTextCheckingResult *result,NSMatchingFlags flags,BOOL *stop){[attr addAttribute:NSForegroundColorAttributeName value:rule[1] range:result.range];}];}
+ if(sel.location<=text.length){NSRange lineRange=[text lineRangeForRange:NSMakeRange(MIN(sel.location,text.length),0)];if(lineRange.length)[attr addAttribute:NSBackgroundColorAttributeName value:[ZSTheme.accentColor colorWithAlphaComponent:0.12] range:lineRange];}
+ for(NSValue *value in self.matches){NSRange range=value.rangeValue;if(NSMaxRange(range)<=text.length)[attr addAttribute:NSBackgroundColorAttributeName value:[ZSTheme.accentColor colorWithAlphaComponent:0.35] range:range];}
  self.editor.attributedText=attr;self.editor.selectedRange=sel;self.editor.contentOffset=offset;}
 -(void)pushUndo{NSDictionary *state=@{@"text":self.editor.text?:@"",@"location":@(self.editor.selectedRange.location),@"length":@(self.editor.selectedRange.length)};
  if([self.undoStack.lastObject[@"text"] isEqual:state[@"text"]])return;
- [self.undoStack addObject:state];if(self.undoStack.count>60)[self.undoStack removeObjectAtIndex:0];[self.redoStack removeAllObjects];self.lastSnapshot=NSDate.date;}
+ [self.undoStack addObject:state];NSUInteger undoBytes=0;for(NSDictionary *e in self.undoStack)undoBytes+=[e[@"text"] length];
+ while(self.undoStack.count>60||undoBytes>4000000){undoBytes-=[self.undoStack.firstObject[@"text"] length];[self.undoStack removeObjectAtIndex:0];if(!self.undoStack.count)break;}[self.redoStack removeAllObjects];self.lastSnapshot=NSDate.date;}
 -(void)restoreState:(NSDictionary *)state{self.editor.text=state[@"text"];NSUInteger loc=[state[@"location"] unsignedIntegerValue];NSUInteger len=[state[@"length"] unsignedIntegerValue];if(loc>self.editor.text.length)loc=self.editor.text.length;if(loc+len>self.editor.text.length)len=self.editor.text.length-loc;self.editor.selectedRange=NSMakeRange(loc,len);self.dirty=YES;[self refreshAll];[self searchChanged];[self notifyTextChanged];}
 -(void)replaceRange:(NSRange)range withText:(NSString *)text{text=text?:@"";NSUInteger textLength=self.editor.text.length;if(range.location>textLength)range.location=textLength;if(range.length>textLength-range.location)range.length=textLength-range.location;[self pushUndo];NSMutableString *all=[self.editor.text mutableCopy];[all replaceCharactersInRange:range withString:text];self.editor.text=all;self.editor.selectedRange=NSMakeRange(range.location+text.length,0);self.dirty=YES;[self refreshAll];[self searchChanged];[self notifyTextChanged];}
 -(void)insertText:(NSString *)text{[self replaceRange:self.editor.selectedRange withText:text];}
@@ -231,7 +242,7 @@
 -(void)searchChanged{NSString *query=self.searchField.text;NSMutableArray *found=[NSMutableArray array];
  if(query.length){NSRange range=NSMakeRange(0,self.editor.text.length);while(range.length){NSRange match=[self.editor.text rangeOfString:query options:NSCaseInsensitiveSearch range:range];if(match.location==NSNotFound)break;[found addObject:[NSValue valueWithRange:match]];NSUInteger next=NSMaxRange(match);if(next>=self.editor.text.length)break;range=NSMakeRange(next,self.editor.text.length-next);}}
  self.matches=found;if(self.matchIndex>=(NSInteger)found.count)self.matchIndex=found.count-1;
- self.countLabel.text=[NSString stringWithFormat:@"%lu",(unsigned long)found.count];[self highlight];}
+ self.countLabel.text=[NSString stringWithFormat:@"%lu",(unsigned long)found.count];}
 -(void)selectMatch:(NSInteger)index{if(!self.matches.count)return;if(index<0)index=self.matches.count-1;if(index>=(NSInteger)self.matches.count)index=0;self.matchIndex=index;NSRange range=[self.matches[index] rangeValue];self.editor.selectedRange=range;[self.editor scrollRangeToVisible:range];[self.editor becomeFirstResponder];[self updateStatus];}
 -(void)searchTapped:(UIButton *)sender{
  if(sender.tag==101)[self selectMatch:self.matchIndex-1];
