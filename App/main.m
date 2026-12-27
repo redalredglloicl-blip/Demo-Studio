@@ -1,4 +1,5 @@
 #import "DocumentPresentation.h"
+#import "ZSTheme.h"
 #import "Build/TFScreenAwake.h"
 #import "Build/TMCBuildCheckpoint.h"
 #import "RuntimeDiagnostics.h"
@@ -296,7 +297,7 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"المجمّع المحلي";
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.view.backgroundColor = ZSTheme.backgroundColor;
     self.console = [[UITextView alloc] initWithFrame:self.view.bounds];
     self.console.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.console.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];

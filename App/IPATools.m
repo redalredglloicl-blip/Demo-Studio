@@ -1151,7 +1151,7 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = ZSIPLoc(@"أدوات IPA", @"IPA Tools");
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.view.backgroundColor = ZSTheme.backgroundColor;
     [ZSTheme applyToViewController:self];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 52;

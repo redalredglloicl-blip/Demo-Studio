@@ -1,4 +1,5 @@
 #import "ZSSwiftSDK.h"
+#import "ZSTheme.h"
 #import "StudioLanguage.h"
 #import <WebKit/WebKit.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -1201,7 +1202,7 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = ZSL(@"تسجيل الدخول إلى Apple", @"Sign in to Apple");
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.view.backgroundColor = ZSTheme.backgroundColor;
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
         initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
                              target:self action:@selector(cancel)];
@@ -1536,7 +1537,7 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
               stringByAppendingPathComponent:_files[indexPath.row - 1]];
     UIViewController *page = [UIViewController new];
     page.title = indexPath.row == 0 ? @"Swift SDK" : _files[indexPath.row - 1];
-    page.view.backgroundColor = UIColor.systemBackgroundColor;
+    page.view.backgroundColor = ZSTheme.backgroundColor;
     UITextView *text = [[UITextView alloc] initWithFrame:page.view.bounds];
     text.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     text.editable = NO;

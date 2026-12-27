@@ -1,4 +1,5 @@
 #import "../DocumentPresentation.h"
+#import "../ZSTheme.h"
 #import "TFIncoming.h"
 #import "TFShareTransfer.h"
 #import "TFShareGroups.h"
@@ -82,7 +83,7 @@ static void IncomingAlert(UIViewController *host, NSString *title, NSString *mes
 @property NSDictionary *zsEntry;
 @end
 @implementation TFIncomingDetail
-- (void)viewDidLoad{[super viewDidLoad];self.title=@"الملف الوارد";self.tableView.backgroundColor=UIColor.systemBackgroundColor;}
+- (void)viewDidLoad{[super viewDidLoad];self.title=@"الملف الوارد";self.tableView.backgroundColor=ZSTheme.backgroundColor;}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section{return 1+([self.zsEntry[@"kind"] isEqual:@"binary"]?1:0)+([self.zsEntry[@"kind"] isEqual:@"ipa"]?1:0);}
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath{UITableViewCell *cell=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];if(!indexPath.row){cell.textLabel.text=self.zsEntry[@"name"];cell.detailTextLabel.text=[NSString stringWithFormat:@"%@ · %@",self.zsEntry[@"detail"],[NSByteCountFormatter stringFromByteCount:[self.zsEntry[@"bytes"] longLongValue] countStyle:NSByteCountFormatterCountStyleFile]];cell.selectionStyle=UITableViewCellSelectionStyleNone;}else{if([self.zsEntry[@"kind"] isEqual:@"binary"])cell.textLabel.text=@"تحليل الملف";else cell.textLabel.text=@"استيراد IPA";}return cell;}
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath{

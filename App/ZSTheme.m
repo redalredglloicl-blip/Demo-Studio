@@ -6,20 +6,27 @@ static NSString * const kMode = @"ZSAppearanceMode";
 @implementation ZSTheme
 + (UIColor *)accentColor {
     NSArray *rgba = [NSUserDefaults.standardUserDefaults arrayForKey:kAccent];
-    if (rgba.count == 4) return [UIColor colorWithRed:[rgba[0] doubleValue] green:[rgba[1] doubleValue] blue:[rgba[2] doubleValue] alpha:[rgba[3] doubleValue]];
-    return [UIColor colorWithRed:0.35 green:0.45 blue:1.0 alpha:1];
+    CGFloat r=0.35,g=0.45,b=1.0;
+    if (rgba.count == 4) { r=[rgba[0] doubleValue]; g=[rgba[1] doubleValue]; b=[rgba[2] doubleValue]; }
+    // Safety: a near-white/near-black accent made text/icons invisible on
+    // the matching background (blank white/black screen). Pull extreme
+    // luminance back into a visible range while keeping the chosen hue.
+    CGFloat lum = 0.2126*r + 0.7152*g + 0.0722*b;
+    if (lum > 0.85) { CGFloat f = 0.85/lum; r*=f; g*=f; b*=f; }
+    else if (lum < 0.12) { CGFloat f = (0.12-lum); r+=f; g+=f; b+=f; }
+    return [UIColor colorWithRed:MIN(r,1) green:MIN(g,1) blue:MIN(b,1) alpha:1];
 }
 + (UIColor *)backgroundColor {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
         return traits.userInterfaceStyle == UIUserInterfaceStyleDark
-            ? [UIColor colorWithRed:0x1c/255.0 green:0x1c/255.0 blue:0x1e/255.0 alpha:1]
+            ? [UIColor colorWithRed:0x20/255.0 green:0x20/255.0 blue:0x23/255.0 alpha:1]
             : [UIColor colorWithRed:0xf2/255.0 green:0xf2/255.0 blue:0xf7/255.0 alpha:1];
     }];
 }
 + (UIColor *)cardColor {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
         return traits.userInterfaceStyle == UIUserInterfaceStyleDark
-            ? [UIColor colorWithRed:0x2c/255.0 green:0x2c/255.0 blue:0x2e/255.0 alpha:1]
+            ? [UIColor colorWithRed:0x2e/255.0 green:0x2e/255.0 blue:0x31/255.0 alpha:1]
             : UIColor.whiteColor;
     }];
 }
@@ -60,7 +67,8 @@ static NSString * const kMode = @"ZSAppearanceMode";
         vc.view.tintColor = [self accentColor];
         if ([vc isKindOfClass:UITableViewController.class])
             ((UITableViewController *)vc).tableView.backgroundColor = [self backgroundColor];
-        else if (vc.view.backgroundColor == UIColor.systemBackgroundColor || !vc.view.backgroundColor)
+        else if (!vc.view.backgroundColor || vc.view.backgroundColor == UIColor.systemBackgroundColor ||
+                 vc.view.backgroundColor == UIColor.blackColor || vc.view.backgroundColor == UIColor.whiteColor)
             vc.view.backgroundColor = [self backgroundColor];
         [self tintSubviews:vc.view];
     }
@@ -84,9 +92,9 @@ static NSString * const kMode = @"ZSAppearanceMode";
         sub.tintColor = [self accentColor];
         if ([sub isKindOfClass:UILabel.class]) {
             UILabel *label = (id)sub;
-            // Color primary text with accent; keep secondary/tertiary hierarchy.
-            if ([label.textColor isEqual:UIColor.labelColor] || label.tag == 8201)
-                label.textColor = [self accentColor];
+            // Never paint body text with the accent: white/black accents
+            // made whole screens look blank. Only the brand title is tinted.
+            if (label.tag == 8201) label.textColor = [self accentColor];
         }
         if ([sub isKindOfClass:UITableViewCell.class])
             ((UITableViewCell *)sub).backgroundColor = [self cardColor];
@@ -104,11 +112,15 @@ static NSString * const kMode = @"ZSAppearanceMode";
     }
 }
 + (void)applyGlobally {
+    static NSUInteger generation = 0;
+    NSUInteger mine = ++generation;
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (mine != generation) return; // coalesce color-picker drag events
         for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
             if (![scene isKindOfClass:UIWindowScene.class]) continue;
             for (UIWindow *window in scene.windows) {
                 window.overrideUserInterfaceStyle = [self interfaceStyle];
+                window.backgroundColor = [self backgroundColor];
                 window.tintColor = [self accentColor];
                 [self applyToHierarchy:window.rootViewController];
             }
@@ -144,16 +156,16 @@ static NSString * const kMode = @"ZSAppearanceMode";
     // iOS Settings style: white glyph inside solid colored rounded tile.
     imageView.tintColor = UIColor.whiteColor;
     imageView.backgroundColor = color;
-    imageView.layer.cornerRadius = 7;
+    imageView.layer.cornerRadius = 9;
     imageView.clipsToBounds = YES;
     imageView.contentMode = UIViewContentModeCenter;
     if (imageView.image) {
-        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold];
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightSemibold];
         UIImage *configured = [imageView.image imageByApplyingSymbolConfiguration:config];
         if (configured) imageView.image = [configured imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     }
-    [imageView.widthAnchor constraintEqualToConstant:30].active = YES;
-    [imageView.heightAnchor constraintEqualToConstant:30].active = YES;
+    [imageView.widthAnchor constraintEqualToConstant:38].active = YES;
+    [imageView.heightAnchor constraintEqualToConstant:38].active = YES;
 }
 + (void)solidFillView:(UIView *)view colors:(NSArray<UIColor *> *)colors {
     // No gradients (user order): solid accent-tinted fill only.
@@ -233,7 +245,6 @@ static NSString * const kMode = @"ZSAppearanceMode";
 }
 - (void)colorWellChanged:(UIColorWell *)well {
     if (well.selectedColor) [ZSTheme setAccentColor:well.selectedColor];
-    [self.tableView reloadData];
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
     [t deselectRowAtIndexPath:i animated:YES];
@@ -246,7 +257,6 @@ static NSString * const kMode = @"ZSAppearanceMode";
 }
 - (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)picker {
     [ZSTheme setAccentColor:picker.selectedColor];
-    [self.tableView reloadData];
 }
 @end
 UIViewController *ZSAppearanceController(void) {

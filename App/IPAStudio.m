@@ -4617,7 +4617,7 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
 @end
 @implementation IPAFileEditorViewController { UITextView *_textView; }
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.title = self.filePath.lastPathComponent; self.view.backgroundColor = UIColor.systemBackgroundColor;
+    [super viewDidLoad]; self.title = self.filePath.lastPathComponent; self.view.backgroundColor = ZSTheme.backgroundColor;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"حفظ" style:UIBarButtonItemStyleDone target:self action:@selector(save)];
     _textView = [[UITextView alloc] initWithFrame:self.view.bounds]; _textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _textView.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular]; _textView.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
@@ -4638,7 +4638,7 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = self.filePath.lastPathComponent;
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.view.backgroundColor = ZSTheme.backgroundColor;
     UIImage *image = [UIImage imageWithContentsOfFile:self.filePath];
     UIScrollView *scroll = [UIScrollView new];
     scroll.delegate = self;
