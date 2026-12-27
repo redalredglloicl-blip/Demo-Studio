@@ -1711,7 +1711,7 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
  [NSLayoutConstraint activateConstraints:@[[card.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],[card.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],[card.topAnchor constraintEqualToAnchor:header.topAnchor constant:12],[card.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-12]]];
  UIStackView *stack=Stack(card);stack.spacing=12;
  [NSLayoutConstraint activateConstraints:@[[stack.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],[stack.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],[stack.topAnchor constraintEqualToAnchor:card.topAnchor constant:16],[stack.bottomAnchor constraintLessThanOrEqualToAnchor:card.bottomAnchor constant:-16]]];
- UIImageView *logo=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"syringe.fill"]];[ZSTheme styleIconView:logo color:UIColor.systemPurpleColor size:68];[logo.widthAnchor constraintEqualToConstant:68].active=YES;[logo.heightAnchor constraintEqualToConstant:68].active=YES;
+ UIImageView *logo=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"syringe.fill"]];[ZSTheme styleIconView:logo color:UIColor.systemPurpleColor size:68];
  UILabel *brandTitle=Label(@"بناء dylib",24,YES);brandTitle.textColor=UIColor.labelColor;
  UILabel *brandSub=Label(@"Zenith Studio",15,NO);brandSub.textColor=UIColor.secondaryLabelColor;
  UIStackView *brandText=[[UIStackView alloc]initWithArrangedSubviews:@[brandTitle,brandSub]];brandText.axis=UILayoutConstraintAxisVertical;brandText.spacing=2;

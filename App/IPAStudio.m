@@ -5897,8 +5897,6 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
 
     UIImageView *logo = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"app.badge.fill"]];
     [ZSTheme styleIconView:logo color:UIColor.systemBlueColor size:68];
-    [logo.widthAnchor constraintEqualToConstant:68].active = YES;
-    [logo.heightAnchor constraintEqualToConstant:68].active = YES;
     _headerTitle = [UILabel new];
     _headerTitle.text = @"بناء IPA";
     _headerTitle.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];

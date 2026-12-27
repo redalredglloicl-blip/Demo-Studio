@@ -52,52 +52,76 @@ static NSString * const kMode = @"ZSAppearanceMode";
     return m == 1 ? UIUserInterfaceStyleDark : (m == 2 ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified);
 }
 + (void)applyToViewController:(UIViewController *)vc {
+    // Build 88: back to the build-85-proven launch behaviour. Forcing
+    // vc.view.backgroundColor on container VCs (tab/nav, build 86) and
+    // walking every VC's .view unguarded (build 87) blanked the entry
+    // screen black. Only table VCs get the natural-dark table background;
+    // containers keep UIKit's own background.
     UIUserInterfaceStyle style = [self interfaceStyle];
     vc.overrideUserInterfaceStyle = style;
     vc.navigationController.overrideUserInterfaceStyle = style;
-    vc.view.window.overrideUserInterfaceStyle = style;
-    vc.view.tintColor = [self accentColor];
-    if ([vc isKindOfClass:UITableViewController.class]) ((UITableViewController *)vc).tableView.backgroundColor = [self backgroundColor];
-    else vc.view.backgroundColor = [self backgroundColor];
+    if (vc.isViewLoaded) {
+        vc.view.window.overrideUserInterfaceStyle = style;
+        vc.view.tintColor = [self accentColor];
+        if ([vc isKindOfClass:UITableViewController.class])
+            ((UITableViewController *)vc).tableView.backgroundColor = [self backgroundColor];
+    }
     vc.navigationController.navigationBar.tintColor = [self accentColor];
     vc.tabBarController.tabBar.tintColor = [self accentColor];
 }
-+ (void)applyStyleToViewController:(UIViewController *)vc style:(UIUserInterfaceStyle)style {
-    if (!vc) return;
-    // Root cause of partial/blank switch: VCs captured their own
-    // overrideUserInterfaceStyle at load (applyToViewController/Theme),
-    // which wins over the window trait. Reset every VC in the hierarchy
-    // to the new style; dynamic colors then resolve live, no repaint walk.
-    vc.overrideUserInterfaceStyle = style;
-    vc.view.tintColor = [self accentColor];
++ (void)applyToHierarchy:(UIViewController *)vc visited:(NSMutableSet *)visited {
+    if (!vc || [visited containsObject:vc]) return;
+    [visited addObject:vc];
+    vc.overrideUserInterfaceStyle = [self interfaceStyle];
+    if (vc.isViewLoaded) {
+        vc.view.tintColor = [self accentColor];
+        if ([vc isKindOfClass:UITableViewController.class])
+            ((UITableViewController *)vc).tableView.backgroundColor = [self backgroundColor];
+        [self tintSubviews:vc.view];
+    }
     if ([vc isKindOfClass:UINavigationController.class]) {
-        UINavigationController *nav = (UINavigationController *)vc;
+        UINavigationController *nav = (id)vc;
         nav.navigationBar.tintColor = [self accentColor];
-        for (UIViewController *child in nav.viewControllers) [self applyStyleToViewController:child style:style];
+        nav.toolbar.tintColor = [self accentColor];
+        for (UIViewController *child in nav.viewControllers) [self applyToHierarchy:child visited:visited];
     }
     if ([vc isKindOfClass:UITabBarController.class]) {
-        UITabBarController *tab = (UITabBarController *)vc;
-        tab.tabBar.tintColor = [self accentColor];
-        for (UIViewController *child in tab.viewControllers) [self applyStyleToViewController:child style:style];
+        UITabBarController *tabs = (id)vc;
+        tabs.tabBar.tintColor = [self accentColor];
+        tabs.tabBar.unselectedItemTintColor = UIColor.secondaryLabelColor;
+        for (UIViewController *child in tabs.viewControllers) [self applyToHierarchy:child visited:visited];
     }
-    for (UIViewController *child in vc.childViewControllers) [self applyStyleToViewController:child style:style];
-    if (vc.presentedViewController) [self applyStyleToViewController:vc.presentedViewController style:style];
+    for (UIViewController *child in vc.childViewControllers) [self applyToHierarchy:child visited:visited];
+    if (vc.presentedViewController) [self applyToHierarchy:vc.presentedViewController visited:visited];
+}
++ (void)tintSubviews:(UIView *)view {
+    for (UIView *sub in view.subviews) {
+        sub.tintColor = [self accentColor];
+        if ([sub isKindOfClass:UILabel.class] && sub.tag == 8201)
+            ((UILabel *)sub).textColor = [self accentColor];
+        if ([sub isKindOfClass:UITableViewCell.class])
+            ((UITableViewCell *)sub).backgroundColor = [self cardColor];
+        [self tintSubviews:sub];
+    }
 }
 + (void)applyGlobally {
-    static dispatch_once_t once; dispatch_once(&once, ^{
-        [UITableView appearance].backgroundColor = [self backgroundColor];
-        [UICollectionView appearance].backgroundColor = [self backgroundColor];
-    });
-    UIUserInterfaceStyle style = [self interfaceStyle];
-    for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *window in scene.windows) {
-            window.overrideUserInterfaceStyle = style;
-            window.backgroundColor = [self backgroundColor];
-            window.tintColor = [self accentColor];
-            [self applyStyleToViewController:window.rootViewController style:style];
+    // Build-85-proven: coalesced async, no UIAppearance proxy (build 86
+    // proxy repainted every table/collection at once), no unguarded
+    // .view access forcing off-screen tabs to load (build 87).
+    static NSUInteger generation = 0;
+    NSUInteger mine = ++generation;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (mine != generation) return;
+        for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *window in scene.windows) {
+                window.overrideUserInterfaceStyle = [self interfaceStyle];
+                window.backgroundColor = [self backgroundColor];
+                window.tintColor = [self accentColor];
+                [self applyToHierarchy:window.rootViewController visited:[NSMutableSet set]];
+            }
         }
-    }
+    });
 }
 + (NSArray<UIColor *> *)palette {
     static NSArray *p; static dispatch_once_t once; dispatch_once(&once, ^{
