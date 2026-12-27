@@ -349,6 +349,88 @@ static NSString *IPALinkFailureDetail(int linkStatus, NSString *linkOutput) {
     return [NSString stringWithFormat:@" (linkStatus=%d)%@", linkStatus,
         output.length ? [@"\n" stringByAppendingString:output] : @""];
 }
+// Swift autolink stubs (build 81): a Swift object carries LC_LINKER_OPTION
+// autolink directives for -framework UIUtilities (from the UIKit overlay)
+// and -lswiftCompatibility56/-lswiftCompatibilityPacks (runtime
+// back-deployment). The downloaded SDK index ships UIUtilities headers
+// only (no .tbd) and no compatibility archives at all (they live in the
+// Xcode toolchain, which is never redistributed), so the mixed-host lld
+// link failed with "framework/library not found" even though no direct
+// symbol is needed beyond the __swift_FORCE_LOAD markers. Generate link
+// stubs in the build directory: a UIUtilities .tbd pointing at the real
+// SubFrameworks install name, and tiny static archives defining only the
+// FORCE_LOAD symbols (no load command, no fake runtime code; the Swift
+// runtime itself resolves from /usr/lib/swift on device).
+static BOOL IPAWriteArArchive(NSString *path, NSString *memberName, NSData *object) {
+    NSMutableData *archive = [NSMutableData dataWithBytes:"!<arch>\n" length:8];
+    NSString *name = [memberName stringByAppendingString:@"/"];
+    NSMutableString *header = [NSMutableString stringWithFormat:
+        @"%-16s%-12s%-6s%-6s%-8s%-10lu`\n",
+        name.UTF8String, "0", "0", "0", "100644",
+        (unsigned long)object.length];
+    if (header.length != 60) return NO;
+    [archive appendData:[header dataUsingEncoding:NSASCIIStringEncoding]];
+    [archive appendData:object];
+    if (object.length % 2) [archive appendBytes:"\n" length:1];
+    return [archive writeToFile:path atomically:YES];
+}
+static NSString *IPASwiftAutolinkStubDir(NSString *buildDir, NSString *minimum) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *dir = [buildDir stringByAppendingPathComponent:@"SwiftAutolinkStubs"];
+    NSString *frameworkDir = [dir stringByAppendingPathComponent:@"UIUtilities.framework"];
+    [fm createDirectoryAtPath:frameworkDir withIntermediateDirectories:YES
+                   attributes:nil error:nil];
+    NSString *tbd =
+        @"--- !tapi-tbd-v3\n"
+        @"archs: [ arm64, arm64e ]\n"
+        @"platform: ios\n"
+        @"flags: [ flat_namespace ]\n"
+        @"install-name: /System/Library/SubFrameworks/UIUtilities.framework/UIUtilities\n"
+        @"current-version: 1\n"
+        @"compatibility-version: 1\n"
+        @"objc-constraint: retain_release\n"
+        @"exports:\n"
+        @"  - archs: [ arm64, arm64e ]\n"
+        @"    objc-classes: [ _UIDebugLogMessage, _UIDebugLogNode, _UIDebugLogNodeTreeStyle, _UIDebugLogStack, __UIDebugLogRootNode ]\n"
+        @"...\n";
+    [tbd writeToFile:[frameworkDir stringByAppendingPathComponent:@"UIUtilities.tbd"]
+          atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    NSArray<NSString *> *libraries = @[
+        @"swiftCompatibility50", @"swiftCompatibility51",
+        @"swiftCompatibility52", @"swiftCompatibility53",
+        @"swiftCompatibility54", @"swiftCompatibility55",
+        @"swiftCompatibility56", @"swiftCompatibility57",
+        @"swiftCompatibility58", @"swiftCompatibility59",
+        @"swiftCompatibility60", @"swiftCompatibility61",
+        @"swiftCompatibility62",
+        @"swiftCompatibilityDynamicReplacements",
+        @"swiftCompatibilityPacks"];
+    for (NSString *library in libraries) {
+        NSString *archivePath = [dir stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"lib%@.a", library]];
+        if ([fm fileExistsAtPath:archivePath]) continue;
+        NSString *sourcePath = [dir stringByAppendingPathComponent:
+            [library stringByAppendingPathExtension:@"c"]];
+        NSString *objectPath = [dir stringByAppendingPathComponent:
+            [library stringByAppendingPathExtension:@"o"]];
+        NSString *code = [NSString stringWithFormat:
+            @"char __swift_FORCE_LOAD_$_%@ = 0;\n", library];
+        if (![code writeToFile:sourcePath atomically:YES
+                      encoding:NSUTF8StringEncoding error:nil]) continue;
+        NSString *output = nil;
+        int status = TMCRunCompilerTool(@[@"clang", @"-cc1", @"-triple",
+            [NSString stringWithFormat:@"arm64-apple-ios%@", minimum],
+            @"-emit-obj", @"-x", @"c", @"-O2",
+            @"-o", objectPath, sourcePath], &output);
+        NSData *object = status == 0
+            ? [NSData dataWithContentsOfFile:objectPath] : nil;
+        if (object.length)
+            // Short member name: ar headers hold 16 bytes, and
+            // "swiftCompatibility56.o" would overflow the field.
+            IPAWriteArArchive(archivePath, @"stub.o", object);
+    }
+    return dir;
+}
 static NSSet<NSString *> *IPAFrameworkNames(void) {
     return [NSSet setWithArray:@[
         @"UIKit",@"Foundation",@"AVFoundation",@"CoreLocation",@"MapKit",@"CoreData",@"WebKit",
@@ -3259,8 +3341,16 @@ static BOOL IPABuildGenericExtensions(NSString *projectPath, NSString *buildDir,
             @"-rpath", @"@executable_path/../../Frameworks"] mutableCopy];
         if (!isSwiftExt) [linkArguments addObject:@"-lc++"];
         if (isSwiftExt) {
+            NSString *autolinkStubDir =
+                IPASwiftAutolinkStubDir(buildDir, minimum);
             [linkArguments addObjectsFromArray:@[
                 @"-L", [sdk stringByAppendingPathComponent:@"usr/lib/swift"],
+                @"-F", [sdk stringByAppendingPathComponent:
+                            @"System/Library/SubFrameworks"],
+                @"-F", [sdk stringByAppendingPathComponent:
+                            @"System/Library/PrivateFrameworks"],
+                @"-F", autolinkStubDir,
+                @"-L", autolinkStubDir,
                 @"-rpath", @"/usr/lib/swift"]];
             for (NSString *library in @[@"swiftCore", @"swiftFoundation",
                     @"swiftDispatch", @"swiftObjectiveC", @"swiftUIKit",
@@ -4357,6 +4447,18 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         [linkArguments addObjectsFromArray:@[
             @"-L", [swiftLinkSDK stringByAppendingPathComponent:@"usr/lib/swift"],
             @"-rpath", @"/usr/lib/swift"]];
+        // Autolink directives in the Swift object name UIUtilities
+        // (SubFrameworks, headers-only in the downloaded SDK) and the
+        // swiftCompatibility archives (absent from the SDK); the stub
+        // dir satisfies both without redistributing Apple archives.
+        NSString *autolinkStubDir = IPASwiftAutolinkStubDir(buildDir, minimum);
+        [linkArguments addObjectsFromArray:@[
+            @"-F", [swiftLinkSDK stringByAppendingPathComponent:
+                        @"System/Library/SubFrameworks"],
+            @"-F", [swiftLinkSDK stringByAppendingPathComponent:
+                        @"System/Library/PrivateFrameworks"],
+            @"-F", autolinkStubDir,
+            @"-L", autolinkStubDir]];
         if (hasHostSwift)
             [linkArguments addObjectsFromArray:@[@"-F",
                 [swiftLinkSDK stringByAppendingPathComponent:
