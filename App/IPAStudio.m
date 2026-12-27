@@ -5941,19 +5941,14 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     CGFloat width = self.tableView.bounds.size.width;
     if (width <= 0) width = self.view.bounds.size.width;
     if (width <= 0) width = UIScreen.mainScreen.bounds.size.width;
-    // Width is dynamic; height comes from Auto Layout fitting, so rotation,
-    // split view and Dynamic Type all resize the header correctly.
-    _headerView.frame = CGRectMake(0, 0, width, _headerView.frame.size.height);
-    [_headerView setNeedsLayout];
-    [_headerView layoutIfNeeded];
-    CGFloat height = [_headerView systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
-                                withHorizontalFittingPriority:UILayoutPriorityRequired
-                                      verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;
-    if (fabs(_headerView.frame.size.height - height) > 0.5 ||
-        fabs(self.tableView.tableHeaderView.frame.size.width - width) > 0.5) {
-        _headerView.frame = CGRectMake(0, 0, width, height);
+    // Fixed height, width-only adjustment. Never measure with
+    // systemLayoutSizeFittingSize inside a layout pass: reassigning
+    // tableHeaderView re-enters layout and watchdog-kills scene creation.
+    if (fabs(_headerView.frame.size.width - width) > 0.5 ||
+        fabs(_headerView.frame.size.height - 264) > 0.5) {
+        _headerView.frame = CGRectMake(0, 0, width, 264);
         if (self.tableView.tableHeaderView == _headerView)
-            self.tableView.tableHeaderView = _headerView; // re-assign to apply new size
+            self.tableView.tableHeaderView = _headerView;
     }
 }
 - (void)refreshHeader {

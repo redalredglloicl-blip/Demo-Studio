@@ -1818,7 +1818,6 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
 - (void)createProject{[self.navigationController pushViewController:[[StudioCreate alloc] initWithStyle:UITableViewStyleInsetGrouped] animated:YES];}
 - (void)settings{[self.navigationController pushViewController:[[StudioSettings alloc] initWithStyle:UITableViewStyleInsetGrouped] animated:YES];}
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s{return self.allProjects&&!self.trashMode?(self.visibleProjects.count?:1):self.recent.count?(self.trashMode?self.recent.count:MIN(3,self.recent.count)):1;}
-- (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];UIView *header=self.tableView.tableHeaderView;if(!header)return;CGFloat width=self.tableView.bounds.size.width;UIStackView *stack=header.subviews.firstObject;CGFloat height=[stack systemLayoutSizeFittingSize:CGSizeMake(MAX(1,width-44),UILayoutFittingCompressedSize.height) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height+14;if(fabs(header.bounds.size.height-height)>1||fabs(header.bounds.size.width-(width-32))>1){header.frame=CGRectMake(16,12,width-32,height);self.tableView.tableHeaderView=header;}}
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section{return self.allProjects&&!self.trashMode?CGFLOAT_MIN:38;}
 - (UIView *)tableView:(UITableView *)t viewForHeaderInSection:(NSInteger)section {
  if(self.allProjects&&!self.trashMode)return nil;
