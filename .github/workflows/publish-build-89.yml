@@ -17,7 +17,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          gh run download RUN_ID_TO_FILL --repo "$GITHUB_REPOSITORY" --name "Zenith-Studio-ipa" --dir dist
+          gh run download 52132206421 --repo "$GITHUB_REPOSITORY" --name "Zenith-Studio-ipa" --dir dist
           test -f dist/Zenith-Studio.ipa
           test "$(find dist -type f | wc -l | tr -d ' ')" = "1"
           SIZE="$(stat -c %s dist/Zenith-Studio.ipa)"
@@ -69,7 +69,7 @@ jobs:
           Zenith Studio Build 89
 
           - Source commit: 271b4fee7c7ee27e2251602d033164d0909911cb
-          - Build run: https://github.com/redalredglloicl-blip/Zenith-Studio/actions/runs/RUN_ID_TO_FILL
+          - Build run: https://github.com/redalredglloicl-blip/Zenith-Studio/actions/runs/52132206421
           - Asset: Zenith-Studio.ipa (direct IPA, unsigned)
           - Size: $SIZE bytes
           - SHA-256: $SHA
