@@ -4,7 +4,6 @@
 #import "Build/TMCBuildCheckpoint.h"
 #import "RuntimeDiagnostics.h"
 #import "GlassSupport.h"
-#import "RemotePatch.h"
 #import <UIKit/UIKit.h>
 #import <ios_system/ios_system.h>
 #import <mach-o/loader.h>
@@ -1036,7 +1035,6 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
 - (BOOL)finishLaunching:(NSDictionary *)options {
     [UIView appearance].semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
     [NSUserDefaults.standardUserDefaults registerDefaults:@{@"StudioTheme":@1, @"StudioFont":@14, @"StudioSDKVersion":@"16.4", @"StudioDeploymentTarget":@"15.0"}];
-    [ZSRemotePatch loadCachedPatch];
     NSAssert(self.window.windowScene, @"مركب من طراز UIWindowScene مطلوب قبل البدء");
     self.window.tintColor=[UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *trait){return trait.userInterfaceStyle==UIUserInterfaceStyleDark?[UIColor colorWithRed:0.789 green:0.789 blue:0.789 alpha:1]:[UIColor colorWithRed:0.322 green:0.322 blue:0.322 alpha:1];}];
     NSString *documents=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
@@ -1071,7 +1069,6 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
         self.window.rootViewController=[[TMCNavigationController alloc] initWithRootViewController:TMCStudioEditorRegression()];
 #endif
     [self.window makeKeyAndVisible];
-    [ZSRemotePatch start];
     NSURL *incoming=options[UIApplicationLaunchOptionsURLKey];if(incoming)dispatch_async(dispatch_get_main_queue(),^{TFIncomingReceive(self.window.rootViewController,incoming);});
     return YES;
 }

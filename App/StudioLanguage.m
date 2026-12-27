@@ -1,7 +1,6 @@
 
 #import "ZSTheme.h"
 #import "StudioLanguage.h"
-#import "RemotePatch.h"
 #import <objc/runtime.h>
 BOOL ZSStudioLanguageIsEnglish(void){return [[NSUserDefaults.standardUserDefaults stringForKey:@"StudioLanguage"] isEqual:@"en"];}
 
@@ -651,7 +650,6 @@ static NSDictionary *ZSMap(void){static NSDictionary *m;static dispatch_once_t o
 @"الكل":@"All",
 @"الكميات":@"Counts",
 @"اللغة":@"Language",
-@"التحديثات الداخلية وإصلاحات للأخطاء":@"Internal Updates and Bug Fixes",
 @"غير مدعومة بشكل كامل في الوقت الحالي":@"Not fully supported at this time",
 @"Swift — غير مدعومة بشكل كامل في الوقت الحالي":@"Swift — Not fully supported at this time",
 @"هذه اللغة البرمجية غير مدعومة بشكل كامل في الوقت الحالي. لم يتغير المشروع المحلي.":@"This programming language is not fully supported at this time. The local project was not changed.",
@@ -1711,8 +1709,6 @@ static NSDictionary *ZSMap(void){static NSDictionary *m;static dispatch_once_t o
 @"الأرشيف · %luالدخول%@ · %luرؤساء":@"Archive · %lu entries%@ · %lu headers",
 @"الأرشيف يحتوي على قيود التشفير. إدخال كلمات السر للعمليات":@"The archive contains encrypted entries. Enter the password for operations",
 @"البيانات الأصلية":@"Original data",
-@"التحديثات الداخلية إجبارية ولا يمكن الرجوع عنها.":@"Internal updates are mandatory and cannot be rolled back.",
-@"التحديثات الداخلية وإصلاحات للأخطاء محدثة.":@"Internal updates and bug fixes are up to date.",
 @"التحديثات المنشورة غير صالحة وتم تجاهلها.":@"The published updates are invalid and were ignored.",
 @"البيانات الوصفية للاختبار الافتراضي (الغاية الشاملة)":@"Default test metadata (overall purpose)",
 @"التوقيع: تم التحقق من صحة جميع المكتبات الدينامية المصدرة بنجاح من خلال صفحة التوقيع على الإعلان؛ لا يزال تحميل المعدات يتطلب قياسات بيئية مستهدفة. \n":@"Signing: all exported dynamic libraries passed ad-hoc signature validation; loading on device still requires target-environment testing. \n",
@@ -1728,17 +1724,13 @@ static NSDictionary *ZSMap(void){static NSDictionary *m;static dispatch_once_t o
 @"تصحيح مطلوب: القيمة «%s» في المكتبات هي إصدار SDK؛ احذفها من المكتبات؛ الأساس الوحيد SDK Zenith المطوّر 16.4.\n":@"Fix required: the value “%s” in Libraries is an SDK version; remove it from Libraries. The only base is the enhanced Zenith SDK 16.4.\n",
 @"تطبيق المحفوظات":@"App archives",
 @"تعذر استلام الملف":@"Could Not Receive File",
-@"تعذر تفعيل التحديثات الداخلية.":@"Could not activate the internal updates.",
-@"تعذر حفظ التحديثات الداخلية.":@"Could not save the internal updates.",
 @"تعليمات ARM64":@"ARM64 Instructions",
 @"تغيرت التحديثات دون زيادة patchVersion؛ تم تجاهلها.":@"The updates changed without increasing patchVersion; they were ignored.",
 @"تم الرجوع":@"Rolled back",
-@"تم تطبيق التحديثات الداخلية %ld.":@"Internal updates %ld applied.",
 @"توجد تحديثات أحدث مفعلة.":@"Newer updates are already active.",
 @"توفير أسماء مستعملي المستودعات والوصول إلى الكينات في البيئات النائية":@"Provide repository usernames and token access for remote environments",
 @"توقيع المكتبة الديناميكية غير صالح":@"Invalid dynamic library signature",
 @"جارٍ استلام الملف":@"Receiving file…",
-@"جارٍ فحص التحديثات الداخلية وإصلاحات للأخطاء…":@"Checking for internal updates and bug fixes…",
 @"دليل توقيع المكتبة الديناميكية غير صالح":@"Invalid dynamic library signature directory",
 @"رفض التوثيق، يرجى التحقق من اسم المستخدم، PT privileges and warehouse access rights":@"Authentication was rejected; check the username, token privileges, and repository access rights",
 @"رقعة بعيدة غير صالحة":@"Invalid remote patch",
@@ -1747,7 +1739,6 @@ static NSDictionary *ZSMap(void){static NSDictionary *m;static dispatch_once_t o
 @"سياسة بناء نقاط التفتيش":@"Checkpoint Build Policy",
 @"سيُحذف محتوى الملف كاملاً. يمكنك التراجع بعد الحذف.":@"The entire file content will be deleted. You can undo after deleting.",
 @"طرد ديبيان":@"Debian package",
-@"فحص التحديثات الداخلية يعمل الآن.":@"The internal update check is already running.",
 @"فقط الملفات العادية في 4 GB يتم استلامها بدون وصلات.":@"Only regular files up to 4 GB are received, without links.",
 @"قائمة بالنتائج الفعلية لكل استفسار؛ Only رجوع lists the group ofpackagings. لا يمكن إغلاق ملف مؤقت: ٪، تحديد الأجهزة.":@"A list of actual results for each query; only return lists the group of packages. Cannot close temporary file: ٪, device selection.",
 @"لا توجد تحديثات داخلية منشورة.":@"No internal updates are published.",
@@ -2496,9 +2487,7 @@ static NSDictionary *ZSReverse(void){static NSDictionary *m;static dispatch_once
 NSString *ZSStudioLocalized(NSString *text){
  if(!text.length)return text;
  if(ZSStudioLanguageIsEnglish()){
-  NSString *remote=[ZSRemotePatch translationForText:text english:YES]; if(remote)return remote;
   NSString *arabic=ZSReverse()[text];
-  if(arabic){remote=[ZSRemotePatch translationForText:arabic english:YES]; if(remote)return remote;}
   NSString *v=ZSMap()[text]; if(v)return v;
   // Dynamic strings: translate known Arabic fragments, longest first.
   NSMutableString *s=[text mutableCopy]; BOOL changed=NO;
@@ -2506,9 +2495,7 @@ NSString *ZSStudioLocalized(NSString *text){
   for(NSString *k in keys){if(k.length<3||[k containsString:@"%"])continue; if([s containsString:k]){[s replaceOccurrencesOfString:k withString:ZSMap()[k] options:0 range:NSMakeRange(0,s.length)];changed=YES;}}
   return changed?s:text;
  } else {
-  NSString *remote=[ZSRemotePatch translationForText:text english:NO]; if(remote)return remote;
   NSString *arabic=ZSReverse()[text];
-  if(arabic){remote=[ZSRemotePatch translationForText:arabic english:NO]; if(remote)return remote;}
   return arabic?:text;
  }
 }
@@ -2722,9 +2709,6 @@ static void ZSRefreshView(UIView *v);
  ZSSwizzle(UIView.class,@selector(setAccessibilityLabel:),@selector(zs_viewSetAccessibilityLabel:));
  ZSSwizzle(UIBarItem.class,@selector(setAccessibilityLabel:),@selector(zs_barItemSetAccessibilityLabel:));
  [UIView appearance].semanticContentAttribute=ZSStudioLanguageIsEnglish()?UISemanticContentAttributeForceLeftToRight:UISemanticContentAttributeForceRightToLeft;
- [NSNotificationCenter.defaultCenter addObserverForName:ZSRemotePatchDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note){
-  for(UIWindow *w in UIApplication.sharedApplication.windows)ZSRefreshView(w);
- }];
 }
 @end
 static void ZSRefreshView(UIView *v){

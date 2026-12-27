@@ -13,7 +13,6 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "Studio.h"
 #import "StudioLanguage.h"
-#import "RemotePatch.h"
 #import "ZSSwiftSDK.h"
 #import "Build/ZSBuildBackground.h"
 #import "CompilerController.h"
@@ -344,7 +343,7 @@ static NSArray *StudioSettingSections(void){return @[
  @{@"title":@"البناء",@"rows":@[@[@"build",@"إعدادات البناء الافتراضية",@"hammer",@""],@[@"optimization",@"تحسين البناء",@"speedometer",@""],@[@"git",@"Git",@"point.3.connected.trianglepath.dotted",@""],@[@"swiftSDK",@"Swift SDK",@"swift",@""]]},
  @{@"title":@"الطرفية",@"rows":@[@[@"terminal",@"الطرفية",@"terminal",@""],@[@"tools",@"تثبيت الأدوات",@"shippingbox",@""]]},
  @{@"title":@"التقارير",@"rows":@[@[@"headers",@"ملفات ترويسة IPA",@"doc.text.magnifyingglass",@""],@[@"crash",@"تحليل الأعطال",@"waveform.path.ecg",@""]]},
- @{@"title":@"اللغة",@"rows":@[@[@"language",@"اللغة",@"globe",@""],@[@"remotePatch",@"التحديثات الداخلية وإصلاحات للأخطاء",@"arrow.triangle.2.circlepath",@""]]},
+ @{@"title":@"اللغة",@"rows":@[@[@"language",@"اللغة",@"globe",@""]]},
  @{@"title":@"حول",@"rows":@[@[@"developer",@"المطور",@"person.crop.circle",@"@Rosia1Q"],@[@"acknowledgements",@"الإقرارات والتراخيص",@"doc.text",@""]]},
  ];}
 @implementation StudioSettings
@@ -362,7 +361,6 @@ static NSArray *StudioSettingSections(void){return @[
  if([key isEqual:@"optimization"])c.detailTextLabel.text=OptimizationName(GlobalOptimization());
  if([key isEqual:@"language"])c.detailTextLabel.text=ZSStudioLanguageIsEnglish()?@"English":@"العربية";
  if([key isEqual:@"developer"])c.detailTextLabel.text=@"@Rosia1Q";
- if([key isEqual:@"remotePatch"])c.detailTextLabel.text=[ZSRemotePatch statusTextEnglish:ZSStudioLanguageIsEnglish()];
  if([key isEqual:@"swiftSDK"])c.detailTextLabel.text=ZSSwiftSDKManager.sharedManager.statusText;
  if([key isEqual:@"appearance"])c.detailTextLabel.text=@[@"تلقائي",@"داكن",@"فاتح"][[ZSTheme appearanceMode]];
  
@@ -383,13 +381,6 @@ static NSArray *StudioSettingSections(void){return @[
  else if([key isEqual:@"swiftSDK"])page=[ZSSwiftSDKManager.sharedManager downloadViewController];
  else if([key isEqual:@"acknowledgements"])page=[ZSSwiftSDKManager.sharedManager acknowledgementsViewController];
  else if([key isEqual:@"developer"]){[UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://t.me/Rosia1Q"] options:@{} completionHandler:nil];return;}
- else if([key isEqual:@"remotePatch"]){
-  __weak typeof(self) weak=self;
-  [ZSRemotePatch refreshWithCompletion:^(__unused BOOL success, NSString *message){
-   [weak.tableView reloadData]; Message(weak,@"التحديثات الداخلية وإصلاحات للأخطاء",message);
-  }];
-  return;
- }
  else if([key isEqual:@"optimization"]){StudioOptimizationPicker *picker=[[StudioOptimizationPicker alloc]initWithStyle:UITableViewStyleInsetGrouped];picker.selected=GlobalOptimization();picker.symbolPolicy=[NSUserDefaults.standardUserDefaults stringForKey:@"StudioSymbolPolicy"]?:@"auto";picker.symbolCompletion=^(NSString *value){[NSUserDefaults.standardUserDefaults setObject:value forKey:@"StudioSymbolPolicy"];return YES;};__weak typeof(self) weak=self;picker.completion=^(NSString *value){[NSUserDefaults.standardUserDefaults setObject:value forKey:@"StudioOptimization"];[weak.tableView reloadData];};page=picker;}
  if(page){[self.navigationController pushViewController:page animated:YES];return;}
  

@@ -6,7 +6,6 @@
 #import "IPAProEditor.h"
 #import "Studio.h"
 #import "StudioLanguage.h"
-#import "RemotePatch.h"
 #import "ZSSwiftSDK.h"
 #import "Build/ZSBuildBackground.h"
 #import <PhotosUI/PhotosUI.h>
@@ -1930,8 +1929,7 @@ static BOOL IPABuildKeyboardExtension(NSString *projectPath, NSString *buildDir,
         [arguments addObjectsFromArray:@[@"-internal-isystem", [sdk stringByAppendingPathComponent:@"usr/include"], @"-I", include, @"-I", projectPath, @"-I", keyboardDir, @"-I", source.stringByDeletingLastPathComponent, @"-I", [projectPath stringByAppendingPathComponent:@"Sources"], @"-I", [projectPath stringByAppendingPathComponent:@"App"], @"-I", [projectPath stringByAppendingPathComponent:@"include"], @"-F", [sdk stringByAppendingPathComponent:@"System/Library/Frameworks"], @"-mframe-pointer=non-leaf", @"-funwind-tables=1"]];
         [arguments addObjectsFromArray:@[@"-include", glassHeader]];
         if (!cpp) [arguments addObject:@"-std=gnu17"];
-        [arguments addObject:[ZSRemotePatch buildSettings][@"optimization"] ?: @"-O2"];
-        [arguments addObjectsFromArray:[ZSRemotePatch buildSettings][@"compilerFlags"] ?: @[]];
+        [arguments addObject:@"-O2"];
         if (cpp) [arguments addObjectsFromArray:@[@"-x", objc ? @"objective-c++" : @"c++", @"-fcxx-exceptions"]];
         else if (objc) [arguments addObjectsFromArray:@[@"-x", @"objective-c"]];
         else [arguments addObjectsFromArray:@[@"-x", @"c"]];
@@ -3191,10 +3189,7 @@ static BOOL IPABuildGenericExtensions(NSString *projectPath, NSString *buildDir,
                 @"-mframe-pointer=non-leaf", @"-funwind-tables=1"]];
             [arguments addObjectsFromArray:@[@"-include", glassHeader]];
             if (!cpp) [arguments addObject:@"-std=gnu17"];
-            [arguments addObject:[ZSRemotePatch buildSettings][@"optimization"]
-                                 ?: @"-O2"];
-            [arguments addObjectsFromArray:
-                [ZSRemotePatch buildSettings][@"compilerFlags"] ?: @[]];
+            [arguments addObject:@"-O2"];
             if (cpp) [arguments addObjectsFromArray:@[@"-x",
                 objc ? @"objective-c++" : @"c++", @"-fcxx-exceptions"]];
             else if (objc) [arguments addObjectsFromArray:@[@"-x",
@@ -3608,7 +3603,6 @@ files[@"Sources/ZenithApp.swift"]=@"import SwiftUI\n\n@main\nstruct ZenithApp: A
 files[@"README.md"]=@"# Swift — Zenith Studio\n\nمشروع Swift وSwiftUI حقيقي يُجمَّع داخل Zenith Studio.\n\n- نقطة الدخول: `Sources/ZenithApp.swift` مع `@main`.\n- الحالة: `@StateObject` مع `ObservableObject`.\n- غير مدعوم في الوقت الحالي: `@State` و`@Observable` و`#Preview` و`@Model` (تحتاج إضافات مترجم غير مضمّنة).\n- يلزم تنزيل iOS SDK من الإعدادات ← البناء ← Swift SDK بحساب Apple الخاص بك قبل أول بناء.\n";
 }
 else if([type isEqualToString:@"javascript"]){files[@"Sources/Models/Greeting.js"]=@"function greetingText() { return \"Zenith Studio\"; }\n";files[@"Sources/main.js"]=@"// JavaScriptCore app. See LANGUAGES.md for the native Zenith bridge.\nZenith.setTitle(\"Zenith\");\nvar count = 0;\nvar countLabel = Zenith.label(greetingText());\nZenith.button(\"زيادة العدد\", function () { count += 1; Zenith.setLabel(countLabel, \"العدد: \" + count); });\n";}
-[files addEntriesFromDictionary:[ZSRemotePatch templateFilesForType:type displayName:displayName]];
 return files;}
 
 
@@ -3969,7 +3963,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
     if (usesJavaScriptCoreHost) {
         NSString *hostTemplate = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"IPATemplates/ZenithIPAHost.m"];
         NSError *hostError = nil;
-        NSString *hostSource = [ZSRemotePatch assetNamed:@"ZenithIPAHost.m"] ?: [NSString stringWithContentsOfFile:hostTemplate encoding:NSUTF8StringEncoding error:&hostError];
+        NSString *hostSource = [NSString stringWithContentsOfFile:hostTemplate encoding:NSUTF8StringEncoding error:&hostError];
         if (!hostSource) { *errorMessage = [NSString stringWithFormat:@"تعذر تحميل مضيف JavaScriptCore: %@", hostError.localizedDescription ?: @"الملف غير موجود."]; return NO; }
         NSString *hostPath = [buildDir stringByAppendingPathComponent:@"ZenithIPAHost.m"];
         if (![hostSource writeToFile:hostPath atomically:YES encoding:NSUTF8StringEncoding error:&hostError]) { *errorMessage = hostError.localizedDescription; return NO; }
@@ -4057,12 +4051,6 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         }
         if (![manualLibraries containsObject:library]) [manualLibraries addObject:library];
     }
-    NSDictionary *remoteBuild = [ZSRemotePatch buildSettings];
-    for (NSString *framework in remoteBuild[@"frameworks"] ?: @[])
-        if ([IPAFrameworkNames() containsObject:framework] && ![manualFrameworks containsObject:framework])
-            [manualFrameworks addObject:framework];
-    for (NSString *library in remoteBuild[@"libraries"] ?: @[])
-        if (![manualLibraries containsObject:library]) [manualLibraries addObject:library];
     NSMutableArray *detectedFrameworks = [IPAAutoDetectFrameworks((isSwiftProject || hasHostSwift) ? [sources arrayByAddingObjectsFromArray:languageSources] : sources) mutableCopy];
     if (detectedFrameworks.count) {
         log([NSString stringWithFormat:@"الإطارات المكتشفة تلقائياً من المصدر: %@.", [detectedFrameworks componentsJoinedByString:@", "]]);
@@ -4149,8 +4137,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         if (cpp) [arguments addObjectsFromArray:@[@"-stdlib=libc++", @"-std=gnu++17", @"-internal-isystem", [sdk stringByAppendingPathComponent:@"usr/include/c++/v1"]]];
         [arguments addObjectsFromArray:@[@"-internal-isystem", [sdk stringByAppendingPathComponent:@"usr/include"], @"-I", include, @"-I", projectPath, @"-I", source.stringByDeletingLastPathComponent, @"-I", [projectPath stringByAppendingPathComponent:@"Sources"], @"-I", [projectPath stringByAppendingPathComponent:@"App"], @"-I", [projectPath stringByAppendingPathComponent:@"include"], @"-F", [sdk stringByAppendingPathComponent:@"System/Library/Frameworks"], @"-F", [projectPath stringByAppendingPathComponent:@"Frameworks"], @"-mframe-pointer=non-leaf", @"-funwind-tables=1"]];
         if (!isSwiftProject) [arguments addObjectsFromArray:@[@"-include", glassHeader]]; if (!cpp) [arguments addObject:@"-std=gnu17"];
-        [arguments addObject:[ZSRemotePatch buildSettings][@"optimization"] ?: @"-O2"];
-        [arguments addObjectsFromArray:[ZSRemotePatch buildSettings][@"compilerFlags"] ?: @[]];
+        [arguments addObject:@"-O2"];
         if (cpp) [arguments addObjectsFromArray:@[@"-x", objc ? @"objective-c++" : @"c++", @"-fcxx-exceptions"]];
         else if (objc) [arguments addObjectsFromArray:@[@"-x", @"objective-c"]];
         else [arguments addObjectsFromArray:@[@"-x", @"c"]];
@@ -4246,12 +4233,6 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
             log([NSString stringWithFormat:@"جسر Swift إلى Objective-C: %@",
                  bridgingHeader.lastPathComponent]);
         }
-        // Remote-patch channel (build 70): safe Swift frontend flags
-        // can be adjusted without a new IPA.
-        NSArray *patchSwiftFlags = [ZSRemotePatch buildSettings][@"swiftFrontendFlags"];
-        if ([patchSwiftFlags isKindOfClass:NSArray.class])
-            for (id flag in patchSwiftFlags)
-                if ([flag isKindOfClass:NSString.class]) [swiftArguments addObject:flag];
         [swiftArguments addObjectsFromArray:@[@"-o", swiftObject]];
         // No macro-plugin flags: @State/@Observable/#Preview/@Model were
         // rejected above instead of failing obscurely in the frontend.
@@ -4387,7 +4368,6 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
     NSSet *weakFrameworks=[NSSet setWithArray:@[@"ActivityKit",@"WidgetKit",@"Translation",@"AppIntents",@"TipKit",@"Charts",@"VisionKit",@"MusicKit",@"ShazamKit",@"WeatherKit",@"FoundationModels",@"AlarmKit",@"AccessorySetupKit",@"FinanceKit"]];
     for (NSString *framework in allFrameworks) if (![defaultFrameworks containsObject:framework]) [linkArguments addObjectsFromArray:@[([weakFrameworks containsObject:framework] || [configWeakFrameworks containsObject:framework])?@"-weak_framework":@"-framework", framework]];
     for (NSString *library in manualLibraries) [linkArguments addObject:[@"-l" stringByAppendingString:library]];
-    [linkArguments addObjectsFromArray:[ZSRemotePatch buildSettings][@"linkerFlags"] ?: @[]];
     // Embedded frameworks/dylibs/static libraries (build 74): link
     // against Frameworks/ and pass dylib/.a paths as link inputs; the
     // binaries themselves are copied into the app after linking.
@@ -4573,7 +4553,6 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
             else log([NSString stringWithFormat:@"تجاهل مفتاح infoPlist غير صالح: %@", key]);
         }
     }
-    [plist addEntriesFromDictionary:[ZSRemotePatch generatedPlistOverrides]];
     plist[@"CFBundleExecutable"] = executableName;
     plist[@"CFBundleIdentifier"] = bundleID;
     plist[@"CFBundlePackageType"] = @"APPL";
