@@ -5138,7 +5138,7 @@ static NSDictionary *IPAPendingMove;
         : UITableViewCellAccessoryDisclosureIndicator;
     cell.textLabel.font = [UIFont systemFontOfSize:17];
     BOOL isDir = NO; [NSFileManager.defaultManager fileExistsAtPath:[self pathForEntry:_files[indexPath.row]] isDirectory:&isDir];
-    cell.imageView.image = [UIImage systemImageNamed:isDir ? @"folder.fill" : @"doc.text.fill"];
+    cell.imageView.image = [UIImage systemImageNamed:[ZSTheme symbolForFileName:_files[indexPath.row] isDirectory:isDir]];
     [ZSTheme styleIconView:cell.imageView color:isDir ? UIColor.systemYellowColor : [ZSTheme colorForFileExtension:_files[indexPath.row].pathExtension]];
     return cell;
 }

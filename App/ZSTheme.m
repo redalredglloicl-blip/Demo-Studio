@@ -152,6 +152,38 @@ static NSString * const kMode = @"ZSAppearanceMode";
     if ([@[@"sh",@"py",@"rb",@"pl"] containsObject:ext]) return UIColor.systemGreenColor;
     return [self accentColor];
 }
++ (NSString *)symbolForFileName:(NSString *)name isDirectory:(BOOL)isDirectory {
+    if (isDirectory) return @"folder.fill";
+    NSString *ext = name.pathExtension.lowercaseString;
+    NSString *lower = name.lowercaseString;
+    if ([lower isEqual:@"makefile"] || [lower isEqual:@"cmakelists.txt"]) return @"hammer.fill";
+    if ([lower hasPrefix:@".git"]) return @"point.3.connected.trianglepath.dotted";
+    NSDictionary *map = @{
+        @"png":@"photo.fill", @"jpg":@"photo.fill", @"jpeg":@"photo.fill", @"gif":@"photo.fill",
+        @"webp":@"photo.fill", @"heic":@"photo.fill", @"svg":@"photo.fill", @"bmp":@"photo.fill",
+        @"swift":@"swift", @"m":@"chevron.left.forwardslash.chevron.right",
+        @"mm":@"chevron.left.forwardslash.chevron.right", @"xm":@"chevron.left.forwardslash.chevron.right",
+        @"x":@"chevron.left.forwardslash.chevron.right",
+        @"h":@"h.square.fill", @"hpp":@"h.square.fill", @"hh":@"h.square.fill",
+        @"c":@"c.square.fill", @"cpp":@"c.square.fill", @"cc":@"c.square.fill", @"cxx":@"c.square.fill",
+        @"js":@"j.square.fill", @"mjs":@"j.square.fill", @"ts":@"t.square.fill",
+        @"json":@"curlybraces.square.fill", @"plist":@"list.bullet.rectangle.fill",
+        @"xml":@"chevron.left.forwardslash.chevron.right", @"html":@"globe", @"css":@"paintbrush.fill",
+        @"md":@"doc.richtext.fill", @"txt":@"doc.text.fill", @"rtf":@"doc.richtext.fill",
+        @"dylib":@"shippingbox.fill", @"framework":@"shippingbox.fill", @"a":@"shippingbox.fill",
+        @"deb":@"shippingbox.fill", @"o":@"shippingbox.fill",
+        @"ipa":@"app.fill", @"zip":@"archivebox.fill", @"tar":@"archivebox.fill",
+        @"gz":@"archivebox.fill", @"xz":@"archivebox.fill", @"7z":@"archivebox.fill", @"rar":@"archivebox.fill",
+        @"mp3":@"music.note", @"wav":@"waveform", @"m4a":@"music.note", @"aac":@"music.note", @"ogg":@"music.note",
+        @"mp4":@"play.rectangle.fill", @"mov":@"play.rectangle.fill", @"mkv":@"play.rectangle.fill", @"avi":@"play.rectangle.fill",
+        @"pdf":@"doc.fill", @"sh":@"terminal.fill", @"py":@"terminal.fill", @"rb":@"terminal.fill",
+        @"entitlements":@"lock.shield.fill", @"cer":@"lock.shield.fill", @"p12":@"lock.shield.fill",
+        @"mobileprovision":@"lock.shield.fill", @"ttf":@"textformat", @"otf":@"textformat",
+        @"car":@"photo.stack.fill", @"storyboard":@"rectangle.3.group.fill", @"xib":@"rectangle.3.group.fill",
+        @"strings":@"character.book.closed.fill", @"db":@"cylinder.fill", @"sqlite":@"cylinder.fill",
+    };
+    return map[ext] ?: @"doc.fill";
+}
 + (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color {
     // iOS Settings style: white glyph inside solid colored rounded tile.
     imageView.tintColor = UIColor.whiteColor;

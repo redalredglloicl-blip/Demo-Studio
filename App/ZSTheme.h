@@ -13,6 +13,7 @@ extern NSString * const ZSThemeChangedNotification;
 + (void)applyGlobally;
 + (UIColor *)colorForKey:(NSString *)key;
 + (UIColor *)colorForFileExtension:(NSString *)ext;
++ (NSString *)symbolForFileName:(NSString *)name isDirectory:(BOOL)isDirectory;
 + (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color;
 + (void)solidFillView:(UIView *)view colors:(NSArray<UIColor *> *)colors;
 + (UIImage *)avatarImageForName:(NSString *)name size:(CGFloat)size;
