@@ -5139,7 +5139,7 @@ static NSDictionary *IPAPendingMove;
     cell.textLabel.font = [UIFont systemFontOfSize:17];
     BOOL isDir = NO; [NSFileManager.defaultManager fileExistsAtPath:[self pathForEntry:_files[indexPath.row]] isDirectory:&isDir];
     cell.imageView.image = [UIImage systemImageNamed:[ZSTheme symbolForFileName:_files[indexPath.row] isDirectory:isDir]];
-    [ZSTheme styleIconView:cell.imageView color:isDir ? UIColor.systemYellowColor : [ZSTheme colorForFileExtension:_files[indexPath.row].pathExtension] size:30];
+    [ZSTheme styleIconView:cell.imageView color:isDir ? UIColor.systemYellowColor : [ZSTheme colorForFileExtension:_files[indexPath.row].pathExtension] size:36];
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -5896,9 +5896,9 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     [_headerView addSubview:_headerCard];
 
     UIImageView *logo = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"app.badge.fill"]];
-    [ZSTheme styleIconView:logo color:UIColor.systemBlueColor size:56];
-    [logo.widthAnchor constraintEqualToConstant:56].active = YES;
-    [logo.heightAnchor constraintEqualToConstant:56].active = YES;
+    [ZSTheme styleIconView:logo color:UIColor.systemBlueColor size:68];
+    [logo.widthAnchor constraintEqualToConstant:68].active = YES;
+    [logo.heightAnchor constraintEqualToConstant:68].active = YES;
     _headerTitle = [UILabel new];
     _headerTitle.text = @"بناء IPA";
     _headerTitle.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];
@@ -6047,13 +6047,13 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
         }
     }
     if (projectIcon) {
-        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(40, 40)];
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(49, 49)];
         cell.imageView.image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0,0,40,40) cornerRadius:10] addClip];
-            [projectIcon drawInRect:CGRectMake(0,0,40,40)];
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0,0,49,49) cornerRadius:13] addClip];
+            [projectIcon drawInRect:CGRectMake(0,0,49,49)];
         }];
     } else {
-        cell.imageView.image = [ZSTheme avatarImageForName:cell.textLabel.text size:40];
+        cell.imageView.image = [ZSTheme avatarImageForName:cell.textLabel.text size:49];
     }
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator; return cell;
 }

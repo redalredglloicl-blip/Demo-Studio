@@ -321,6 +321,11 @@ static BOOL ZSRestoreZip(NSData *zip) {
     [self presentViewController:a animated:YES completion:nil];
 }
 @end
+NSString *ZSAccountSubtitle(void) {
+    NSString *email = ZSKeychainGet(@"email");
+    if (ZSKeychainGet(@"refresh").length && email.length) return email;
+    return @"تسجيل الدخول بحساب Google";
+}
 UIViewController *ZSAccountController(void) {
     return [[ZSAccountViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
 }

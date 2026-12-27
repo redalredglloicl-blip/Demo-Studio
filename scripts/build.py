@@ -159,10 +159,10 @@ info = {
     'CFBundleExecutable': 'ZenithStudio', 'CFBundleIdentifier': args.bundle_id,
     'CFBundleName': 'Zenith Studio', 'CFBundleDisplayName': 'Zenith Studio',
     'CFBundleDevelopmentRegion': 'ar', 'CFBundleLocalizations': ['ar', 'en'],
-    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.2.5', 'CFBundleVersion': '302',
+    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.2.5', 'CFBundleVersion': '303',
     'CFBundleDocumentTypes': [{'CFBundleTypeName':'Zenith Studio Files','CFBundleTypeRole':'Editor','LSHandlerRank':'Alternate','LSItemContentTypes':['public.data','public.archive','public.source-code']}],
-    'CFBundleURLTypes': [{'CFBundleURLName':'Zenith Studio Incoming','CFBundleURLSchemes':['zenithstudio']}],
-    'ZSGoogleOAuthClientID': '',
+    'CFBundleURLTypes': [{'CFBundleURLName':'Zenith Studio Incoming','CFBundleURLSchemes':['zenithstudio','com.googleusercontent.apps.763030917538-mm5d0tvrns1gnkt6ip0257vr8meu85ho']}],
+    'ZSGoogleOAuthClientID': '763030917538-mm5d0tvrns1gnkt6ip0257vr8meu85ho.apps.googleusercontent.com',
     'UIApplicationSceneManifest': {
         'UIApplicationSupportsMultipleScenes': False,
         'UISceneConfigurations': {

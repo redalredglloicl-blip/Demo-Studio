@@ -62,22 +62,40 @@ static NSString * const kMode = @"ZSAppearanceMode";
     vc.navigationController.navigationBar.tintColor = [self accentColor];
     vc.tabBarController.tabBar.tintColor = [self accentColor];
 }
++ (void)applyStyleToViewController:(UIViewController *)vc style:(UIUserInterfaceStyle)style {
+    if (!vc) return;
+    // Root cause of partial/blank switch: VCs captured their own
+    // overrideUserInterfaceStyle at load (applyToViewController/Theme),
+    // which wins over the window trait. Reset every VC in the hierarchy
+    // to the new style; dynamic colors then resolve live, no repaint walk.
+    vc.overrideUserInterfaceStyle = style;
+    vc.view.tintColor = [self accentColor];
+    if ([vc isKindOfClass:UINavigationController.class]) {
+        UINavigationController *nav = (UINavigationController *)vc;
+        nav.navigationBar.tintColor = [self accentColor];
+        for (UIViewController *child in nav.viewControllers) [self applyStyleToViewController:child style:style];
+    }
+    if ([vc isKindOfClass:UITabBarController.class]) {
+        UITabBarController *tab = (UITabBarController *)vc;
+        tab.tabBar.tintColor = [self accentColor];
+        for (UIViewController *child in tab.viewControllers) [self applyStyleToViewController:child style:style];
+    }
+    for (UIViewController *child in vc.childViewControllers) [self applyStyleToViewController:child style:style];
+    if (vc.presentedViewController) [self applyStyleToViewController:vc.presentedViewController style:style];
+}
 + (void)applyGlobally {
-    // Live appearance switch, no restart, no blank screen: only the
-    // window trait + tint change. The old recursive walk repainted every
-    // subview/cell/button on each switch and left blank white/black
-    // screens until relaunch. Dynamic colors resolve per-trait by
-    // themselves, so nothing else needs touching.
     static dispatch_once_t once; dispatch_once(&once, ^{
         [UITableView appearance].backgroundColor = [self backgroundColor];
         [UICollectionView appearance].backgroundColor = [self backgroundColor];
     });
+    UIUserInterfaceStyle style = [self interfaceStyle];
     for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *window in scene.windows) {
-            window.overrideUserInterfaceStyle = [self interfaceStyle];
+            window.overrideUserInterfaceStyle = style;
             window.backgroundColor = [self backgroundColor];
             window.tintColor = [self accentColor];
+            [self applyStyleToViewController:window.rootViewController style:style];
         }
     }
 }
@@ -139,7 +157,7 @@ static NSString * const kMode = @"ZSAppearanceMode";
     return map[ext] ?: @"doc.fill";
 }
 + (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color {
-    [self styleIconView:imageView color:color size:36];
+    [self styleIconView:imageView color:color size:44];
 }
 + (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color size:(CGFloat)size {
     // iOS Settings style: white glyph in solid colored rounded square,
@@ -232,7 +250,7 @@ static NSString * const kMode = @"ZSAppearanceMode";
         c.textLabel.text = @"Zenith Studio";
         c.textLabel.textColor = [ZSTheme accentColor];
         c.textLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
-        c.imageView.image = [ZSTheme avatarImageForName:@"Zenith Studio" size:36];
+        c.imageView.image = [ZSTheme avatarImageForName:@"Zenith Studio" size:44];
         c.selectionStyle = UITableViewCellSelectionStyleNone;
     }
     return c;
