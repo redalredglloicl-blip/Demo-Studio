@@ -17,7 +17,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          gh run download 52044300648 --repo "$GITHUB_REPOSITORY" --name "Zenith-Studio-ipa" --dir dist
+          gh run download 52045750633 --repo "$GITHUB_REPOSITORY" --name "Zenith-Studio-ipa" --dir dist
           test -f dist/Zenith-Studio.ipa
           test "$(find dist -type f | wc -l | tr -d ' ')" = "1"
           SIZE="$(stat -c %s dist/Zenith-Studio.ipa)"
@@ -69,14 +69,14 @@ jobs:
           Zenith Studio Build 84
 
           - Source commit: 21fbb5229b2186e49c130f17dad7cab547e08be9
-          - Build run: https://github.com/redalredglloicl-blip/Zenith-Studio/actions/runs/52044300648
+          - Build run: https://github.com/redalredglloicl-blip/Zenith-Studio/actions/runs/52045750633
           - Asset: Zenith-Studio.ipa (direct IPA, unsigned)
           - Size: $SIZE bytes
           - SHA-256: $SHA
           - App bundle ID: com.zenith.studio
           - LiveActivity bundle ID: com.zenith.studio.activity
           - ShareExtension bundle ID: com.zenith.studio.share
-          - Build 84 (v1.2.5 (299)): fix blank white/black screen (safe accent, no body-text accent painting), natural dark gray, appearance switch redraw, launch/color lag coalesced, larger icon tiles, internal patch feature removed permanently, unified dylib/IPA tabs, distinct larger file-type icons, squircle icon preview, no gradients
+          - Build 84 (v1.2.5 (300)): fix blank white/black screen (safe accent, no body-text accent painting), natural dark gray, appearance switch redraw, launch/color lag coalesced, larger icon tiles, internal patch feature removed permanently, unified dylib/IPA tabs, distinct larger file-type icons, squircle icon preview, no gradients
                     - Studio-in-Studio still needs device proof with Build 84 (docs/SELF_BUILD.md); restart Studio before a build with a Swift extension (otc_link runs once per session)
           - Rollback deletions stand: no in-Studio sign/install, certificate section, preview, or Dart
           - Unsigned IPA out; signing/installing stays outside Studio as usual
