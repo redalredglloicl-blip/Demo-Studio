@@ -132,6 +132,7 @@ static BOOL ZSRestoreZip(NSData *zip) {
 @interface ZSAccountViewController : UITableViewController <ASWebAuthenticationPresentationContextProviding>
 @property (nonatomic, strong) ASWebAuthenticationSession *session;
 @property (nonatomic, copy) NSString *verifier;
+@property (nonatomic, copy) void (^signInCompletion)(void);
 @end
 @implementation ZSAccountViewController
 - (void)viewDidLoad {
@@ -223,7 +224,8 @@ static BOOL ZSRestoreZip(NSData *zip) {
                             id info = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
                             if ([info isKindOfClass:NSDictionary.class]) ZSKeychainSet(@"email", info[@"email"]);
                             [weak.tableView reloadData];
-                            [weak alert:@"تم تسجيل الدخول" message:@"مشاريعك تننسخ احتياطياً من هذا القسم، وترجع بتسجيل الدخول بعد إعادة التثبيت."];
+                            if (weak.signInCompletion) { void (^done)(void)=weak.signInCompletion; weak.signInCompletion=nil; done(); }
+                            else [weak alert:@"تم تسجيل الدخول" message:@"مشاريعك تننسخ احتياطياً من هذا القسم، وترجع بتسجيل الدخول بعد إعادة التثبيت."];
                         });
                 });
         }];
@@ -321,6 +323,137 @@ static BOOL ZSRestoreZip(NSData *zip) {
     [self presentViewController:a animated:YES completion:nil];
 }
 @end
+
+// MARK: - Mandatory first-launch Google sign-in gate (build 88)
+// Shown once: only while no refresh token is stored. After sign-in the
+// persisted Keychain session means it never appears again; signing out
+// in Settings brings it back on next launch by design.
+@interface ZSAccountGateViewController : UIViewController
+@property (nonatomic, copy) void (^completion)(void);
+@property (nonatomic, strong) ZSAccountViewController *auth;
+@property (nonatomic, strong) UIButton *googleButton;
+@property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@end
+@implementation ZSAccountGateViewController
+- (UILabel *)label:(NSString *)text size:(CGFloat)size weight:(UIFontWeight)weight color:(UIColor *)color {
+    UILabel *l=[UILabel new]; l.text=text; l.numberOfLines=0; l.textAlignment=NSTextAlignmentCenter;
+    l.font=[UIFont systemFontOfSize:size weight:weight]; l.textColor=color; return l;
+}
+- (UIView *)featureRow:(NSString *)symbol color:(UIColor *)color title:(NSString *)title subtitle:(NSString *)subtitle {
+    UIView *row=[UIView new];
+    UIImageView *icon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol]];
+    [ZSTheme styleIconView:icon color:color size:44];
+    UILabel *t=[self label:title size:16 weight:UIFontWeightSemibold color:UIColor.labelColor];
+    t.textAlignment=NSTextAlignmentNatural;
+    UILabel *d=[self label:subtitle size:13 weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
+    d.textAlignment=NSTextAlignmentNatural;
+    UIStackView *texts=[[UIStackView alloc] initWithArrangedSubviews:@[t,d]];
+    texts.axis=UILayoutConstraintAxisVertical; texts.spacing=2;
+    UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[icon,texts]];
+    stack.axis=UILayoutConstraintAxisHorizontal; stack.spacing=14; stack.alignment=UIStackViewAlignmentCenter;
+    stack.translatesAutoresizingMaskIntoConstraints=NO; [row addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:row.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:row.trailingAnchor],
+        [stack.topAnchor constraintEqualToAnchor:row.topAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:row.bottomAnchor]]];
+    return row;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor=[ZSTheme backgroundColor];
+    [ZSTheme applyToViewController:self];
+    self.modalPresentationStyle=UIModalPresentationFullScreen;
+    // Solid accent disc behind the logo (no gradients anywhere).
+    UIView *disc=[UIView new]; disc.backgroundColor=[[ZSTheme accentColor] colorWithAlphaComponent:0.14];
+    disc.layer.cornerRadius=64; disc.translatesAutoresizingMaskIntoConstraints=NO;
+    UIImageView *logo=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"hammer.fill"]];
+    [ZSTheme styleIconView:logo color:[ZSTheme accentColor] size:88];
+    logo.translatesAutoresizingMaskIntoConstraints=NO;
+    [disc addSubview:logo];
+    UILabel *title=[self label:@"Zenith Studio" size:32 weight:UIFontWeightBold color:UIColor.labelColor];
+    UILabel *subtitle=[self label:@"سجّل الدخول بحساب Google حتى تنحفظ مشاريعك وترجع إليك بعد حذف التطبيق وإعادة تثبيته."
+        size:16 weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
+    UIView *card=[UIView new]; card.backgroundColor=[ZSTheme cardColor];
+    card.layer.cornerRadius=24; card.layer.borderWidth=0.5;
+    card.layer.borderColor=UIColor.separatorColor.CGColor;
+    UIStackView *features=[[UIStackView alloc] initWithArrangedSubviews:@[
+        [self featureRow:@"icloud.and.arrow.up.fill" color:UIColor.systemBlueColor
+            title:@"نسخ احتياطي لمشاريعك" subtitle:@"ينحفظ بمجلد مخفي خاص بالتطبيق في Google Drive"],
+        [self featureRow:@"arrow.counterclockwise.circle.fill" color:UIColor.systemGreenColor
+            title:@"استرجاع بعد إعادة التثبيت" subtitle:@"مجرد تسجل دخول يرجع كل شيء مثل ما كان"],
+        [self featureRow:@"lock.shield.fill" color:UIColor.systemPurpleColor
+            title:@"حسابك محفوظ بالتطبيق" subtitle:@"تسجل مرة واحدة فقط، بدون تكرار كل مرة"]]];
+    features.axis=UILayoutConstraintAxisVertical; features.spacing=20;
+    features.translatesAutoresizingMaskIntoConstraints=NO; [card addSubview:features];
+    [NSLayoutConstraint activateConstraints:@[
+        [features.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:20],
+        [features.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-20],
+        [features.topAnchor constraintEqualToAnchor:card.topAnchor constant:20],
+        [features.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-20]]];
+    UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *cfg=[UIButtonConfiguration filledButtonConfiguration];
+    cfg.title=@"المتابعة بحساب Google";
+    cfg.image=[UIImage systemImageNamed:@"person.crop.circle.fill"];
+    cfg.imagePadding=10; cfg.cornerStyle=UIButtonConfigurationCornerStyleLarge;
+    cfg.baseBackgroundColor=[ZSTheme accentColor]; cfg.baseForegroundColor=UIColor.whiteColor;
+    cfg.titleTextAttributesTransformer=^NSDictionary *(NSDictionary *attrs){
+        NSMutableDictionary *m=[attrs mutableCopy];
+        m[NSFontAttributeName]=[UIFont systemFontOfSize:18 weight:UIFontWeightSemibold]; return m; };
+    button.configuration=cfg;
+    [button addTarget:self action:@selector(signInTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.googleButton=button;
+    self.spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    self.spinner.hidesWhenStopped=YES;
+    UILabel *note=[self label:@"لن يظهر هذا مرة أخرى بعد تسجيل الدخول."
+        size:13 weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
+    UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[disc,title,subtitle,card,button,note]];
+    stack.axis=UILayoutConstraintAxisVertical; stack.spacing=22; stack.alignment=UIStackViewAlignmentFill;
+    stack.translatesAutoresizingMaskIntoConstraints=NO; [self.view addSubview:stack];
+    [self.view addSubview:self.spinner]; self.spinner.translatesAutoresizingMaskIntoConstraints=NO;
+    UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [disc.widthAnchor constraintEqualToConstant:128],
+        [disc.heightAnchor constraintEqualToConstant:128],
+        [logo.centerXAnchor constraintEqualToAnchor:disc.centerXAnchor],
+        [logo.centerYAnchor constraintEqualToAnchor:disc.centerYAnchor],
+        [button.heightAnchor constraintEqualToConstant:56],
+        [stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:28],
+        [stack.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-28],
+        [stack.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
+        [self.spinner.centerXAnchor constraintEqualToAnchor:button.centerXAnchor],
+        [self.spinner.centerYAnchor constraintEqualToAnchor:button.centerYAnchor]]];
+    // Center the disc inside the fill-aligned stack.
+    disc.translatesAutoresizingMaskIntoConstraints=NO;
+    [disc.centerXAnchor constraintEqualToAnchor:stack.centerXAnchor].active=YES;
+}
+- (void)signInTapped {
+    self.googleButton.enabled=NO; [self.spinner startAnimating];
+    self.auth=[[ZSAccountViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    __weak typeof(self) weak=self;
+    self.auth.signInCompletion=^{
+        [weak.spinner stopAnimating];
+        if (weak.completion) weak.completion();
+    };
+    // Present auth invisibly as context for the web session, then run it.
+    [self addChildViewController:self.auth];
+    self.auth.view.frame=self.view.bounds; self.auth.view.hidden=YES;
+    [self.view addSubview:self.auth.view];
+    [self.auth didMoveToParentViewController:self];
+    [self.auth signIn];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (!ZSAccountIsSignedIn()) { weak.googleButton.enabled=YES; [weak.spinner stopAnimating]; }
+    });
+}
+@end
+BOOL ZSAccountIsSignedIn(void) { return ZSKeychainGet(@"refresh").length > 0; }
+UIViewController *ZSAccountGateController(void (^completion)(void)) {
+    ZSAccountGateViewController *gate=[ZSAccountGateViewController new];
+    gate.completion=completion;
+    gate.modalPresentationStyle=UIModalPresentationFullScreen;
+    return gate;
+}
+
 NSString *ZSAccountSubtitle(void) {
     NSString *email = ZSKeychainGet(@"email");
     if (ZSKeychainGet(@"refresh").length && email.length) return email;

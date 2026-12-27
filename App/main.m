@@ -1,5 +1,6 @@
 #import "DocumentPresentation.h"
 #import "ZSTheme.h"
+#import "ZSAccount.h"
 #import "Build/TFScreenAwake.h"
 #import "Build/TMCBuildCheckpoint.h"
 #import "RuntimeDiagnostics.h"
@@ -1045,6 +1046,18 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
     self.window.overrideUserInterfaceStyle=ZSTheme.interfaceStyle;self.window.backgroundColor=ZSTheme.backgroundColor;
     BOOL testing = [NSProcessInfo.processInfo.arguments containsObject:@"--self-test"] || [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-project"];
     self.window.rootViewController = testing ? [[TMCNavigationController alloc] initWithRootViewController:[CompilerController new]] : TMCStudioRoot();
+    if (!testing && !ZSAccountIsSignedIn()) {
+        // Mandatory Google sign-in on first launch only; the persisted
+        // Keychain session means it never shows again after sign-in.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIViewController *root=self.window.rootViewController;
+            __weak UIViewController *weakRoot=root;
+            UIViewController *gate=ZSAccountGateController(^{
+                [weakRoot dismissViewControllerAnimated:YES completion:nil];
+            });
+            [root presentViewController:gate animated:NO completion:nil];
+        });
+    }
 #if TARGET_OS_SIMULATOR
     if([NSProcessInfo.processInfo.arguments containsObject:@"--maintenance-test"])
         self.window.rootViewController=[[TMCNavigationController alloc] initWithRootViewController:TMCMaintenanceRegression()];
