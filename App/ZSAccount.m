@@ -312,10 +312,10 @@ static BOOL ZSRestoreZip(NSData *zip) {
                         [weak signOut]; [weak.tableView reloadData];
                     };
                     if (!fileID) { finish(); return; }
-                    ZSAPI(@"DELETE", [@"https://www.googleapis.com/drive/v3/files/"
-                        stringByAppendingString:fileID], nil, nil,
+                    NSString *deleteURL = [@"https://www.googleapis.com/drive/v3/files/" stringByAppendingString:fileID];
+                    ZSAPI(@"DELETE", deleteURL, nil, nil,
                         ^(NSData *d, NSInteger st, NSError *e) { finish(); });
-                });
+                }];
             }];
         }]];
     [self presentViewController:a animated:YES completion:nil];
