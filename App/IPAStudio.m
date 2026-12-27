@@ -5902,6 +5902,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     _headerTitle = [UILabel new];
     _headerTitle.text = @"بناء IPA";
     _headerTitle.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];
+    _headerSubtitle.text = @"Zenith Studio";
     _headerTitle.textColor = UIColor.labelColor;
     _headerSubtitle = [UILabel new];
     _headerSubtitle.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
@@ -5979,9 +5980,10 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
 }
 - (void)viewDidLoad {
     [super viewDidLoad]; self.title = @"بناء IPA";
-    self.tableView.backgroundColor = UIColor.systemGroupedBackgroundColor;
+    self.tableView.backgroundColor = ZSTheme.backgroundColor;
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.separatorColor = UIColor.separatorColor;
-    self.tableView.rowHeight = 72;
+    self.tableView.rowHeight = 76;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(createProject)];
     self.navigationItem.rightBarButtonItem.tintColor = ZSTheme.accentColor;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshHeader)
@@ -6015,11 +6017,11 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     [self.tableView reloadData];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
-- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return _projects.count ? @"المشاريع" : nil; }
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return _projects.count ? @"المشاريع الأخيرة" : nil; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return MAX((NSInteger)_projects.count, 1); }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ipa"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ipa"];
-    cell.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    cell.backgroundColor = ZSTheme.cardColor;
     UIView *selected = [UIView new];
     selected.backgroundColor = [ZSTheme.accentColor colorWithAlphaComponent:0.16];
     cell.selectedBackgroundView = selected;
