@@ -1,8 +1,8 @@
-name: Build Zenith Studio self-build package
+name: Build Demo Studio self-build package
 # Manual only. Parent adds this file on branch selfbuild/package via
 # the browser (connector workflow writes return 403) and runs it with
 # workflow_dispatch. It builds Studio exactly like ios-unsigned-ipa.yml,
-# then assembles ZenithStudio-SelfBuild.zip and publishes it as a
+# then assembles DemoStudio-SelfBuild.zip and publishes it as a
 # release asset with SHA256SUMS.
 'on':
   workflow_dispatch: null
@@ -34,28 +34,28 @@ jobs:
         set -euo pipefail
         export PATH="$HOME/.cargo/bin:$PATH"
         python3 scripts/fetch_toolchain.py
-    - name: Build unsigned Zenith Studio app
+    - name: Build unsigned Demo Studio app
       run: |
         set -euo pipefail
         export PATH="/opt/homebrew/opt/llvm/bin:$HOME/.cargo/bin:$PATH"
-        python3 scripts/build.py --bundle-id com.zenith.studio
-        test -d build/device/ZenithStudio.app
-        ls -l build/device/ZenithStudio.app/ZenithStudio
+        python3 scripts/build.py --bundle-id com.demo.studio
+        test -d build/device/DemoStudio.app
+        ls -l build/device/DemoStudio.app/DemoStudio
     - name: Assemble self-build project package
       run: |
         set -euo pipefail
         python3 scripts/make_selfbuild_project.py
-        test -f build/ZenithStudio-SelfBuild.zip
-        cp build/ZenithStudio-SelfBuild.zip ZenithStudio-SelfBuild.zip
-        shasum -a 256 ZenithStudio-SelfBuild.zip | tee SHA256SUMS
-        stat -f "%z bytes" ZenithStudio-SelfBuild.zip
+        test -f build/DemoStudio-SelfBuild.zip
+        cp build/DemoStudio-SelfBuild.zip DemoStudio-SelfBuild.zip
+        shasum -a 256 DemoStudio-SelfBuild.zip | tee SHA256SUMS
+        stat -f "%z bytes" DemoStudio-SelfBuild.zip
         python3 - <<'PY'
         import json, zipfile
-        with zipfile.ZipFile("ZenithStudio-SelfBuild.zip") as z:
+        with zipfile.ZipFile("DemoStudio-SelfBuild.zip") as z:
             names = z.namelist()
             assert not any((i.external_attr >> 16) & 0o170000 == 0o120000
                            for i in z.infolist()), "symlink found"
-            root = "ZenithStudio-SelfBuild/"
+            root = "DemoStudio-SelfBuild/"
             for required in ("IPAProject.json", "README.md",
                              "Extensions/Share/Extension.json",
                              "Extensions/Activity/Extension.json",
@@ -65,7 +65,7 @@ jobs:
                              "Resources/SDK.zip", "Resources/Assets.car"):
                 assert root + required in names, required
             config = json.loads(z.read(root + "IPAProject.json"))
-            assert config["bundleID"] == "com.zenith.studio", config
+            assert config["bundleID"] == "com.demo.studio", config
             assert config["projectType"] == "objc", config
             print("Package verified:", len(names), "files,",
                   config["displayName"], config["version"],
@@ -81,15 +81,15 @@ jobs:
           exit 1
         fi
         cat > release-notes.md <<EOF
-        Zenith Studio self-build package
+        Demo Studio self-build package
 
         - Source commit: $GITHUB_SHA
         - Build run: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
-        - Asset: ZenithStudio-SelfBuild.zip (Studio project, import into build 79+)
+        - Asset: DemoStudio-SelfBuild.zip (Studio project, import into build 79+)
         - Checksums: SHA256SUMS
-        - Host bundle ID: com.zenith.studio (plus .share and .activity extensions)
+        - Host bundle ID: com.demo.studio (plus .share and .activity extensions)
         - NOT device-proven yet: first on-device self-build attempt, see docs/SELF_BUILD.md
         - Signing stays outside Studio; three App IDs and the shared app group are required
         EOF
-        gh release create "$TAG" ZenithStudio-SelfBuild.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Zenith Studio self-build package ($SHORT_SHA)" --notes-file release-notes.md
+        gh release create "$TAG" DemoStudio-SelfBuild.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Demo Studio self-build package ($SHORT_SHA)" --notes-file release-notes.md
         gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName,name,isDraft,isPrerelease,url,assets
