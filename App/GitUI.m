@@ -278,7 +278,7 @@ UIViewController *TMCGitRegression(void){
  if(![g initialize:error])return nil;
  [@"#import <Foundation/Foundation.h>\n\nstatic NSInteger test_value = 1;\n\n@interface MobileSettings : NSObject\n- (NSString *)displayName;\n@end\n\n@implementation MobileSettings\n- (NSString *)displayName {\n    // Name shown in the settings panel.\n    return @\"Mobile Tweak\";\n}\n@end\n" writeToFile:[root stringByAppendingPathComponent:@"الاختبار"] atomically:YES encoding:NSUTF8StringEncoding error:error];
  if(![g stage:@[@".gitignore",@"الاختبار"] remove:NO error:error])return nil;
- NSString *commit=[g commit:@"الالتزام الأولي لشركة iPhone Git" name:@"Zenith Studio" email:@"zenith@example.com" error:error];if(!commit)return nil;r[@"commit"]=commit;
+ NSString *commit=[g commit:@"الالتزام الأولي لشركة iPhone Git" name:@"Demo Studio" email:@"demo@example.com" error:error];if(!commit)return nil;r[@"commit"]=commit;
  [@"#import <Foundation/Foundation.h>\n\nstatic NSInteger test_value = 2;\n\n@interface MobileSettings : NSObject\n- (NSString *)displayName;\n@end\n\n@implementation MobileSettings\n- (NSString *)displayName {\n    // Name shown in the settings panel.\n    return @\"Dylix\";\n}\n- (BOOL)isEnabled {\n    return YES;\n}\n@end\n" writeToFile:[root stringByAppendingPathComponent:@"الاختبار"] atomically:YES encoding:NSUTF8StringEncoding error:error];
  r[@"diff"]=[g diff:@"الاختبار" revision:nil staged:NO error:error]?:@"";
  NSDictionary *preview=[g restorePreview:@"الاختبار" revision:commit error:error];if(!preview)return nil;r[@"restore"]=@([g applyRestore:preview error:error]);r[@"undo"]=@([g undoRestore:error]);

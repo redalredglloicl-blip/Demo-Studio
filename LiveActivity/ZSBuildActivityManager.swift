@@ -6,13 +6,13 @@ import ActivityKit
 #endif
 
 // Explicit Objective-C name: the default Swift runtime name is module-qualified
-// (ZenithStudioLiveActivity.ZSBuildActivityManager), which does not match the
+// (DemoStudioLiveActivity.ZSBuildActivityManager), which does not match the
 // hand-written @interface ZSBuildActivityManager in App/StudioLanguage.m and
 // leaves _OBJC_CLASS_$_ZSBuildActivityManager undefined at link time.
 @objc(ZSBuildActivityManager) final class ZSBuildActivityManager: NSObject {
     @objc static let shared = ZSBuildActivityManager()
     private var activity: AnyObject?
-    private var title = "Zenith Studio"
+    private var title = "Demo Studio"
     private var lastUpdate = Date.distantPast
     private var lastFraction = -1.0
 
@@ -107,7 +107,7 @@ import ActivityKit
         content.title = title
         content.body = stage
         content.sound = .default
-        let request = UNNotificationRequest(identifier: "zenith-build-\(UUID().uuidString)",
+        let request = UNNotificationRequest(identifier: "demo-build-\(UUID().uuidString)",
                                             content: content, trigger: nil)
         UNUserNotificationCenter.current().add(request)
     }

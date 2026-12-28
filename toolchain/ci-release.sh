@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (C) 2026 Zenith Studio contributors.
+# Copyright (C) 2026 Demo Studio contributors.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # See NOTICE.md in this directory and LICENSE-AGPL-3.0.txt.
 #
@@ -19,8 +19,8 @@ tag=${1:?tag}; shift
 if ! gh release view "$tag" >/dev/null 2>&1; then
   echo "creating prerelease $tag"
   gh release create "$tag" --prerelease \
-    --title "Zenith Studio toolchain (build 69)" \
-    --notes "On-device Swift toolchain for Zenith Studio build 69: ToolchainKit.xcframework (ios slice only) + ResourceDir, built in GitHub Actions from pinned swift-6.4.2-RELEASE-era sources with the patches in toolchain/patches. Contains our own compiler-rt libclang_rt.ios.a (lzfse-compressed). Contains NO Apple SDK, NO Apple macro plugins and NO Xcode libclang_rt. Blackpaw/Appwright-derived parts are AGPL-3.0-or-later; see toolchain/NOTICE.md in the repository and the NOTICE.md inside the archives. Verify every asset against its .sha256 file before use."
+    --title "Demo Studio toolchain (build 69)" \
+    --notes "On-device Swift toolchain for Demo Studio build 69: ToolchainKit.xcframework (ios slice only) + ResourceDir, built in GitHub Actions from pinned swift-6.4.2-RELEASE-era sources with the patches in toolchain/patches. Contains our own compiler-rt libclang_rt.ios.a (lzfse-compressed). Contains NO Apple SDK, NO Apple macro plugins and NO Xcode libclang_rt. Blackpaw/Appwright-derived parts are AGPL-3.0-or-later; see toolchain/NOTICE.md in the repository and the NOTICE.md inside the archives. Verify every asset against its .sha256 file before use."
 fi
 
 upload=()

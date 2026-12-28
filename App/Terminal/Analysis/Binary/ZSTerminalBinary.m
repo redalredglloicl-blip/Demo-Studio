@@ -8,7 +8,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <dlfcn.h>
 #import <TargetConditionals.h>
-static NSError *Err(NSString *s){return [NSError errorWithDomain:@"ZenithStudio.Terminal.Binary" code:1 userInfo:@{NSLocalizedDescriptionKey:s}];}
+static NSError *Err(NSString *s){return [NSError errorWithDomain:@"DemoStudio.Terminal.Binary" code:1 userInfo:@{NSLocalizedDescriptionKey:s}];}
 static id Fail(NSError **e,NSString *s){if(e)*e=Err(s);return nil;}
 static NSData *DecodeHex(NSString *source,BOOL key,NSError **error){
  NSString *field=key?@"key_hex":@"اختيار file_offset/byte_count";NSString *hint=key?@"الرجاء التحقق من مفتاح XOR معروف؛ استخدم أزواجًا من البايتات السداسية العشرية مثل 00 أو 0x00، ولا تملأ نصًا عاديًا أو تخمن المفتاح.":@"يتطلب التشفير = hex تخزين نص سداسي عشري في الملف، وليس رمز آلة عشوائيًا؛ يرجى التحقق من إزاحة الملف وطول البايت الدقيق في الشريحة، واستبعاد NUL في النهاية. استمر في تحليل الرموز/السلاسل/التفكيك في حالة عدم وجود أساس للتشفير.";
@@ -20,7 +20,7 @@ static NSData *DecodeHex(NSString *source,BOOL key,NSError **error){
 }
 static BOOL Range(NSUInteger total,uint64_t off,uint64_t len){return off<=total&&len<=total-off;}
 static BOOL UUID(id s){return [s isKindOfClass:NSString.class]&&[[NSUUID alloc]initWithUUIDString:s];}
-static NSString *Root(void){return [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject stringByAppendingPathComponent:@"ZenithStudio/Terminal/Binaries"];}
+static NSString *Root(void){return [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject stringByAppendingPathComponent:@"DemoStudio/Terminal/Binaries"];}
 static NSString *Digest(NSData *d){unsigned char b[32];CC_SHA256(d.bytes,(CC_LONG)d.length,b);NSMutableString *s=[NSMutableString new];for(int i=0;i<32;i++)[s appendFormat:@"%02x",b[i]];return s;}
 static NSString *Hex(uint64_t n){return [NSString stringWithFormat:@"0x%llx",(unsigned long long)n];}
 static BOOL Intersects(uint64_t a,uint64_t n,NSArray *crypt);

@@ -10,17 +10,25 @@ import sys
 import zipfile
 import hashlib
 import json
+import base64
+import re
+import struct
+import zlib
 from build_sdk import select_sdk
 from signing_profiles import load_profile, signing_plan
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+# Google iOS OAuth client for bundle com.demo.studio. Swap both values
+# together when the new client is created in Google Cloud.
+GOOGLE_OAUTH_CLIENT_ID = '763030917538-viqnitgcdjpklsj6ouqfupbecoomt24v.apps.googleusercontent.com'
+GOOGLE_OAUTH_REVERSED_ID = 'com.googleusercontent.apps.763030917538-viqnitgcdjpklsj6ouqfupbecoomt24v'
 parser = argparse.ArgumentParser()
 parser.add_argument('--simulator', action='store_true')
 parser.add_argument('--sdk-root', type=pathlib.Path, help='Real platform SDK used for compilation and linking (not the embedded tweak SDK)')
 parser.add_argument('--identity', default='-')
 parser.add_argument('--profile', type=pathlib.Path)
 parser.add_argument('--share-profile', type=pathlib.Path, help='Provisioning profile for the Share Extension')
-parser.add_argument('--bundle-id', default='com.zenith.studio')
+parser.add_argument('--bundle-id', default='com.demo.studio')
 args = parser.parse_args()
 profile_rights = None
 if not args.simulator and args.identity != '-':
@@ -45,7 +53,7 @@ if actual_sdk != installed_sdk.resolve():
     args.sdk_root = actual_sdk
 sysroot = str(actual_sdk)
 
-app = ROOT / 'build' / platform / 'ZenithStudio.app'
+app = ROOT / 'build' / platform / 'DemoStudio.app'
 if app.exists():
     shutil.rmtree(app)
 app.mkdir(parents=True, exist_ok=True)
@@ -56,7 +64,7 @@ names = ['ios_system', 'libLLVM', 'clang', 'lld'] + ([] if args.simulator else [
 if args.simulator:
     print('WARNING: simulator build has no ToolchainKit; Swift builds are device-only in build 69.', flush=True)
 for name in names:
-    bundle = pathlib.Path(os.environ.get('ZENITH_TOOLCHAIN_ROOT', str(ROOT))) / 'Vendor' / (name + '.xcframework')
+    bundle = pathlib.Path(os.environ.get('DEMO_TOOLCHAIN_ROOT', str(ROOT))) / 'Vendor' / (name + '.xcframework')
     info = plistlib.loads((bundle / 'Info.plist').read_bytes())
     match = next(x for x in info['AvailableLibraries']
                  if x['SupportedPlatform'] == 'ios' and arch in x['SupportedArchitectures']
@@ -156,20 +164,20 @@ shutil.copy2(flex_source / 'manifest.json', flex_dest / 'manifest.json')
 if args.profile:
     shutil.copy2(args.profile, app / 'embedded.mobileprovision')
 info = {
-    'CFBundleExecutable': 'ZenithStudio', 'CFBundleIdentifier': args.bundle_id,
-    'CFBundleName': 'Zenith Studio', 'CFBundleDisplayName': 'Zenith Studio',
+    'CFBundleExecutable': 'DemoStudio', 'CFBundleIdentifier': args.bundle_id,
+    'CFBundleName': 'Demo Studio', 'CFBundleDisplayName': 'Demo Studio',
     'CFBundleDevelopmentRegion': 'ar', 'CFBundleLocalizations': ['ar', 'en'],
-    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.2.5', 'CFBundleVersion': '305',
-    'CFBundleDocumentTypes': [{'CFBundleTypeName':'Zenith Studio Files','CFBundleTypeRole':'Editor','LSHandlerRank':'Alternate','LSItemContentTypes':['public.data','public.archive','public.source-code']}],
-    'CFBundleURLTypes': [{'CFBundleURLName':'Zenith Studio Incoming','CFBundleURLSchemes':['zenithstudio','com.googleusercontent.apps.763030917538-mm5d0tvrns1gnkt6ip0257vr8meu85ho']}],
-    'ZSGoogleOAuthClientID': '763030917538-mm5d0tvrns1gnkt6ip0257vr8meu85ho.apps.googleusercontent.com',
+    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.2.5', 'CFBundleVersion': '306',
+    'CFBundleDocumentTypes': [{'CFBundleTypeName':'Demo Studio Files','CFBundleTypeRole':'Editor','LSHandlerRank':'Alternate','LSItemContentTypes':['public.data','public.archive','public.source-code']}],
+    'CFBundleURLTypes': [{'CFBundleURLName':'Demo Studio Incoming','CFBundleURLSchemes':['demostudio',GOOGLE_OAUTH_REVERSED_ID]}],
+    'ZSGoogleOAuthClientID': GOOGLE_OAUTH_CLIENT_ID,
     'UIApplicationSceneManifest': {
         'UIApplicationSupportsMultipleScenes': False,
         'UISceneConfigurations': {
             'UIWindowSceneSessionRoleApplication': [{
-                'UISceneConfigurationName': 'Zenith Studio',
+                'UISceneConfigurationName': 'Demo Studio',
                 'UISceneClassName': 'UIWindowScene',
-                'UISceneDelegateClassName': 'ZenithStudioSceneDelegate',
+                'UISceneDelegateClassName': 'DemoStudioSceneDelegate',
             }],
         },
     },
@@ -180,20 +188,112 @@ info = {
     'UISupportedInterfaceOrientations': ['UIInterfaceOrientationPortrait', 'UIInterfaceOrientationLandscapeLeft', 'UIInterfaceOrientationLandscapeRight'],
     'CFBundleSupportedPlatforms': ['iPhoneSimulator' if args.simulator else 'iPhoneOS'],
 }
+
+def _png_pixels(data):
+    """Decode an 8-bit RGB/RGBA PNG to (w, h, RGBA bytes) with stdlib only."""
+    assert data[:8] == b'\x89PNG\r\n\x1a\n'
+    pos, idat, w, h, depth, ctype = 8, b'', 0, 0, 0, 0
+    while pos < len(data):
+        ln = struct.unpack('>I', data[pos:pos+4])[0]
+        kind = data[pos+4:pos+8]; chunk = data[pos+8:pos+8+ln]
+        if kind == b'IHDR':
+            w, h, depth, ctype = struct.unpack('>IIBB', chunk[:10])
+        elif kind == b'IDAT':
+            idat += chunk
+        pos += 12 + ln
+    assert depth == 8 and ctype in (2, 6), (depth, ctype)
+    ch = 4 if ctype == 6 else 3
+    raw = zlib.decompress(idat); stride = w * ch
+    out = bytearray(w * h * 4); prev = bytearray(stride); i = 0
+    for y in range(h):
+        f = raw[i]; i += 1
+        line = bytearray(raw[i:i+stride]); i += stride
+        for x in range(stride):
+            a = line[x-ch] if x >= ch else 0
+            b = prev[x]
+            c = prev[x-ch] if x >= ch else 0
+            if f == 1: line[x] = (line[x] + a) & 255
+            elif f == 2: line[x] = (line[x] + b) & 255
+            elif f == 3: line[x] = (line[x] + (a + b) // 2) & 255
+            elif f == 4:
+                pp = a + b - c
+                pa, pb, pc = abs(pp-a), abs(pp-b), abs(pp-c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                line[x] = (line[x] + pr) & 255
+        prev = line
+        for x in range(w):
+            src = x * ch; dst = (y * w + x) * 4
+            out[dst:dst+3] = line[src:src+3]
+            out[dst+3] = line[src+3] if ch == 4 else 255
+    return w, h, bytes(out)
+
+def _png_encode(w, h, rgba):
+    raw = b''.join(b'\x00' + rgba[y*w*4:(y+1)*w*4] for y in range(h))
+    def chunk(kind, payload):
+        c = kind + payload
+        return struct.pack('>I', len(payload)) + c + struct.pack('>I', zlib.crc32(c) & 0xffffffff)
+    return (b'\x89PNG\r\n\x1a\n'
+            + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
+
+def _icon_png(size):
+    """Chosen Demo icon (base64 in App/DemoEditorIcon.h) flattened on
+    black and bilinearly resized; app icons must not carry alpha."""
+    header = (ROOT / 'App/DemoEditorIcon.h').read_text()
+    b64 = ''.join(re.findall(r'"([A-Za-z0-9+/=]+)"', header))
+    sw, sh, px = _png_pixels(base64.b64decode(b64))
+    out = bytearray(size * size * 4)
+    for y in range(size):
+        fy = (y + 0.5) * sh / size - 0.5
+        y0 = max(0, min(sh - 1, int(fy // 1))); y1 = min(sh - 1, y0 + 1)
+        wy = max(0.0, min(1.0, fy - y0))
+        for x in range(size):
+            fx = (x + 0.5) * sw / size - 0.5
+            x0 = max(0, min(sw - 1, int(fx // 1))); x1 = min(sw - 1, x0 + 1)
+            wx = max(0.0, min(1.0, fx - x0))
+            dst = (y * size + x) * 4
+            for ch in range(3):
+                def comp(xx, yy):
+                    i = (yy * sw + xx) * 4
+                    a = px[i+3] / 255.0
+                    return px[i+ch] * a  # composite over black
+                v = (comp(x0,y0)*(1-wx)*(1-wy) + comp(x1,y0)*wx*(1-wy)
+                     + comp(x0,y1)*(1-wx)*wy + comp(x1,y1)*wx*wy)
+                out[dst+ch] = max(0, min(255, round(v)))
+            out[dst+3] = 255
+    return _png_encode(size, size, bytes(out))
+
+def _demo_icon_catalog():
+    """Copy the asset catalog and regenerate every AppIcon size from
+    the chosen Demo icon so no old icon can remain primary."""
+    dest = ROOT / 'build' / platform / 'DemoAssets.xcassets'
+    if dest.exists(): shutil.rmtree(dest)
+    shutil.copytree(ROOT / 'Resources/Assets.xcassets', dest)
+    iconset = dest / 'AppIcon.appiconset'
+    contents = json.loads((iconset / 'Contents.json').read_text())
+    cache = {}
+    for image in contents['images']:
+        pts = float(image['size'].split('x')[0])
+        scale = int(image['scale'].rstrip('x'))
+        px = int(round(pts * scale))
+        if px not in cache: cache[px] = _icon_png(px)
+        (iconset / image['filename']).write_bytes(cache[px])
+    return dest
+
 icon_info = ROOT / 'build' / platform / 'icons-info.plist'
 asset_result = subprocess.run(['xcrun', 'actool', '--compile', str(app), '--platform', sdk,
                 '--minimum-deployment-target', '15.0', '--app-icon', 'AppIcon',
                 '--target-device', 'iphone', '--target-device', 'ipad',
                 '--output-partial-info-plist', str(icon_info),
-                str(ROOT / 'Resources/Assets.xcassets')])
+                str(_demo_icon_catalog())])
 if asset_result.returncode:
-    previous_ipa = ROOT / 'build' / f"Zenith-Studio-previous-unsigned.ipa"
+    previous_ipa = ROOT / 'build' / f"Demo-Studio-previous-unsigned.ipa"
     catalog = ROOT / 'Resources/Assets.xcassets'
     newest_asset = max((p.stat().st_mtime for p in catalog.rglob('*') if p.is_file()), default=0)
     if not previous_ipa.exists() or previous_ipa.stat().st_mtime < newest_asset or not icon_info.exists():
         raise SystemExit('Asset catalog compilation failed and no current packaged assets are available')
     with zipfile.ZipFile(previous_ipa) as previous:
-        (app / 'Assets.car').write_bytes(previous.read('Payload/ZenithStudio.app/Assets.car'))
+        (app / 'Assets.car').write_bytes(previous.read('Payload/DemoStudio.app/Assets.car'))
     print('actool failed; reused unchanged Assets.car from the previous IPA', flush=True)
 info.update(plistlib.loads(icon_info.read_bytes()))
 (app / 'Info.plist').write_bytes(plistlib.dumps(info))
@@ -214,7 +314,7 @@ subprocess.run(['python3', str(ROOT / 'scripts/build_classdump.py'), '--platform
 swift_target = ('x86_64-apple-ios15.0-simulator' if args.simulator else 'arm64-apple-ios15.0')
 activity_object = ROOT / 'build' / platform / 'ZSBuildActivityManager.o'
 subprocess.run(['xcrun', '--sdk', sdk, 'swiftc', '-parse-as-library', '-emit-object', '-whole-module-optimization',
-                '-target', swift_target, '-sdk', sysroot, '-module-name', 'ZenithStudioLiveActivity',
+                '-target', swift_target, '-sdk', sysroot, '-module-name', 'DemoStudioLiveActivity',
                 str(ROOT / 'LiveActivity/ZSBuildActivityAttributes.swift'),
                 str(ROOT / 'LiveActivity/ZSBuildActivityManager.swift'),
                 '-o', str(activity_object)], check=True)
@@ -245,7 +345,7 @@ cmd = ['xcrun', '--sdk', sdk, 'clang', '-arch', arch, '-isysroot', sysroot,
        '-Wl,-needed_framework,libLLVM',
        # /usr/lib/swift: the Swift manager object links @rpath/libswift*.dylib;
        # without this rpath dyld kills the app before main() on launch.
-       '-Wl,-rpath,@executable_path/Frameworks', '-Wl,-rpath,/usr/lib/swift', str(ROOT / 'App/main.m'), str(ROOT / 'App/Build/TMCBuildCheckpoint.m'), str(ROOT / 'App/Build/TFScreenAwake.m'), str(ROOT / 'App/Build/ZSBuildBackground.m'), str(ROOT / 'App/RuntimeDiagnostics.m'), str(ROOT / 'App/ArchiveImport.m'), str(ROOT / 'App/TheosMakefile.m'), str(ROOT / 'App/DebPackage.m'), str(ROOT / 'App/OutputNaming.m'), str(ROOT / 'App/CompatibilityRepair.m'), str(ROOT / 'App/ZSTheme.m'), str(ROOT / 'App/ZSAccount.m'), str(ROOT / 'App/Studio.m'), str(ROOT / 'App/StudioLanguage.m'), str(ROOT / 'App/IPAStudio.m'), str(ROOT / 'App/ZSSwiftSDK.m'), str(ROOT / 'App/IPATools.m'), str(ROOT / 'App/IPAProEditor.m'), str(ROOT / 'App/ProjectSafety.m'), str(ROOT / 'App/ProjectTrash.m'), str(ROOT / 'App/GlassSupport.m'), str(ROOT / 'App/GitService.m'), str(ROOT / 'App/GitUI.m'), str(ROOT / 'App/GitHubRepositories.m'), str(ROOT / 'App/GitPATGuide.m'), str(ROOT / 'App/LinkSupport.m'), str(ROOT / 'App/GitAutomation.m'), str(ROOT / 'App/GitDiffView.m'), str(gitlib), str(ROOT / 'Vendor/MBProgressHUD/MBProgressHUD.m'), str(activity_object), '-o', str(app / 'ZenithStudio')]
+       '-Wl,-rpath,@executable_path/Frameworks', '-Wl,-rpath,/usr/lib/swift', str(ROOT / 'App/main.m'), str(ROOT / 'App/Build/TMCBuildCheckpoint.m'), str(ROOT / 'App/Build/TFScreenAwake.m'), str(ROOT / 'App/Build/ZSBuildBackground.m'), str(ROOT / 'App/RuntimeDiagnostics.m'), str(ROOT / 'App/ArchiveImport.m'), str(ROOT / 'App/TheosMakefile.m'), str(ROOT / 'App/DebPackage.m'), str(ROOT / 'App/OutputNaming.m'), str(ROOT / 'App/CompatibilityRepair.m'), str(ROOT / 'App/ZSTheme.m'), str(ROOT / 'App/ZSAccount.m'), str(ROOT / 'App/Studio.m'), str(ROOT / 'App/StudioLanguage.m'), str(ROOT / 'App/IPAStudio.m'), str(ROOT / 'App/ZSSwiftSDK.m'), str(ROOT / 'App/IPATools.m'), str(ROOT / 'App/IPAProEditor.m'), str(ROOT / 'App/ProjectSafety.m'), str(ROOT / 'App/ProjectTrash.m'), str(ROOT / 'App/GlassSupport.m'), str(ROOT / 'App/GitService.m'), str(ROOT / 'App/GitUI.m'), str(ROOT / 'App/GitHubRepositories.m'), str(ROOT / 'App/GitPATGuide.m'), str(ROOT / 'App/LinkSupport.m'), str(ROOT / 'App/GitAutomation.m'), str(ROOT / 'App/GitDiffView.m'), str(gitlib), str(ROOT / 'Vendor/MBProgressHUD/MBProgressHUD.m'), str(activity_object), '-o', str(app / 'DemoStudio')]
 for swift_lib_path in swift_lib_paths:
     # Search path only: these are build-machine toolchain/SDK directories.
     # The Swift runtime itself ships in /usr/lib/swift on device, so no
@@ -333,6 +433,23 @@ if compile_result.returncode:
         if 'error:' in line or 'Undefined symbols' in line or line.startswith('ld:'):
             print('::error::' + line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'), flush=True)
     raise SystemExit(compile_result.returncode)
+# Demo Editor: compile the complete extracted value-editor source into
+# a standalone dylib bundled at the app root. IPA Tools injects this
+# exact file into a selected app; it is not linked into Studio itself.
+# The original source is manual-reference-counted, so no -fobjc-arc.
+demo_editor = app / 'DemoEditor.dylib'
+demo_cmd = ['xcrun', '--sdk', sdk, 'clang', '-dynamiclib', '-arch', arch,
+            '-isysroot', sysroot,
+            '-mios-simulator-version-min=15.0' if args.simulator else '-miphoneos-version-min=15.0',
+            '-framework', 'Foundation', '-framework', 'UIKit',
+            '-framework', 'CoreGraphics',
+            '-Wl,-install_name,@executable_path/Frameworks/DemoEditor.dylib',
+            str(ROOT / 'App/DemoEditor.m'), '-o', str(demo_editor)]
+subprocess.run(demo_cmd, check=True)
+if not demo_editor.is_file() or demo_editor.stat().st_size < 100000:
+    raise SystemExit('DemoEditor.dylib was not produced correctly: ' + str(demo_editor))
+subprocess.run(['codesign', '--force', '--sign', args.identity, str(demo_editor)], check=True)
+print('DemoEditor.dylib: ' + str(demo_editor.stat().st_size) + ' bytes', flush=True)
 # Build 71: isolate the embedded LLVM 14 frameworks from ToolchainKit.
 # Their identically named weak definitions coalesce process-wide in
 # dyld (first loaded wins; libLLVM is a needed framework), which made
@@ -346,11 +463,11 @@ for name in names:
     subprocess.run(['codesign', '--force', '--sign', args.identity, str(frameworks / (name + '.framework'))], check=True)
 # Share Extension passes copied files through an explicitly entitled App Group.
 # Re-signing must preserve matching group rights in both provisioning profiles.
-share = app / 'PlugIns/ZenithStudioShare.appex'
+share = app / 'PlugIns/DemoStudioShare.appex'
 share.mkdir(parents=True, exist_ok=True)
 share_info = {
- 'CFBundleExecutable':'ZenithStudioShare','CFBundleIdentifier':args.bundle_id + '.share',
- 'CFBundleName':'Zenith Studio','CFBundleDisplayName':'Zenith Studio','CFBundlePackageType':'XPC!',
+ 'CFBundleExecutable':'DemoStudioShare','CFBundleIdentifier':args.bundle_id + '.share',
+ 'CFBundleName':'Demo Studio','CFBundleDisplayName':'Demo Studio','CFBundlePackageType':'XPC!',
  'CFBundleShortVersionString':'1.2.5','CFBundleVersion':info['CFBundleVersion'],
  'MinimumOSVersion':'15.0','UIDeviceFamily':[1,2],
  'CFBundleSupportedPlatforms':info['CFBundleSupportedPlatforms'],
@@ -363,22 +480,22 @@ share_info = {
 share_cmd=['xcrun','--sdk',sdk,'clang','-arch',arch,'-isysroot',sysroot,
  '-mios-simulator-version-min=15.0' if args.simulator else '-miphoneos-version-min=15.0',
  '-fobjc-arc','-fapplication-extension','-framework','UIKit','-framework','Foundation','-framework','UniformTypeIdentifiers',
- '-Wl,-e,_NSExtensionMain',str(ROOT / 'ShareExtension/ShareViewController.m'),str(ROOT / 'ShareExtension/TFShareLauncher.m'),str(ROOT / 'ShareExtension/TFShareFileProvider.m'),str(ROOT / 'ShareExtension/TFShareFolderArchive.m'),'-larchive',str(ROOT / 'App/Incoming/TFShareTransfer.m'),str(ROOT / 'App/Incoming/TFShareGroups.m'),'-o',str(share / 'ZenithStudioShare')]
+ '-Wl,-e,_NSExtensionMain',str(ROOT / 'ShareExtension/ShareViewController.m'),str(ROOT / 'ShareExtension/TFShareLauncher.m'),str(ROOT / 'ShareExtension/TFShareFileProvider.m'),str(ROOT / 'ShareExtension/TFShareFolderArchive.m'),'-larchive',str(ROOT / 'App/Incoming/TFShareTransfer.m'),str(ROOT / 'App/Incoming/TFShareGroups.m'),'-o',str(share / 'DemoStudioShare')]
 if args.sdk_root:
     share_cmd.append('-F' + str(pathlib.Path(sysroot) / 'System/Library/SubFrameworks'))
 if args.share_profile:
     shutil.copy2(args.share_profile, share / 'embedded.mobileprovision')
 subprocess.run(share_cmd,check=True)
 share_entitlements=ROOT / 'build' / platform / 'share-entitlements.plist'
-share_entitlements.write_bytes(plistlib.dumps(profile_rights[1] if profile_rights else {'com.apple.security.application-groups':['group.com.zenith.studio.share']}))
+share_entitlements.write_bytes(plistlib.dumps(profile_rights[1] if profile_rights else {'com.apple.security.application-groups':['group.com.demo.studio.share']}))
 sign_flags=[] if args.simulator else ['--entitlements',str(share_entitlements)]
 subprocess.run(['codesign','--force','--sign',args.identity,*sign_flags,str(share)],check=True)
 # Live Activity / Dynamic Island widget extension (iOS 16.1+).
-activity_ext = app / 'PlugIns/ZenithStudioLiveActivity.appex'
+activity_ext = app / 'PlugIns/DemoStudioLiveActivity.appex'
 activity_ext.mkdir(parents=True, exist_ok=True)
 activity_info = {
- 'CFBundleExecutable':'ZenithStudioLiveActivity','CFBundleIdentifier':args.bundle_id + '.activity',
- 'CFBundleName':'Zenith Studio','CFBundleDisplayName':'Zenith Studio','CFBundlePackageType':'XPC!',
+ 'CFBundleExecutable':'DemoStudioLiveActivity','CFBundleIdentifier':args.bundle_id + '.activity',
+ 'CFBundleName':'Demo Studio','CFBundleDisplayName':'Demo Studio','CFBundlePackageType':'XPC!',
  'CFBundleShortVersionString':'1.2.5','CFBundleVersion':info['CFBundleVersion'],
  'MinimumOSVersion':'16.1','UIDeviceFamily':[1,2],
  'CFBundleSupportedPlatforms':info['CFBundleSupportedPlatforms'],
@@ -394,14 +511,14 @@ activity_target = ('x86_64-apple-ios16.1-simulator' if args.simulator else 'arm6
 subprocess.run(['xcrun', '--sdk', sdk, 'swiftc', '-parse-as-library', '-application-extension',
                 '-Xlinker', '-e', '-Xlinker', '_NSExtensionMain',
                 '-Xlinker', '-u', '-Xlinker', '_main',
-                '-target', activity_target, '-sdk', sysroot, '-module-name', 'ZenithStudioLiveActivity',
+                '-target', activity_target, '-sdk', sysroot, '-module-name', 'DemoStudioLiveActivity',
                 str(ROOT / 'LiveActivity/ZSBuildActivityAttributes.swift'),
                 str(ROOT / 'LiveActivity/ZSBuildLiveActivityWidget.swift'),
                 '-framework', 'WidgetKit', '-framework', 'SwiftUI', '-framework', 'ActivityKit',
-                '-o', str(activity_ext / 'ZenithStudioLiveActivity')], check=True)
+                '-o', str(activity_ext / 'DemoStudioLiveActivity')], check=True)
 subprocess.run(['codesign','--force','--sign',args.identity,str(activity_ext)],check=True)
 main_entitlements={'com.apple.developer.kernel.increased-memory-limit':True,
- 'com.apple.security.application-groups':['group.com.zenith.studio.share']}
+ 'com.apple.security.application-groups':['group.com.demo.studio.share']}
 main_ent_path=ROOT / 'build' / platform / 'main-entitlements.plist'
 main_ent_path.write_bytes(plistlib.dumps(main_entitlements))
 main_sign_flags=['--entitlements',str(main_ent_path)] if not args.simulator else sign_flags
@@ -412,7 +529,7 @@ if profile_rights:
 subprocess.run(['codesign','--force','--sign',args.identity,*main_sign_flags,str(app)],check=True)
 if not args.simulator:
     package_kind = 'signed' if profile_rights else 'unsigned'
-    ipa = ROOT / 'build' / f"Zenith-Studio-{info['CFBundleShortVersionString']}-build{info['CFBundleVersion']}-opensource-{package_kind}.ipa"
+    ipa = ROOT / 'build' / f"Demo-Studio-{info['CFBundleShortVersionString']}-build{info['CFBundleVersion']}-opensource-{package_kind}.ipa"
     with zipfile.ZipFile(ipa, 'w', zipfile.ZIP_DEFLATED) as out:
         for path in app.rglob('*'):
             if path.is_file(): out.write(path, pathlib.Path('Payload') / app.name / path.relative_to(app))

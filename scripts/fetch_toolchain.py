@@ -171,7 +171,7 @@ else:
                     extracted += 1
         (framework / 'Info.plist').write_bytes(plistlib.dumps({
             'CFBundleExecutable': 'ToolchainKit',
-            'CFBundleIdentifier': 'com.zenith.studio.ToolchainKit',
+            'CFBundleIdentifier': 'com.demo.studio.ToolchainKit',
             'CFBundleName': 'ToolchainKit',
             'CFBundlePackageType': 'FMWK',
             'CFBundleShortVersionString': '4.0.0',

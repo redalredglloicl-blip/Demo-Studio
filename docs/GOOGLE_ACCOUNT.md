@@ -8,9 +8,9 @@ account screen explains this instead of faking sign-in.
 2. Enable **Google Drive API**.
 3. OAuth consent screen: External, add scope `drive.appdata`.
 4. Credentials -> Create OAuth client ID -> **iOS**, bundle ID
-   `com.zenith.studio`.
+   `com.demo.studio`.
 5. Put the Client ID in `scripts/build.py` key `ZSGoogleOAuthClientID`
    and add its reversed form (`com.googleusercontent.apps.<prefix>`)
-   to `CFBundleURLSchemes` next to `zenithstudio`.
+   to `CFBundleURLSchemes` next to `demostudio`.
 6. Rebuild. Sign-in persists in Keychain; backup/restore uses Drive
-   `appDataFolder` file `zenith-studio-backup.zip` (projects only).
+   `appDataFolder` file `demo-studio-backup.zip` (projects only).

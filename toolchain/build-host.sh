@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Blackpaw Studio (Appwright); modifications Copyright (C) 2026
-# Zenith Studio contributors.
+# Demo Studio contributors.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Vendored from Appwright (https://github.com/blackpaw-studio/appwright) at commit
 # b0fcad5. See NOTICE.md in this directory for attribution and the list of
 # modifications, and LICENSE-AGPL-3.0.txt for the full license text.
 # Host (macOS arm64) build of LLVM+clang+lld, cmark and swift-frontend
 # at swift-6.4.2-RELEASE. Provides tablegens + native tools for the iOS
-# cross-build (build-ios.sh). Zenith Studio build 69 runs this in GitHub
+# cross-build (build-ios.sh). Demo Studio build 69 runs this in GitHub
 # Actions (job "host"); only the iOS device slice is built downstream.
 # Layout: this script lives in toolchain/, sources in toolchain/work/src,
 # build output in toolchain/work/build/host.

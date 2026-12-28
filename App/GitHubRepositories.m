@@ -1,7 +1,7 @@
 #import "GitHubRepositories.h"
 #import "GitService.h"
 
-NSString * const ZenithGitHubAuthInvalidNotification = @"ZenithGitHubAuthInvalidNotification";
+NSString * const DemoGitHubAuthInvalidNotification = @"DemoGitHubAuthInvalidNotification";
 static NSError *GHErrorWithStatus(NSString *message, NSInteger status){return [NSError errorWithDomain:@"TweakForge.GitHub" code:status userInfo:@{NSLocalizedDescriptionKey:message?:@"",@"TFHTTPStatus":@(status)}];}
 static NSError *GHError(NSString *message){return [NSError errorWithDomain:@"TweakForge.GitHub" code:1 userInfo:@{NSLocalizedDescriptionKey:message}];}
 @interface TFGitHubRedirectPolicy : NSObject <NSURLSessionTaskDelegate>
@@ -23,10 +23,10 @@ static NSError *GHError(NSString *message){return [NSError errorWithDomain:@"Twe
  if(self.isGitee){if([method isEqual:@"GET"]){NSMutableArray *query=[url.queryItems mutableCopy]?:[NSMutableArray new];[query addObject:[NSURLQueryItem queryItemWithName:@"access_token" value:token]];url.queryItems=query;}else{if(!payload)payload=[NSMutableDictionary new];payload[@"access_token"]=token;}}
  NSMutableURLRequest *r=[NSMutableURLRequest requestWithURL:url.URL];r.HTTPMethod=method;
  if(!self.isGitee){[r setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];[r setValue:@"2022-11-28" forHTTPHeaderField:@"X-GitHub-Api-Version"];}
- [r setValue:self.isGitee?@"application/json":@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];[r setValue:@"Zenith Studio" forHTTPHeaderField:@"User-Agent"];
+ [r setValue:self.isGitee?@"application/json":@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];[r setValue:@"Demo Studio" forHTTPHeaderField:@"User-Agent"];
  if(payload){r.HTTPBody=[NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];[r setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];}
 
- [[self.session dataTaskWithRequest:r completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){if(error){completion(nil,GHError([NSString stringWithFormat:@"تعذر الاتصال بـ %@. تحقق من الشبكة وحاول مجدداً.",self.serviceName]));return;}NSInteger status=[(NSHTTPURLResponse *)response statusCode];if(status<200||status>=300){NSString *message=[NSString stringWithFormat:@"رفض %@ الطلب (HTTP %ld). تحقق من الحساب والصلاحيات وحاول مجدداً.",self.serviceName,(long)status];if(self.isGitee){message=[message stringByReplacingOccurrencesOfString:@"GitHub" withString:@"Gitee"];if(status==403)message=@"Gitee Denied هذا الإجراء: دخول مخزن الحسابات، نطاقات المشاريع المكشوفة، الحد الأقصى للحساب أو الحد الأقصى للتردد.";}id apiBody=data.length?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;NSString *apiMessage=[apiBody isKindOfClass:NSDictionary.class]?apiBody[@"message"]:@"";if([apiMessage isKindOfClass:NSString.class]&&apiMessage.length)message=[message stringByAppendingFormat:@" (%@)",apiMessage];NSError *httpError=GHErrorWithStatus(message,status);if([TFGitHubRepositories isAuthError:httpError])dispatch_async(dispatch_get_main_queue(),^{[NSNotificationCenter.defaultCenter postNotificationName:ZenithGitHubAuthInvalidNotification object:nil userInfo:@{@"status":@(status)}];});completion(nil,httpError);return;}if(data.length>10*1024*1024){completion(nil,GHError(@"بيانات المستودعات (زكس كيز) كبيرة جداً، رجاءً حاول لاحقاً."));return;}id value=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];if(!value){completion(nil,GHError(@"الشكل الخاطئ للمحتوى الخاص بخدمة المستودعات."));return;}completion(value,nil);}] resume];
+ [[self.session dataTaskWithRequest:r completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){if(error){completion(nil,GHError([NSString stringWithFormat:@"تعذر الاتصال بـ %@. تحقق من الشبكة وحاول مجدداً.",self.serviceName]));return;}NSInteger status=[(NSHTTPURLResponse *)response statusCode];if(status<200||status>=300){NSString *message=[NSString stringWithFormat:@"رفض %@ الطلب (HTTP %ld). تحقق من الحساب والصلاحيات وحاول مجدداً.",self.serviceName,(long)status];if(self.isGitee){message=[message stringByReplacingOccurrencesOfString:@"GitHub" withString:@"Gitee"];if(status==403)message=@"Gitee Denied هذا الإجراء: دخول مخزن الحسابات، نطاقات المشاريع المكشوفة، الحد الأقصى للحساب أو الحد الأقصى للتردد.";}id apiBody=data.length?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;NSString *apiMessage=[apiBody isKindOfClass:NSDictionary.class]?apiBody[@"message"]:@"";if([apiMessage isKindOfClass:NSString.class]&&apiMessage.length)message=[message stringByAppendingFormat:@" (%@)",apiMessage];NSError *httpError=GHErrorWithStatus(message,status);if([TFGitHubRepositories isAuthError:httpError])dispatch_async(dispatch_get_main_queue(),^{[NSNotificationCenter.defaultCenter postNotificationName:DemoGitHubAuthInvalidNotification object:nil userInfo:@{@"status":@(status)}];});completion(nil,httpError);return;}if(data.length>10*1024*1024){completion(nil,GHError(@"بيانات المستودعات (زكس كيز) كبيرة جداً، رجاءً حاول لاحقاً."));return;}id value=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];if(!value){completion(nil,GHError(@"الشكل الخاطئ للمحتوى الخاص بخدمة المستودعات."));return;}completion(value,nil);}] resume];
 }
 - (NSDictionary *)repository:(id)value{if(![value isKindOfClass:NSDictionary.class])return nil;
  id rawFullName=value[@"full_name"],rawName=value[@"name"],rawURL=self.isGitee?value[@"html_url"]:value[@"clone_url"];
@@ -66,7 +66,7 @@ static BOOL IPAValidBranch(NSString *s){return s.length&&s.length<200&&![s conta
 
 + (BOOL)isAuthError:(NSError *)error{if(!error)return NO;NSInteger status=[error.userInfo[@"TFHTTPStatus"] integerValue]?:error.code;if(status==401)return YES;return status==403&&[error.localizedDescription rangeOfString:@"Bad credentials" options:NSCaseInsensitiveSearch].location!=NSNotFound;}
 + (void)validateIPAToken:(NSString *)token completion:(void (^)(NSString *login, NSError *error))completion{if(!token.length){if(completion)completion(nil,GHErrorWithStatus(@"لا يوجد توكن GitHub محفوظ.",401));return;}TFGitHubRepositories *service=[[TFGitHubRepositories alloc]initWithOrigin:@"https://github.com"];[service request:@"/user" method:@"GET" body:nil token:token completion:^(id json,NSError *error){NSString *login=[json isKindOfClass:NSDictionary.class]?json[@"login"]:nil;if(!error&&![login isKindOfClass:NSString.class])error=GHErrorWithStatus(@"تعذر التحقق من حساب GitHub.",401);if(completion)completion(error?nil:login,error);}];}
-+(void)clearIPAToken{[TMCGitService deleteCredentialForURL:@"https://github.com"];[NSUserDefaults.standardUserDefaults removeObjectForKey:@"ZenithGitHubPendingDeviceFlow"];}
++(void)clearIPAToken{[TMCGitService deleteCredentialForURL:@"https://github.com"];[NSUserDefaults.standardUserDefaults removeObjectForKey:@"DemoGitHubPendingDeviceFlow"];}
 -(void)ipaFinish:(void(^)(BOOL,NSString *))done ok:(BOOL)ok message:(NSString *)message{dispatch_async(dispatch_get_main_queue(),^{if(done)done(ok,message);});}
 -(void)ipaProgress:(void(^)(NSString *))progress message:(NSString *)message{dispatch_async(dispatch_get_main_queue(),^{if(progress)progress(message);});}
 -(NSString *)ipaValidateOwner:(NSString *)owner repo:(NSString *)repo branch:(NSString *)branch token:(NSString *)token{if(self.isGitee)return @"مزامنة مشاريع IPA متاحة مع GitHub فقط.";if(!IPAValidName(owner))return @"أدخل اسم مالك المستودع بصورة صحيحة.";if(!IPAValidName(repo))return @"أدخل اسم المستودع بصورة صحيحة.";if(!IPAValidBranch(branch))return @"أدخل اسم فرع صحيحاً.";if(!token.length)return @"أدخل رمز الوصول الشخصي أولاً. يحتاج صلاحية Contents: Read and write للمستودع.";return nil;}
@@ -122,7 +122,7 @@ static BOOL IPAValidBranch(NSString *s){return s.length&&s.length<200&&![s conta
      [self request:[base stringByAppendingString:@"/git/trees"] method:@"POST" body:@{@"tree":tree} token:token completion:^(id treeInfo,NSError *e2){
       NSString *treeSHA=[treeInfo isKindOfClass:NSDictionary.class]?treeInfo[@"sha"]:nil;
       if(e2||![treeSHA isKindOfClass:NSString.class]){[self ipaFinish:done ok:NO message:@"فشل إنشاء شجرة ملفات المشروع على GitHub."];return;}
-      NSMutableDictionary *commitBody=[@{@"message":[NSString stringWithFormat:@"Upload IPA project %@ from Zenith Studio",path.lastPathComponent],@"tree":treeSHA} mutableCopy];
+      NSMutableDictionary *commitBody=[@{@"message":[NSString stringWithFormat:@"Upload IPA project %@ from Demo Studio",path.lastPathComponent],@"tree":treeSHA} mutableCopy];
       if(parentSHA.length)commitBody[@"parents"]=@[parentSHA];
       [self request:[base stringByAppendingString:@"/git/commits"] method:@"POST" body:commitBody token:token completion:^(id commitInfo,NSError *e3){
        NSString *commitSHA=[commitInfo isKindOfClass:NSDictionary.class]?commitInfo[@"sha"]:nil;
@@ -156,8 +156,8 @@ static BOOL IPAValidBranch(NSString *s){return s.length&&s.length<200&&![s conta
    if([refInfo isKindOfClass:NSDictionary.class]&&[refInfo[@"object"] isKindOfClass:NSDictionary.class])parentSHA=refInfo[@"object"][@"sha"];
    if([parentSHA isKindOfClass:NSString.class]&&parentSHA.length){beginUpload(parentSHA);return;}
    [self ipaProgress:progress message:@"الفرع غير موجود بعد؛ جارٍ تهيئته…"];
-   NSString *initContent=[[@"Zenith Studio IPA project\n" dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
-   [self request:[base stringByAppendingString:@"/contents/.zenith-init"] method:@"PUT" body:@{@"message":@"Initialize IPA project branch",@"content":initContent,@"branch":branch} token:token completion:^(id info,NSError *e2){
+   NSString *initContent=[[@"Demo Studio IPA project\n" dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
+   [self request:[base stringByAppendingString:@"/contents/.demo-init"] method:@"PUT" body:@{@"message":@"Initialize IPA project branch",@"content":initContent,@"branch":branch} token:token completion:^(id info,NSError *e2){
     if(e2){[self ipaFinish:done ok:NO message:@"تعذر إنشاء الفرع. تحقق من اسم الفرع وصلاحية التوكن Contents: Read and write."];return;}
     [self request:refPath method:@"GET" body:nil token:token completion:^(id ref2,NSError *e3){
      NSString *sha=nil;if([ref2 isKindOfClass:NSDictionary.class]&&[ref2[@"object"] isKindOfClass:NSDictionary.class])sha=ref2[@"object"][@"sha"];
@@ -191,7 +191,7 @@ static BOOL IPAValidBranch(NSString *s){return s.length&&s.length<200&&![s conta
     if(!entries.count||!valid){[self ipaFinish:done ok:NO message:@"لا يحتوي الفرع مشروع IPA صالحاً (IPAProject.json أو ملفات مصدر). لم يتغير المشروع المحلي."];return;}
     [entries addObjectsFromArray:linkEntries];
     NSFileManager *fm=NSFileManager.defaultManager;
-    NSString *stage=[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"ZenithIPA-%@",NSUUID.UUID.UUIDString]];
+    NSString *stage=[NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"DemoIPA-%@",NSUUID.UUID.UUIDString]];
     [fm createDirectoryAtPath:stage withIntermediateDirectories:YES attributes:nil error:nil];
     __block NSUInteger index=0;__block void(^next)(void);
     next=[^{ __attribute__((objc_precise_lifetime)) void(^keepAlive)(void)=next;

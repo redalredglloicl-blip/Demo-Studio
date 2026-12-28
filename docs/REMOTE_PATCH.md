@@ -1,9 +1,9 @@
-# Zenith Studio internal patch
+# Demo Studio internal patch
 
-Zenith Studio reads this Firebase Realtime Database node on launch and when
+Demo Studio reads this Firebase Realtime Database node on launch and when
 the app becomes active again (throttled to five minutes):
 
-`https://spychat-4f8d5-default-rtdb.firebaseio.com/zenithStudio/patch.json`
+`https://spychat-4f8d5-default-rtdb.firebaseio.com/demoStudio/patch.json`
 
 The check is non-blocking. Studio opens normally while it checks/downloads,
 shows a small progress toast, and shows another toast when a new patch is
@@ -16,8 +16,8 @@ place.
 - New-project template files for `objc`, `objcxx`, `c`, `cpp`, `swift`,
   and `javascript`. `{{DISPLAY_NAME}}` and `{{PROJECT_TYPE}}` are
   replaced when a project is created.
-- Generated-app host assets: `ZenithIPAHost.m`, `ZenithSwiftBridge.h`, and
-  `ZenithSwiftBridge.m`. These are data in Studio and are compiled only into
+- Generated-app host assets: `DemoIPAHost.m`, `DemoSwiftBridge.h`, and
+  `DemoSwiftBridge.m`. These are data in Studio and are compiled only into
   apps generated afterwards.
 - Allowlisted registered defaults: `StudioTheme`, `StudioFont`,
   `StudioSDKVersion`, `StudioDeploymentTarget`, `StudioOptimization`,
@@ -31,7 +31,7 @@ place.
 
 ## What it cannot change
 
-It cannot replace or patch Zenith Studio's native executable, load a
+It cannot replace or patch Demo Studio's native executable, load a
 downloaded dylib/framework, execute downloaded JavaScript inside Studio, or
 change already-created projects/apps. Native Studio code fixes still require
 a newly built and signed Studio IPA. Generated-app host/template source is
@@ -39,7 +39,7 @@ the exception described above: it affects only future generated apps.
 
 ## Safe first JSON
 
-Put this object at `zenithStudio/patch` in Firebase. It is intentionally
+Put this object at `demoStudio/patch` in Firebase. It is intentionally
 behavior-neutral except for proving that patch 1 was applied:
 
 ```json
@@ -120,7 +120,7 @@ assets become source in future generated apps. A minimal rule shape is:
 ```json
 {
   "rules": {
-    "zenithStudio": {
+    "demoStudio": {
       "patch": {
         ".read": true,
         ".write": "auth != null && auth.token.admin === true"

@@ -1,4 +1,4 @@
-# Zenith Studio build 69 — on-device Swift toolchain CI.
+# Demo Studio build 69 — on-device Swift toolchain CI.
 #
 # Builds ToolchainKit.xcframework (ios device slice only: in-process
 # swift-frontend + lld) and ResourceDir (clang builtin headers + our own
@@ -395,7 +395,7 @@ jobs:
             toolchain/work/dist \
             ResourceDir NOTICE.md LICENSE-AGPL-3.0.txt third-party-licenses
           {
-            echo "Zenith Studio toolchain (build 69)"
+            echo "Demo Studio toolchain (build 69)"
             echo "date: $(date -u +%FT%TZ)"
             echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo "commit: $GITHUB_SHA"

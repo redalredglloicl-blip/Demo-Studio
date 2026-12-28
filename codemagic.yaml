@@ -1,6 +1,6 @@
 workflows:
-  zenith-studio-unsigned:
-    name: Zenith Studio unsigned IPA
+  demo-studio-unsigned:
+    name: Demo Studio unsigned IPA
     instance_type: mac_mini_m2
     max_build_duration: 120
     environment:
@@ -23,25 +23,25 @@ workflows:
           set -euo pipefail
           export PATH="$HOME/.cargo/bin:$PATH"
           python3 scripts/fetch_toolchain.py
-      - name: Build unsigned Zenith-Studio.ipa
+      - name: Build unsigned Demo-Studio.ipa
         script: |
           set -euo pipefail
           export PATH="/opt/homebrew/opt/llvm/bin:$HOME/.cargo/bin:$PATH"
-          python3 scripts/build.py --bundle-id com.zenith.studio
-          IPA=$(find build -name "Zenith-Studio-*.ipa" -type f | head -n 1)
+          python3 scripts/build.py --bundle-id com.demo.studio
+          IPA=$(find build -name "Demo-Studio-*.ipa" -type f | head -n 1)
           test -n "$IPA"
-          cp "$IPA" Zenith-Studio.ipa
-          ls -l Zenith-Studio.ipa
+          cp "$IPA" Demo-Studio.ipa
+          ls -l Demo-Studio.ipa
       - name: Verify bundle IDs and no symlinks
         script: |
           set -euo pipefail
-          python3 -c "import zipfile,plistlib,sys; z=zipfile.ZipFile('Zenith-Studio.ipa'); sym=[i.filename for i in z.infolist() if (i.external_attr>>16)&0o170000==0o120000]; print('symlinks:',sym); assert not sym; apps=sorted(set(n.split('/')[1] for n in z.namelist() if n.startswith('Payload/') and n.count('/')>=2 and n.split('/')[1].endswith('.app'))); print('apps:',apps); [print(a, plistlib.loads(z.read(f'Payload/{a}/Info.plist')).get('CFBundleIdentifier')) for a in apps]; exts=sorted(set(n.split('/')[3] for n in z.namelist() if n.startswith('Payload/') and '/PlugIns/' in n and n.count('/')>=4)); print('extensions:',exts); [print(e, plistlib.loads(z.read([n for n in z.namelist() if n.endswith(e+'/Info.plist')][0])).get('CFBundleIdentifier')) for e in exts]"
-          shasum -a 256 Zenith-Studio.ipa; stat -f "%z bytes" Zenith-Studio.ipa
+          python3 -c "import zipfile,plistlib,sys; z=zipfile.ZipFile('Demo-Studio.ipa'); sym=[i.filename for i in z.infolist() if (i.external_attr>>16)&0o170000==0o120000]; print('symlinks:',sym); assert not sym; apps=sorted(set(n.split('/')[1] for n in z.namelist() if n.startswith('Payload/') and n.count('/')>=2 and n.split('/')[1].endswith('.app'))); print('apps:',apps); [print(a, plistlib.loads(z.read(f'Payload/{a}/Info.plist')).get('CFBundleIdentifier')) for a in apps]; exts=sorted(set(n.split('/')[3] for n in z.namelist() if n.startswith('Payload/') and '/PlugIns/' in n and n.count('/')>=4)); print('extensions:',exts); [print(e, plistlib.loads(z.read([n for n in z.namelist() if n.endswith(e+'/Info.plist')][0])).get('CFBundleIdentifier')) for e in exts]"
+          shasum -a 256 Demo-Studio.ipa; stat -f "%z bytes" Demo-Studio.ipa
       - name: Upload IPA and print verified download link
         script: |
-          bash scripts/upload_ipa.sh Zenith-Studio.ipa
+          bash scripts/upload_ipa.sh Demo-Studio.ipa
     artifacts:
-      - Zenith-Studio.ipa
+      - Demo-Studio.ipa
 
   toolchain-host:
     name: Toolchain 69 host (chunked, free minutes only)

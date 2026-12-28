@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Blackpaw Studio (Appwright); modifications Copyright (C) 2026
-# Zenith Studio contributors.
+# Demo Studio contributors.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Vendored from Appwright (https://github.com/blackpaw-studio/appwright) at commit
 # b0fcad5. See NOTICE.md in this directory for attribution and the list of
 # modifications, and LICENSE-AGPL-3.0.txt for the full license text.
 # Cross-build LLVM+clang+lld+compiler-rt, cmark and swift-frontend as static
 # libraries + executables for arm64 iOS (device), reusing the host build's
-# tablegens/native tools. Zenith Studio build 69 builds the ios slice only
+# tablegens/native tools. Demo Studio build 69 builds the ios slice only
 # (the iossim variant is retained from upstream but unused in CI).
 # compiler-rt builtins are enabled in the LLVM build so we produce our own
 # libclang_rt.ios.a (Apache-2.0 with LLVM Exceptions) instead of

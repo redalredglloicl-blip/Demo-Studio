@@ -9,7 +9,7 @@ static NSMutableSet<NSNumber *> *ActiveBuildTasks(void) {
 
 UIBackgroundTaskIdentifier ZSBuildBackgroundBegin(void) {
     __block UIBackgroundTaskIdentifier identifier = UIBackgroundTaskInvalid;
-    identifier = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Zenith Studio IPA build" expirationHandler:^{
+    identifier = [UIApplication.sharedApplication beginBackgroundTaskWithName:@"Demo Studio IPA build" expirationHandler:^{
         ZSBuildBackgroundEnd(identifier);
     }];
     if(identifier!=UIBackgroundTaskInvalid)@synchronized(ActiveBuildTasks()){[ActiveBuildTasks() addObject:@(identifier)];}

@@ -20,7 +20,7 @@ ALLOWLIST = {
     "GitHub", "Git", "Gitee", "IPA", "SDK", "Clang", "LLD", "dylib", "deb",
     "iOS", "macOS", "Linux", "Linux", "API", "URL", "HTTP", "HTTPS",
     "JSON", "UTF-8", "PNG", "JPEG", "C++", "ObjC", "NSObject",
-    "Keychain", "Contents", "Read and write", "Zenith", "Dylix",
+    "Keychain", "Contents", "Read and write", "Demo", "Dylix",
 }
 
 EXCLUDED = {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Upload Zenith-Studio.ipa to a direct-download host and verify the result.
+# Upload Demo-Studio.ipa to a direct-download host and verify the result.
 #
 # Order: name-preserving hosts first (Filebin, bashupload.app, temp.sh,
 # tmpfiles.org), then direct hosts whose file name may differ (uguu.se,
@@ -7,13 +7,13 @@
 #
 # A host only counts as delivered when a HEAD or 1-byte range request proves
 # the remote size equals the local size and, for name-preserving hosts, the
-# download name is Zenith-Studio.ipa (URL path or Content-Disposition).
+# download name is Demo-Studio.ipa (URL path or Content-Disposition).
 # HTML landing pages never count. Exits non-zero if every host fails; the
 # caller is responsible for retaining the IPA artifact before running this.
 set -u
 
-IPA="${1:-Zenith-Studio.ipa}"
-NAME="Zenith-Studio.ipa"
+IPA="${1:-Demo-Studio.ipa}"
+NAME="Demo-Studio.ipa"
 
 if [ ! -f "$IPA" ]; then
   echo "upload_ipa: $IPA not found" >&2
@@ -134,7 +134,7 @@ delivered() {
   echo "DOWNLOAD: $1"
   echo "SIZE: $SIZE bytes"
   echo "SHA256: $SHA"
-  summary "### Zenith-Studio.ipa download"
+  summary "### Demo-Studio.ipa download"
   summary ""
   summary "- Direct link: $1"
   summary "- Size: $SIZE bytes"
@@ -159,7 +159,7 @@ extract_url() {
 
 # --- 1. Filebin (name preserved, ~6 days) -----------------------------------
 for TRY in 1 2; do
-  BIN="zenith-studio-$(date +%s)-$RANDOM-$TRY"
+  BIN="demo-studio-$(date +%s)-$RANDOM-$TRY"
   URL="https://filebin.net/$BIN/$NAME"
   echo "Trying Filebin: $URL"
   RESP="$(upload -X POST -H "Content-Type: application/octet-stream" --data-binary @"$IPA" "$URL" || true)"
@@ -268,7 +268,7 @@ if [ "$SIZE" -le 209715200 ]; then
 fi
 
 echo "::error::All upload hosts failed; no verified direct download link"
-summary "### Zenith-Studio.ipa download"
+summary "### Demo-Studio.ipa download"
 summary ""
-summary "All external upload hosts failed. The IPA is retained as the **Zenith-Studio-ipa** workflow artifact ($SIZE bytes, SHA-256 \`$SHA\`)."
+summary "All external upload hosts failed. The IPA is retained as the **Demo-Studio-ipa** workflow artifact ($SIZE bytes, SHA-256 \`$SHA\`)."
 exit 1

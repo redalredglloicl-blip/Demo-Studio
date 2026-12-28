@@ -63,7 +63,7 @@ class CleanupIntegrityTests(unittest.TestCase):
             for path in root.rglob("*"):
                 if path.is_file() and path.suffix in {".m", ".h", ".json", ".plist", ".py"}:
                     text = path.read_text(encoding="utf-8", errors="replace")
-                    self.assertNotIn("ZenithTestApp", text, str(path))
+                    self.assertNotIn("DemoTestApp", text, str(path))
 
     def test_arabic_scan_reports_only_active_files(self):
         output = subprocess.check_output(
@@ -119,9 +119,9 @@ class CleanupIntegrityTests(unittest.TestCase):
         terminal = (ROOT / "App/Terminal/Sandbox/ZSTerminalISHTerminal.m").read_text(encoding="utf-8")
         html = (ROOT / "Resources/Terminal/index.html").read_text(encoding="utf-8")
         self.assertNotRegex(terminal, r"[\u3400-\u9fff]")
-        self.assertIn('name:@"zenithTerminal"', terminal)
-        self.assertIn("messageHandlers.zenithTerminal", html)
-        for symbol in ("zenithPaste", "zenithKey", "zenithWrite", "zenithFocus", "zenithClear"):
+        self.assertIn('name:@"demoTerminal"', terminal)
+        self.assertIn("messageHandlers.demoTerminal", html)
+        for symbol in ("demoPaste", "demoKey", "demoWrite", "demoFocus", "demoClear"):
             self.assertIn(symbol, terminal)
             self.assertIn(symbol, html)
 
@@ -150,7 +150,7 @@ class CleanupIntegrityTests(unittest.TestCase):
         marketing = next(image for image in images if image.get("idiom") == "ios-marketing")
         data = (catalog / marketing["filename"]).read_bytes()
         self.assertEqual((1024, 1024), struct.unpack(">II", data[16:24]))
-        self.assertEqual([], list(ROOT.glob("media-generation-zenith-studio-icon-*.webp")))
+        self.assertEqual([], list(ROOT.glob("media-generation-demo-studio-icon-*.webp")))
 
 
 if __name__ == "__main__":

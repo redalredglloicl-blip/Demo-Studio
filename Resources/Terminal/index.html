@@ -7,7 +7,7 @@ html,body,#terminal{width:100%;height:100%;margin:0;overflow:hidden;background:#
 'use strict';
 const terminal=new Terminal({fontFamily:'Menlo, ui-monospace, monospace',fontSize:13,lineHeight:1.2,scrollback:3000,cursorBlink:true,convertEol:false,allowProposedApi:false,theme:{background:'#101010',foreground:'#eeeeee',cursor:'#ffffff',selectionBackground:'#555555',black:'#111111',red:'#999999',green:'#999999',yellow:'#bbbbbb',blue:'#888888',magenta:'#999999',cyan:'#aaaaaa',white:'#eeeeee',brightBlack:'#666666',brightRed:'#cccccc',brightGreen:'#cccccc',brightYellow:'#dddddd',brightBlue:'#bbbbbb',brightMagenta:'#cccccc',brightCyan:'#dddddd',brightWhite:'#ffffff'}});
 const fitAddon=new FitAddon.FitAddon();terminal.loadAddon(fitAddon);terminal.open(document.getElementById('terminal'));
-function send(type,value){window.webkit.messageHandlers.zenithTerminal.postMessage({type,value});}
+function send(type,value){window.webkit.messageHandlers.demoTerminal.postMessage({type,value});}
 let ctrl=false,alt=false;
 function modifiers(){send('modifiers',{ctrl,alt});}
 function resetModifiers(){ctrl=alt=false;modifiers();}
@@ -17,8 +17,8 @@ function input(data){
  resetModifiers();send('input',data);
 }
 terminal.onData(input);
-window.zenithPaste=function(text){resetModifiers();terminal.clearSelection();terminal.paste(text);};
-window.zenithKey=function(key){
+window.demoPaste=function(text){resetModifiers();terminal.clearSelection();terminal.paste(text);};
+window.demoKey=function(key){
  if(key==='ctrl'||key==='alt'){if(key==='ctrl')ctrl=!ctrl;else alt=!alt;modifiers();return;}
  const cursor={up:'A',down:'B',right:'C',left:'D',home:'H',end:'F'};
  const simple={escape:'\x1b',tab:'\t',enter:'\r',interrupt:'\x03',eof:'\x04',suspend:'\x1a',clear:'\x0c',backspace:'\x7f'};
@@ -29,9 +29,9 @@ window.zenithKey=function(key){
  data=Object.prototype.hasOwnProperty.call(simple,key)?simple[key]:key;
  input(data);
 };terminal.onResize(size=>send('resize',size));
-window.zenithWrite=function(base64){const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));terminal.write(bytes);};
-window.zenithFocus=function(){terminal.focus();};
-window.zenithClear=function(){terminal.clear();};
+window.demoWrite=function(base64){const bytes=Uint8Array.from(atob(base64),c=>c.charCodeAt(0));terminal.write(bytes);};
+window.demoFocus=function(){terminal.focus();};
+window.demoClear=function(){terminal.clear();};
 function resize(){fitAddon.fit();}new ResizeObserver(resize).observe(document.getElementById('terminal'));
 requestAnimationFrame(()=>{resize();send('ready',{cols:terminal.cols,rows:terminal.rows});});
 </script></body></html>

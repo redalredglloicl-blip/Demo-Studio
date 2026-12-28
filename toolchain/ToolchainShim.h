@@ -1,5 +1,5 @@
 // Copyright (C) 2026 Blackpaw Studio (Appwright); modifications Copyright (C) 2026
-// Zenith Studio contributors.
+// Demo Studio contributors.
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Vendored from Appwright (https://github.com/blackpaw-studio/appwright) at commit
 // b0fcad5. See NOTICE.md in this directory for attribution and the list of

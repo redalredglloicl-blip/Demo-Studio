@@ -8,7 +8,7 @@ extern NSNotificationName const ZSSwiftSDKStateDidChangeNotification;
 
 /// Manages the user-downloaded Apple iOS SDK used only for Swift projects.
 ///
-/// The SDK is never shipped inside Zenith Studio. The user signs in with
+/// The SDK is never shipped inside Demo Studio. The user signs in with
 /// their own Apple ID in a non-persistent web view; only Apple's
 /// `ADCDownloadAuth` download cookie is read, it is kept in memory only,
 /// and it is sent only to `download.developer.apple.com`. The pinned SDK

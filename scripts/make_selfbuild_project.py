@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Assemble ZenithStudio-SelfBuild.zip: Zenith Studio as a Studio project.
+"""Assemble DemoStudio-SelfBuild.zip: Demo Studio as a Studio project.
 
 Run in CI after scripts/build.py has produced
-build/device/ZenithStudio.app. The zip is a normal Zenith Studio IPA
+build/device/DemoStudio.app. The zip is a normal Demo Studio IPA
 project (IPAProject.json + Sources/ + Extensions/ + Frameworks/ +
 Libraries/ + Resources/) that build 79 can open and build on device:
 
 - Host: the exact Objective-C sources build.py compiles (parsed from
   build.py so the list cannot drift), the two Live Activity Swift
-  files (mixed host Swift, module ZenithStudioLiveActivity), and
+  files (mixed host Swift, module DemoStudioLiveActivity), and
   MBProgressHUD. Headers for libgit2/iSH/libarchive ride in include/.
 - Extensions/Share: Objective-C share extension, app-group
   entitlements, no embedded linking.
@@ -48,16 +48,16 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--app', type=pathlib.Path,
-                    default=ROOT / 'build/device/ZenithStudio.app',
-                    help='Built ZenithStudio.app from scripts/build.py')
+                    default=ROOT / 'build/device/DemoStudio.app',
+                    help='Built DemoStudio.app from scripts/build.py')
 parser.add_argument('--output', type=pathlib.Path,
-                    default=ROOT / 'build/ZenithStudio-SelfBuild.zip')
+                    default=ROOT / 'build/DemoStudio-SelfBuild.zip')
 parser.add_argument('--staging', type=pathlib.Path,
                     default=ROOT / 'build/selfbuild-staging')
 args = parser.parse_args()
 
 APP = args.app
-PROJECT = args.staging / 'ZenithStudio-SelfBuild'
+PROJECT = args.staging / 'DemoStudio-SelfBuild'
 
 
 def die(message):
@@ -102,11 +102,11 @@ if not version_match or not build_match:
     die('could not parse version/build from scripts/build.py')
 VERSION = version_match.group(1)
 BUILD = build_match.group(1)
-print('Self-build project for Zenith Studio %s (%s)' % (VERSION, BUILD),
+print('Self-build project for Demo Studio %s (%s)' % (VERSION, BUILD),
       flush=True)
 
 require(APP, 'built app')
-require(APP / 'ZenithStudio', 'host executable')
+require(APP / 'DemoStudio', 'host executable')
 require(APP / 'Frameworks/ToolchainKit.framework/ToolchainKit',
         'ToolchainKit framework')
 require(APP / 'SDK.zip', 'embedded SDK archive')
@@ -177,7 +177,7 @@ for include in sorted((ROOT / 'tests').glob('*.inc')):
 # sources actually use. They ride in include/, an existing -I path,
 # so no Studio builder change is needed.
 STUB_HEADERS = {
-    'WebKit/WebKit.h': "#pragma once\n// Minimal WebKit declarations for the self-build package.\n//\n// The enhanced SDK 16.4 shipped inside Zenith Studio has no WebKit\n// framework at all (no headers, no .tbd), yet Studio's own sources\n// import <WebKit/WebKit.h>. The real framework is linked at build\n// time from the downloaded SDK fallback search path (mixed Swift\n// host) and resolved from the system at run time; only the\n// declarations below, covering exactly the API surface Studio's\n// sources use, are needed to compile against SDK 16.4.\n#import <Foundation/Foundation.h>\n#import <UIKit/UIKit.h>\n\nNS_ASSUME_NONNULL_BEGIN\n\n@class WKWebView, WKWebViewConfiguration, WKWebsiteDataStore;\n@class WKUserContentController, WKNavigation, WKNavigationAction;\n@class WKNavigationResponse, WKFrameInfo, WKWindowFeatures;\n@class WKScriptMessage, WKContentWorld, WKHTTPCookieStore;\n@class WKSnapshotConfiguration;\n\ntypedef NS_ENUM(NSInteger, WKNavigationActionPolicy) {\n    WKNavigationActionPolicyCancel = 0,\n    WKNavigationActionPolicyAllow = 1,\n};\ntypedef NS_ENUM(NSInteger, WKNavigationResponsePolicy) {\n    WKNavigationResponsePolicyCancel = 0,\n    WKNavigationResponsePolicyAllow = 1,\n};\n\n@protocol WKNavigationDelegate <NSObject>\n@optional\n- (void)webView:(WKWebView *)webView\n    decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction\n                    decisionHandler:\n                        (void (^)(WKNavigationActionPolicy))decisionHandler;\n- (void)webView:(WKWebView *)webView\n    decidePolicyForNavigationResponse:(WKNavigationResponse *)navigationResponse\n                      decisionHandler:\n                          (void (^)(WKNavigationResponsePolicy))decisionHandler;\n- (void)webView:(WKWebView *)webView\n    didFinishNavigation:(nullable WKNavigation *)navigation;\n- (void)webView:(WKWebView *)webView\n    didFailNavigation:(nullable WKNavigation *)navigation\n            withError:(NSError *)error;\n- (void)webView:(WKWebView *)webView\n    didFailProvisionalNavigation:(nullable WKNavigation *)navigation\n                       withError:(NSError *)error;\n- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView;\n@end\n\n@protocol WKUIDelegate <NSObject>\n@optional\n- (nullable WKWebView *)webView:(WKWebView *)webView\n    createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration\n               forNavigationAction:(WKNavigationAction *)navigationAction\n                    windowFeatures:(WKWindowFeatures *)windowFeatures;\n@end\n\n@protocol WKScriptMessageHandler <NSObject>\n- (void)userContentController:(WKUserContentController *)userContentController\n      didReceiveScriptMessage:(WKScriptMessage *)message;\n@end\n\n@protocol WKHTTPCookieStoreObserver <NSObject>\n- (void)cookiesDidChangeInCookieStore:(WKHTTPCookieStore *)cookieStore;\n@end\n\n@interface WKFrameInfo : NSObject\n@property (nonatomic, readonly, getter=isMainFrame) BOOL mainFrame;\n@property (nonatomic, readonly, copy) NSURLRequest *request;\n@end\n\n@interface WKNavigationAction : NSObject\n@property (nonatomic, readonly, copy) NSURLRequest *request;\n@property (nonatomic, readonly, nullable) WKFrameInfo *targetFrame;\n@property (nonatomic, readonly) BOOL shouldPerformDownload;\n@end\n\n@interface WKNavigationResponse : NSObject\n@property (nonatomic, readonly, copy) NSURLResponse *response;\n@end\n\n@interface WKNavigation : NSObject\n@end\n\n@interface WKWindowFeatures : NSObject\n@end\n\n@interface WKScriptMessage : NSObject\n@property (nonatomic, readonly, copy) id body;\n@property (nonatomic, readonly, copy) NSString *name;\n@property (nonatomic, readonly) WKFrameInfo *frameInfo;\n@end\n\n@interface WKContentWorld : NSObject\n@property (class, nonatomic, readonly) WKContentWorld *defaultClientWorld;\n@end\n\n@interface WKHTTPCookieStore : NSObject\n- (void)addObserver:(id<WKHTTPCookieStoreObserver>)observer;\n- (void)removeObserver:(id<WKHTTPCookieStoreObserver>)observer;\n- (void)getAllCookies:\n    (void (^)(NSArray<NSHTTPCookie *> *))completionHandler;\n@end\n\n@interface WKWebsiteDataStore : NSObject\n@property (class, nonatomic, readonly)\n    WKWebsiteDataStore *nonPersistentDataStore;\n@property (nonatomic, readonly) WKHTTPCookieStore *httpCookieStore;\n@end\n\n@interface WKUserContentController : NSObject\n- (void)addScriptMessageHandler:(id<WKScriptMessageHandler>)scriptMessageHandler\n                           name:(NSString *)name;\n- (void)removeScriptMessageHandlerForName:(NSString *)name;\n@end\n\n@interface WKWebViewConfiguration : NSObject\n@property (nonatomic, strong) WKWebsiteDataStore *websiteDataStore;\n@property (nonatomic, readonly, strong)\n    WKUserContentController *userContentController;\n@end\n\n@interface WKSnapshotConfiguration : NSObject\n@end\n\n@interface WKWebView : UIView\n- (instancetype)initWithFrame:(CGRect)frame\n                configuration:(WKWebViewConfiguration *)configuration;\n@property (nonatomic, readonly, copy) WKWebViewConfiguration *configuration;\n@property (nonatomic, weak, nullable) id<WKNavigationDelegate> navigationDelegate;\n@property (nonatomic, weak, nullable) id<WKUIDelegate> UIDelegate;\n@property (nonatomic, readonly, nullable, copy) NSURL *URL;\n@property (nonatomic, readonly) UIScrollView *scrollView;\n@property (nonatomic, readonly, getter=isLoading) BOOL loading;\n@property (nonatomic, readonly) double estimatedProgress;\n@property (nonatomic, readonly) BOOL canGoBack;\n@property (nonatomic, readonly) BOOL canGoForward;\n@property (nonatomic, readonly, nullable, copy) NSString *title;\n- (nullable WKNavigation *)goBack;\n- (nullable WKNavigation *)goForward;\n- (nullable WKNavigation *)reload;\n- (nullable WKNavigation *)loadRequest:(NSURLRequest *)request;\n- (nullable WKNavigation *)loadFileURL:(NSURL *)URL\n              allowingReadAccessToURL:(NSURL *)readAccessURL;\n- (void)stopLoading;\n- (void)evaluateJavaScript:(NSString *)javaScriptString\n         completionHandler:\n             (void (^ _Nullable)(id _Nullable, NSError * _Nullable))completionHandler;\n- (void)evaluateJavaScript:(NSString *)javaScriptString\n                   inFrame:(nullable WKFrameInfo *)frame\n            inContentWorld:(WKContentWorld *)contentWorld\n         completionHandler:\n             (void (^)(id _Nullable, NSError * _Nullable))completionHandler;\n- (void)takeSnapshotWithConfiguration:\n            (nullable WKSnapshotConfiguration *)snapshotConfiguration\n                    completionHandler:\n                        (void (^)(UIImage * _Nullable, NSError * _Nullable))completionHandler;\n@end\n\nNS_ASSUME_NONNULL_END\n",
+    'WebKit/WebKit.h': "#pragma once\n// Minimal WebKit declarations for the self-build package.\n//\n// The enhanced SDK 16.4 shipped inside Demo Studio has no WebKit\n// framework at all (no headers, no .tbd), yet Studio's own sources\n// import <WebKit/WebKit.h>. The real framework is linked at build\n// time from the downloaded SDK fallback search path (mixed Swift\n// host) and resolved from the system at run time; only the\n// declarations below, covering exactly the API surface Studio's\n// sources use, are needed to compile against SDK 16.4.\n#import <Foundation/Foundation.h>\n#import <UIKit/UIKit.h>\n\nNS_ASSUME_NONNULL_BEGIN\n\n@class WKWebView, WKWebViewConfiguration, WKWebsiteDataStore;\n@class WKUserContentController, WKNavigation, WKNavigationAction;\n@class WKNavigationResponse, WKFrameInfo, WKWindowFeatures;\n@class WKScriptMessage, WKContentWorld, WKHTTPCookieStore;\n@class WKSnapshotConfiguration;\n\ntypedef NS_ENUM(NSInteger, WKNavigationActionPolicy) {\n    WKNavigationActionPolicyCancel = 0,\n    WKNavigationActionPolicyAllow = 1,\n};\ntypedef NS_ENUM(NSInteger, WKNavigationResponsePolicy) {\n    WKNavigationResponsePolicyCancel = 0,\n    WKNavigationResponsePolicyAllow = 1,\n};\n\n@protocol WKNavigationDelegate <NSObject>\n@optional\n- (void)webView:(WKWebView *)webView\n    decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction\n                    decisionHandler:\n                        (void (^)(WKNavigationActionPolicy))decisionHandler;\n- (void)webView:(WKWebView *)webView\n    decidePolicyForNavigationResponse:(WKNavigationResponse *)navigationResponse\n                      decisionHandler:\n                          (void (^)(WKNavigationResponsePolicy))decisionHandler;\n- (void)webView:(WKWebView *)webView\n    didFinishNavigation:(nullable WKNavigation *)navigation;\n- (void)webView:(WKWebView *)webView\n    didFailNavigation:(nullable WKNavigation *)navigation\n            withError:(NSError *)error;\n- (void)webView:(WKWebView *)webView\n    didFailProvisionalNavigation:(nullable WKNavigation *)navigation\n                       withError:(NSError *)error;\n- (void)webViewWebContentProcessDidTerminate:(WKWebView *)webView;\n@end\n\n@protocol WKUIDelegate <NSObject>\n@optional\n- (nullable WKWebView *)webView:(WKWebView *)webView\n    createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration\n               forNavigationAction:(WKNavigationAction *)navigationAction\n                    windowFeatures:(WKWindowFeatures *)windowFeatures;\n@end\n\n@protocol WKScriptMessageHandler <NSObject>\n- (void)userContentController:(WKUserContentController *)userContentController\n      didReceiveScriptMessage:(WKScriptMessage *)message;\n@end\n\n@protocol WKHTTPCookieStoreObserver <NSObject>\n- (void)cookiesDidChangeInCookieStore:(WKHTTPCookieStore *)cookieStore;\n@end\n\n@interface WKFrameInfo : NSObject\n@property (nonatomic, readonly, getter=isMainFrame) BOOL mainFrame;\n@property (nonatomic, readonly, copy) NSURLRequest *request;\n@end\n\n@interface WKNavigationAction : NSObject\n@property (nonatomic, readonly, copy) NSURLRequest *request;\n@property (nonatomic, readonly, nullable) WKFrameInfo *targetFrame;\n@property (nonatomic, readonly) BOOL shouldPerformDownload;\n@end\n\n@interface WKNavigationResponse : NSObject\n@property (nonatomic, readonly, copy) NSURLResponse *response;\n@end\n\n@interface WKNavigation : NSObject\n@end\n\n@interface WKWindowFeatures : NSObject\n@end\n\n@interface WKScriptMessage : NSObject\n@property (nonatomic, readonly, copy) id body;\n@property (nonatomic, readonly, copy) NSString *name;\n@property (nonatomic, readonly) WKFrameInfo *frameInfo;\n@end\n\n@interface WKContentWorld : NSObject\n@property (class, nonatomic, readonly) WKContentWorld *defaultClientWorld;\n@end\n\n@interface WKHTTPCookieStore : NSObject\n- (void)addObserver:(id<WKHTTPCookieStoreObserver>)observer;\n- (void)removeObserver:(id<WKHTTPCookieStoreObserver>)observer;\n- (void)getAllCookies:\n    (void (^)(NSArray<NSHTTPCookie *> *))completionHandler;\n@end\n\n@interface WKWebsiteDataStore : NSObject\n@property (class, nonatomic, readonly)\n    WKWebsiteDataStore *nonPersistentDataStore;\n@property (nonatomic, readonly) WKHTTPCookieStore *httpCookieStore;\n@end\n\n@interface WKUserContentController : NSObject\n- (void)addScriptMessageHandler:(id<WKScriptMessageHandler>)scriptMessageHandler\n                           name:(NSString *)name;\n- (void)removeScriptMessageHandlerForName:(NSString *)name;\n@end\n\n@interface WKWebViewConfiguration : NSObject\n@property (nonatomic, strong) WKWebsiteDataStore *websiteDataStore;\n@property (nonatomic, readonly, strong)\n    WKUserContentController *userContentController;\n@end\n\n@interface WKSnapshotConfiguration : NSObject\n@end\n\n@interface WKWebView : UIView\n- (instancetype)initWithFrame:(CGRect)frame\n                configuration:(WKWebViewConfiguration *)configuration;\n@property (nonatomic, readonly, copy) WKWebViewConfiguration *configuration;\n@property (nonatomic, weak, nullable) id<WKNavigationDelegate> navigationDelegate;\n@property (nonatomic, weak, nullable) id<WKUIDelegate> UIDelegate;\n@property (nonatomic, readonly, nullable, copy) NSURL *URL;\n@property (nonatomic, readonly) UIScrollView *scrollView;\n@property (nonatomic, readonly, getter=isLoading) BOOL loading;\n@property (nonatomic, readonly) double estimatedProgress;\n@property (nonatomic, readonly) BOOL canGoBack;\n@property (nonatomic, readonly) BOOL canGoForward;\n@property (nonatomic, readonly, nullable, copy) NSString *title;\n- (nullable WKNavigation *)goBack;\n- (nullable WKNavigation *)goForward;\n- (nullable WKNavigation *)reload;\n- (nullable WKNavigation *)loadRequest:(NSURLRequest *)request;\n- (nullable WKNavigation *)loadFileURL:(NSURL *)URL\n              allowingReadAccessToURL:(NSURL *)readAccessURL;\n- (void)stopLoading;\n- (void)evaluateJavaScript:(NSString *)javaScriptString\n         completionHandler:\n             (void (^ _Nullable)(id _Nullable, NSError * _Nullable))completionHandler;\n- (void)evaluateJavaScript:(NSString *)javaScriptString\n                   inFrame:(nullable WKFrameInfo *)frame\n            inContentWorld:(WKContentWorld *)contentWorld\n         completionHandler:\n             (void (^)(id _Nullable, NSError * _Nullable))completionHandler;\n- (void)takeSnapshotWithConfiguration:\n            (nullable WKSnapshotConfiguration *)snapshotConfiguration\n                    completionHandler:\n                        (void (^)(UIImage * _Nullable, NSError * _Nullable))completionHandler;\n@end\n\nNS_ASSUME_NONNULL_END\n",
     'JavaScriptCore/JavaScriptCore.h': "#pragma once\n// Minimal JavaScriptCore declarations for the self-build package;\n// see WebKit/WebKit.h in this package for why these exist. Covers\n// exactly the API surface Studio's sources use (OAuth response\n// parsing in IPAStudio.m). The real framework is linked from the\n// downloaded SDK fallback and resolved from the system at run time.\n#import <Foundation/Foundation.h>\n\nNS_ASSUME_NONNULL_BEGIN\n\n@class JSContext, JSValue;\n\n@interface JSValue : NSObject\n- (nullable JSValue *)callWithArguments:(NSArray *)arguments;\n- (nullable NSDictionary *)toDictionary;\n@property (nonatomic, readonly, copy) NSString *toString;\n@end\n\n@interface JSContext : NSObject\n@property (nonatomic, copy, nullable)\n    void (^exceptionHandler)(JSContext *context, JSValue *exception);\n- (JSValue *)evaluateScript:(NSString *)script;\n- (JSValue *)evaluateScript:(NSString *)script\n              withSourceURL:(nullable NSURL *)sourceURL;\n- (JSValue *)objectForKeyedSubscript:(id)key;\n@end\n\nNS_ASSUME_NONNULL_END\n",
     'AuthenticationServices/AuthenticationServices.h': "#pragma once\n// Minimal AuthenticationServices declarations for the self-build\n// package; see WebKit/WebKit.h in this package for why these exist.\n// Covers exactly the API surface Studio's sources use (GitHub\n// ASWebAuthenticationSession sign-in in IPAStudio.m). The real\n// framework is linked from the downloaded SDK fallback and resolved\n// from the system at run time.\n#import <Foundation/Foundation.h>\n#import <UIKit/UIKit.h>\n\nNS_ASSUME_NONNULL_BEGIN\n\n@class ASWebAuthenticationSession;\n\ntypedef UIWindow *ASPresentationAnchor;\n\ntypedef NS_ENUM(NSInteger, ASWebAuthenticationSessionErrorCode) {\n    ASWebAuthenticationSessionErrorCodeCanceledLogin = 1,\n};\n\n@protocol ASWebAuthenticationPresentationContextProviding <NSObject>\n- (ASPresentationAnchor)presentationAnchorForWebAuthenticationSession:\n    (ASWebAuthenticationSession *)session;\n@end\n\n@interface ASWebAuthenticationSession : NSObject\n- (instancetype)initWithURL:(NSURL *)URL\n          callbackURLScheme:(nullable NSString *)callbackURLScheme\n          completionHandler:(void (^)(NSURL * _Nullable callbackURL,\n                                      NSError * _Nullable error))completionHandler;\n@property (nonatomic, weak, nullable)\n    id<ASWebAuthenticationPresentationContextProviding>\n        presentationContextProvider;\n@property (nonatomic) BOOL prefersEphemeralWebBrowserSession;\n- (BOOL)start;\n- (void)cancel;\n@end\n\nNS_ASSUME_NONNULL_END\n",
 }
@@ -214,7 +214,7 @@ for header in sorted((ROOT / 'Vendor/libarchive-headers').glob('*.h')):
     copy_file(header,
               share_dir / 'Vendor/libarchive-headers' / header.name)
 (share_dir / 'Extension.json').write_text(json.dumps({
-    'displayName': 'ZenithStudioShare',
+    'displayName': 'DemoStudioShare',
     'bundleIDSuffix': 'share',
     'principalClass': 'ShareViewController',
     'extensionPoint': 'com.apple.share-services',
@@ -225,7 +225,7 @@ for header in sorted((ROOT / 'Vendor/libarchive-headers').glob('*.h')):
     'embeddedFrameworks': '',
     'entitlements': {
         'com.apple.security.application-groups':
-            ['group.com.zenith.studio.share'],
+            ['group.com.demo.studio.share'],
     },
     'infoPlist': {
         'NSExtension': {
@@ -247,7 +247,7 @@ for name in ('ZSBuildActivityAttributes.swift',
 (activity_dir / 'Extension.json').write_text(json.dumps({
     # displayName sets the appex/executable name and therefore the
     # Swift module, which must equal the host swiftModule below.
-    'displayName': 'ZenithStudioLiveActivity',
+    'displayName': 'DemoStudioLiveActivity',
     'bundleIDSuffix': 'activity',
     'extensionPoint': 'com.apple.widgetkit-extension',
     'minimumIOS': '16.1',
@@ -313,7 +313,7 @@ for library in library_sources:
     encoding='utf-8')
 
 # --- Payload resources from the built app, verbatim. ---
-skip_entries = {'ZenithStudio', 'PlugIns', 'Frameworks', 'Info.plist',
+skip_entries = {'DemoStudio', 'PlugIns', 'Frameworks', 'Info.plist',
                 'PkgInfo', 'embedded.mobileprovision', '_CodeSignature'}
 resources_dir = PROJECT / 'Resources'
 resources_dir.mkdir(parents=True, exist_ok=True)
@@ -331,14 +331,14 @@ for required in ('SDK.zip', 'SDKResource.plist', 'ClangInclude',
 
 # --- Project settings, matching the build.py host command. ---
 config = {
-    'displayName': 'Zenith Studio',
-    'bundleID': 'com.zenith.studio',
+    'displayName': 'Demo Studio',
+    'bundleID': 'com.demo.studio',
     'version': VERSION,
     'build': BUILD,
     'minimumIOS': '15.0',
     'sdkVersion': '16.4',
     'projectType': 'objc',
-    'swiftModule': 'ZenithStudioLiveActivity',
+    'swiftModule': 'DemoStudioLiveActivity',
     'iconName': 'AppIcon',
     'frameworks': ','.join([
         'Network', 'CoreImage', 'AVFoundation', 'UserNotifications',
@@ -362,34 +362,34 @@ config = {
     'entitlements': {
         'com.apple.developer.kernel.increased-memory-limit': True,
         'com.apple.security.application-groups':
-            ['group.com.zenith.studio.share'],
+            ['group.com.demo.studio.share'],
     },
     # Mirrors the info dict in scripts/build.py (DT* stamps are left
     # to the builder: a self-built app honestly stamps SDK 16.4).
     'infoPlist': {
-        'CFBundleName': 'Zenith Studio',
-        'CFBundleDisplayName': 'Zenith Studio',
+        'CFBundleName': 'Demo Studio',
+        'CFBundleDisplayName': 'Demo Studio',
         'CFBundleDevelopmentRegion': 'ar',
         'CFBundleLocalizations': ['ar', 'en'],
         'CFBundleDocumentTypes': [{
-            'CFBundleTypeName': 'Zenith Studio Files',
+            'CFBundleTypeName': 'Demo Studio Files',
             'CFBundleTypeRole': 'Editor',
             'LSHandlerRank': 'Alternate',
             'LSItemContentTypes': ['public.data', 'public.archive',
                                    'public.source-code'],
         }],
         'CFBundleURLTypes': [{
-            'CFBundleURLName': 'Zenith Studio Incoming',
-            'CFBundleURLSchemes': ['zenithstudio'],
+            'CFBundleURLName': 'Demo Studio Incoming',
+            'CFBundleURLSchemes': ['demostudio'],
         }],
         'UIApplicationSceneManifest': {
             'UIApplicationSupportsMultipleScenes': False,
             'UISceneConfigurations': {
                 'UIWindowSceneSessionRoleApplication': [{
-                    'UISceneConfigurationName': 'Zenith Studio',
+                    'UISceneConfigurationName': 'Demo Studio',
                     'UISceneClassName': 'UIWindowScene',
                     'UISceneDelegateClassName':
-                        'ZenithStudioSceneDelegate',
+                        'DemoStudioSceneDelegate',
                 }],
             },
         },
@@ -411,9 +411,9 @@ config = {
     json.dumps(config, ensure_ascii=False, indent=2) + '\n',
     encoding='utf-8')
 
-(PROJECT / 'README.md').write_text('''# بناء Zenith Studio داخل Zenith Studio
+(PROJECT / 'README.md').write_text('''# بناء Demo Studio داخل Demo Studio
 
-هذا المشروع هو Zenith Studio نفسه بصيغة مشروع IPA داخل الستوديو
+هذا المشروع هو Demo Studio نفسه بصيغة مشروع IPA داخل الستوديو
 (نسخة 79 فأحدث). لم يُثبت بناؤه على الجهاز بعد؛ هذه أول محاولة.
 
 ## الخطوات
@@ -424,16 +424,16 @@ config = {
 3. أعد تشغيل الستوديو قبل البناء (رابط Swift الداخلي يعمل مرة
    واحدة في كل جلسة، والامتداد يحتاجه).
 4. استورد هذا الملف المضغوط مشروعاً جديداً، وتأكد من الاسم
-   Zenith Studio والحزمة com.zenith.studio والإصدار في سجل البناء.
+   Demo Studio والحزمة com.demo.studio والإصدار في سجل البناء.
 5. ابنِ. الحمولة كبيرة (~460 MB موارد + إطارات جاهزة)؛ البناء
    والنسخ والتغليف قد يأخذ وقتاً طويلاً ومساحة كبيرة.
 6. وقّع الناتج خارج الستوديو بشهادتك: يحتاج ثلاثة معرّفات تطبيق
    (المضيف و.share و.activity) ومجموعة التطبيق
-   group.com.zenith.studio.share في ملفي المضيف وامتداد المشاركة.
+   group.com.demo.studio.share في ملفي المضيف وامتداد المشاركة.
 
 ## ملاحظات صادقة
 
-- Objective-C يُجمَّع بـ SDK Zenith المطوّر 16.4 وSwift بـ SDK
+- Objective-C يُجمَّع بـ SDK Demo المطوّر 16.4 وSwift بـ SDK
   المنزَّل؛ ختم SDK في الناتج 16.4.
 - الإطارات والمكتبات جاهزة ومثبّتة بالبصمة (checksums.json)؛
   لا CMake ولا Meson ولا actool على الجهاز، وAssets.car جاهز.

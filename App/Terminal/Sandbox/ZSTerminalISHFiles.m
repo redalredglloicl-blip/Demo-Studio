@@ -1,4 +1,5 @@
 #import "ZSTerminalISHFiles.h"
+#import "../../ZSTheme.h"
 #import "ZSTerminalISHRuntime.h"
 #import "ZSTerminalISHExports.h"
 #import "../TerminalUIHelpers.h"
@@ -15,11 +16,11 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = self.path.lastPathComponent;
-    self.view.backgroundColor = UIColor.blackColor;
+    self.view.backgroundColor = [ZSTheme backgroundColor];
     self.text = [[UITextView alloc] initWithFrame:self.view.bounds];
     self.text.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    self.text.backgroundColor = UIColor.blackColor;
-    self.text.textColor = UIColor.whiteColor;
+    self.text.backgroundColor = [ZSTheme backgroundColor];
+    self.text.textColor = UIColor.labelColor;
     self.text.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular];
     self.text.text = self.file[@"content"];
     self.text.textContainerInset = UIEdgeInsetsMake(16, 12, 16, 12);
@@ -56,8 +57,8 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = [self.path isEqual:@"/"] ? @"ملفات Linux" : self.path.lastPathComponent;
-    self.view.backgroundColor = UIColor.blackColor;
-    self.tableView.backgroundColor = UIColor.blackColor;
+    self.view.backgroundColor = [ZSTheme backgroundColor];
+    self.tableView.backgroundColor = [ZSTheme backgroundColor];
     self.navigationItem.leftItemsSupplementBackButton = YES;
     self.navigationItem.leftBarButtonItem = ZSTerminalBar(@"arrow.up", @"المجلد الأعلى", self, @selector(parent));
     self.navigationItem.rightBarButtonItems = @[

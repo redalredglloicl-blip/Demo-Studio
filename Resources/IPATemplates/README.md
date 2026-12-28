@@ -1,4 +1,4 @@
-# Zenith IPA templates
+# Demo IPA templates
 
 The JavaScript and Swift starter projects are stored here and copied into
 new IPA projects. JavaScript runs on the system JavaScriptCore framework.

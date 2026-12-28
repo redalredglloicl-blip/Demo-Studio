@@ -466,14 +466,14 @@ static BOOL IPAOAuthPositiveDuration(id value, NSTimeInterval *duration) {
 static NSDictionary *IPAParseOAuthResponse(NSData *data) {
     if (!data.length) return @{};
     NSString *body=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    NSString *path=[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Editor/zenith-oauth-response.js"];
+    NSString *path=[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Editor/demo-oauth-response.js"];
     NSString *source=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
     if (!body || !source) { NSLog(@"GitHub OAuth response parser or UTF-8 body is unavailable."); return nil; }
     JSContext *context=[JSContext new];
     __block NSString *exception=nil;
     context.exceptionHandler=^(__unused JSContext *ctx,JSValue *error){ exception=error.toString; };
     [context evaluateScript:source withSourceURL:[NSURL fileURLWithPath:path]];
-    NSDictionary *result=[[context[@"ZenithParseOAuthResponse"] callWithArguments:@[body]] toDictionary];
+    NSDictionary *result=[[context[@"DemoParseOAuthResponse"] callWithArguments:@[body]] toDictionary];
     if (exception.length || ![result isKindOfClass:NSDictionary.class]) { NSLog(@"GitHub OAuth response parsing failed: %@",exception ?: @"invalid response"); return nil; }
     return result;
 }
@@ -482,7 +482,7 @@ static NSString *IPAOAuthArabicError(NSString *code, NSInteger status) {
         @"authorization_pending": @"لم توافق على تسجيل الدخول بعد. سنواصل التحقق.",
         @"slow_down": @"طلب GitHub إبطاء التحقق؛ ستزداد فترة الانتظار خمس ثوانٍ.",
         @"expired_token": @"انتهت صلاحية رمز الجهاز. ابدأ تسجيل الدخول من جديد.",
-        @"access_denied": @"رفضت إذن تطبيق Zenith على GitHub.",
+        @"access_denied": @"رفضت إذن تطبيق Demo على GitHub.",
         @"incorrect_client_credentials": @"Client ID غير صحيح. تحقّق من إعداد OAuth App.",
         @"device_flow_disabled": @"تدفق Device Flow غير مفعّل في إعدادات OAuth App على GitHub."
     };
@@ -518,7 +518,7 @@ static NSString *IPAExecutableName(NSString *displayName) {
         if ([allowed characterIsMember:c]) [name appendFormat:@"%C", c];
     }
     NSString *result = IPATrim(name);
-    return result.length ? result : @"ZenithApp";
+    return result.length ? result : @"DemoApp";
 }
 static void IPAAppendLE16(NSMutableData *data, uint16_t value) { uint8_t b[2] = {value & 0xff, (value >> 8) & 0xff}; [data appendBytes:b length:2]; }
 static void IPAAppendLE32(NSMutableData *data, uint32_t value) { uint8_t b[4] = {value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff, (value >> 24) & 0xff}; [data appendBytes:b length:4]; }
@@ -638,7 +638,7 @@ static BOOL IPAWriteZip(NSString *payloadPath, NSString *zipPath, NSString **err
 
 static BOOL IPAWriteCodeResources(NSString *appDir, NSString *executableName, NSString **errorMessage) {
     // A signer such as eSign/zsign rewrites this file, but the unsigned IPA
-    // must still look like a complete Xcode app bundle. ZenithApp.ipa only
+    // must still look like a complete Xcode app bundle. DemoApp.ipa only
     // contained Info.plist and the executable: no PkgInfo and no
     // _CodeSignature/CodeResources. Some signer/install paths reject that
     // incomplete bundle before the app process starts, which matches the
@@ -824,7 +824,7 @@ static uint32_t IPAReadBE32(const uint8_t *p) {
     return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
 }
 // The embedded LLD 14 accepts -fixup_chains but silently emits legacy
-// LC_DYLD_INFO_ONLY opcode streams. An identical ZenithTest built with
+// LC_DYLD_INFO_ONLY opcode streams. An identical DemoTest built with
 // Apple ld (LC_DYLD_CHAINED_FIXUPS, DYLD_CHAINED_PTR_64_OFFSET) opens on
 // the device, while every Studio/LLD-built app is killed at launch after
 // signing, so convert the legacy rebase/bind/weak/lazy opcode streams to
@@ -1333,7 +1333,7 @@ static BOOL IPAReserveCodeSignatureSpace(NSString *path, NSString **errorMessage
     }
     if (signatureCommandOffset == NSNotFound) {
         // Embedded dylibs built elsewhere may carry no signature command
-        // at all (device warning for libZenithTest.dylib). Synthesize an
+        // at all (device warning for libDemoTest.dylib). Synthesize an
         // ad-hoc placeholder: append a minimal SuperBlob+CodeDirectory at
         // EOF inside __LINKEDIT and add LC_CODE_SIGNATURE in the headerpad
         // slack after the load commands, so the signer has room to write.
@@ -1481,7 +1481,7 @@ static uint32_t IPAEncodeMachOVersion(NSString *version) {
     return (major << 16) | ((minor & 0xff) << 8) | (patch & 0xff);
 }
 
-// Zenith enhanced SDK: generated apps keep the explicit SDK 16.4 stamp
+// Demo enhanced SDK: generated apps keep the explicit SDK 16.4 stamp
 // (LC_BUILD_VERSION.sdk and DTSDKName=iphoneos16.4) exactly like the
 // device-verified Yy.ipa. No SDK 26 stamp is applied after linking;
 // Liquid Glass / iOS 26 symbols are used only through injected
@@ -1585,7 +1585,7 @@ static NSString *IPAFallbackSceneDelegateSource(NSString *className) {
         @"@property(nonatomic,strong) UIWindow *window;\n"
         @"@end\n"
         @"@implementation %1$@\n"
-        @"- (UIWindow *)zenithLegacyWindow {\n"
+        @"- (UIWindow *)demoLegacyWindow {\n"
         @"    id appDelegate = UIApplication.sharedApplication.delegate;\n"
         @"    if ([appDelegate respondsToSelector:@selector(window)]) {\n"
         @"        UIWindow *window = [appDelegate window];\n"
@@ -1596,8 +1596,8 @@ static NSString *IPAFallbackSceneDelegateSource(NSString *className) {
         @"    }\n"
         @"    return nil;\n"
         @"}\n"
-        @"- (void)zenithAttachToScene:(UIWindowScene *)scene {\n"
-        @"    UIWindow *legacyWindow = [self zenithLegacyWindow];\n"
+        @"- (void)demoAttachToScene:(UIWindowScene *)scene {\n"
+        @"    UIWindow *legacyWindow = [self demoLegacyWindow];\n"
         @"    if (legacyWindow) {\n"
         @"        legacyWindow.windowScene = scene;\n"
         @"        legacyWindow.frame = scene.coordinateSpace.bounds;\n"
@@ -1616,12 +1616,12 @@ static NSString *IPAFallbackSceneDelegateSource(NSString *className) {
         @"}\n"
         @"- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions {\n"
         @"    if (![scene isKindOfClass:UIWindowScene.class]) return;\n"
-        @"    [self zenithAttachToScene:(UIWindowScene *)scene];\n"
+        @"    [self demoAttachToScene:(UIWindowScene *)scene];\n"
         @"}\n"
         @"- (void)sceneDidBecomeActive:(UIScene *)scene {\n"
         @"    if (![scene isKindOfClass:UIWindowScene.class]) return;\n"
-        @"    if (!self.window.rootViewController || [self zenithLegacyWindow])\n"
-        @"        [self zenithAttachToScene:(UIWindowScene *)scene];\n"
+        @"    if (!self.window.rootViewController || [self demoLegacyWindow])\n"
+        @"        [self demoAttachToScene:(UIWindowScene *)scene];\n"
         @"    else [self.window makeKeyAndVisible];\n"
         @"}\n"
         @"@end\n";
@@ -2929,7 +2929,7 @@ static BOOL IPABuildGenericExtensions(NSString *projectPath, NSString *buildDir,
             }
             if (!module.length ||
                 [module characterAtIndex:0] < 'A' ||
-                [module isEqualToString:@"ZenithApp"])
+                [module isEqualToString:@"DemoApp"])
                 [module insertString:@"Ext" atIndex:0];
             swiftModuleName = module;
         }
@@ -3082,7 +3082,7 @@ static BOOL IPABuildGenericExtensions(NSString *projectPath, NSString *buildDir,
             NSString *appSupport = NSSearchPathForDirectoriesInDomains(
                 NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
             NSString *swiftModuleCache = [[appSupport
-                stringByAppendingPathComponent:@"ZenithStudio"]
+                stringByAppendingPathComponent:@"DemoStudio"]
                 stringByAppendingPathComponent:@"SwiftModuleCache-27.3"];
             [fm createDirectoryAtPath:swiftModuleCache
                 withIntermediateDirectories:YES attributes:nil error:nil];
@@ -3123,14 +3123,14 @@ static BOOL IPABuildGenericExtensions(NSString *projectPath, NSString *buildDir,
             // Availability shim object (built for the host; rebuild
             // headerless if absent).
             NSString *shimObject = [buildDir stringByAppendingPathComponent:
-                @"zenith-availability.o"];
+                @"demo-availability.o"];
             if (![fm fileExistsAtPath:shimObject]) {
                 NSString *shimSource = [buildDir
-                    stringByAppendingPathComponent:@"ZenithAvailability.c"];
+                    stringByAppendingPathComponent:@"DemoAvailability.c"];
                 NSString *shimCode =
                     @"typedef unsigned int uint32_t;\n"
                     @"typedef long NSInteger;\n"
-                    @"struct ZenithOSVersion { NSInteger major; NSInteger minor; NSInteger patch; };\n"
+                    @"struct DemoOSVersion { NSInteger major; NSInteger minor; NSInteger patch; };\n"
                     @"extern void *objc_getClass(const char *name);\n"
                     @"extern void *sel_registerName(const char *name);\n"
                     @"extern void *objc_msgSend(void *self, void *op, ...);\n"
@@ -3138,7 +3138,7 @@ static BOOL IPABuildGenericExtensions(NSString *projectPath, NSString *buildDir,
                     @"    (void)platform;\n"
                     @"    void *cls = objc_getClass(\"NSProcessInfo\");\n"
                     @"    void *info = objc_msgSend(cls, sel_registerName(\"processInfo\"));\n"
-                    @"    struct ZenithOSVersion v = ((struct ZenithOSVersion (*)(void *, void *))objc_msgSend)(info, sel_registerName(\"operatingSystemVersion\"));\n"
+                    @"    struct DemoOSVersion v = ((struct DemoOSVersion (*)(void *, void *))objc_msgSend)(info, sel_registerName(\"operatingSystemVersion\"));\n"
                     @"    if (v.major != (NSInteger)major) return v.major > (NSInteger)major;\n"
                     @"    if (v.minor != (NSInteger)minor) return v.minor > (NSInteger)minor;\n"
                     @"    return v.patch >= (NSInteger)subminor;\n"
@@ -3414,7 +3414,7 @@ static BOOL IPABuildGenericExtensions(NSString *projectPath, NSString *buildDir,
             if (linkOutput.length) log(linkOutput);
             if (linkStatus == 126) {
                 if (errorMessage) *errorMessage =
-                    @"أعد تشغيل Zenith Studio ثم ابنِ من جديد (الرابط الداخلي لا يعمل مرة ثانية في نفس الجلسة).";
+                    @"أعد تشغيل Demo Studio ثم ابنِ من جديد (الرابط الداخلي لا يعمل مرة ثانية في نفس الجلسة).";
                 return NO;
             }
         } else {
@@ -3589,20 +3589,20 @@ static NSDictionary<NSString *,NSString *> *IPATemplateFiles(NSString *type, NSS
 
 if([type isEqualToString:@"objc"]||[type isEqualToString:@"objcxx"]){BOOL xx=[type isEqualToString:@"objcxx"];NSString *ext=xx?@"mm":@"m";files[@"Sources/AppDelegate.h"]=@"#import <UIKit/UIKit.h>\n@interface AppDelegate : UIResponder <UIApplicationDelegate>\n@end\n";files[@"Sources/SceneDelegate.h"]=@"#import <UIKit/UIKit.h>\n@interface SceneDelegate : UIResponder <UIWindowSceneDelegate>\n@property(nonatomic,strong) UIWindow *window;\n@end\n";files[[@"Sources/SceneDelegate." stringByAppendingString:ext]]=@"#import \"SceneDelegate.h\"\n#import \"ViewController.h\"\n@implementation SceneDelegate\n- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions{if(![scene isKindOfClass:UIWindowScene.class])return;self.window=[[UIWindow alloc]initWithWindowScene:(UIWindowScene *)scene];self.window.rootViewController=[ViewController new];[self.window makeKeyAndVisible];}\n@end\n";files[[@"Sources/AppDelegate." stringByAppendingString:ext]]=@"#import \"AppDelegate.h\"\n#import \"SceneDelegate.h\"\n@implementation AppDelegate\n- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options{return YES;}\n- (UISceneConfiguration *)application:(UIApplication *)application configurationForConnectingSceneSession:(UISceneSession *)connectingSceneSession options:(UISceneConnectionOptions *)options{UISceneConfiguration *configuration=[[UISceneConfiguration alloc]initWithName:@\"Default Configuration\" sessionRole:connectingSceneSession.role];configuration.delegateClass=SceneDelegate.class;return configuration;}\n@end\n";files[@"Sources/ViewController.h"]=@"#import <UIKit/UIKit.h>\n@interface ViewController : UIViewController\n@end\n";files[@"Sources/Models/Greeting.h"]=@"#import <Foundation/Foundation.h>\n@interface Greeting : NSObject\n+ (NSString *)text;\n@end\n";
 
-files[[@"Sources/ViewController." stringByAppendingString:ext]]=@"#import \"ViewController.h\"\n#import \"Models/Greeting.h\"\n@implementation ViewController\n- (void)viewDidLoad{[super viewDidLoad];self.view.backgroundColor=UIColor.systemBackgroundColor;UILabel *label=[UILabel new];label.text=[Greeting text];label.textAlignment=NSTextAlignmentCenter;label.numberOfLines=0;label.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:label];[NSLayoutConstraint activateConstraints:@[[label.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],[label.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],[label.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.leadingAnchor constant:24],[label.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.trailingAnchor constant:-24]]];}\n@end\n";files[[@"Sources/Models/Greeting." stringByAppendingString:ext]]=xx?@"#import \"Greeting.h\"\n#include <algorithm>\n#include <string>\n#include <vector>\n@implementation Greeting\n+ (NSString *)text{std::vector<std::string> words={\"Zenith\",\"Studio\"};std::sort(words.begin(),words.end());return [NSString stringWithUTF8String:(words[0]+\" \"+words[1]).c_str()];}\n@end\n":@"#import \"Greeting.h\"\n@implementation Greeting\n+ (NSString *)text{return @\"Zenith Studio\";}\n@end\n";files[[@"Sources/main." stringByAppendingString:ext]]=@"#import <UIKit/UIKit.h>\n#import \"AppDelegate.h\"\nint main(int argc,char *argv[]){@autoreleasepool{return UIApplicationMain(argc,argv,nil,NSStringFromClass(AppDelegate.class));}}\n";}
+files[[@"Sources/ViewController." stringByAppendingString:ext]]=@"#import \"ViewController.h\"\n#import \"Models/Greeting.h\"\n@implementation ViewController\n- (void)viewDidLoad{[super viewDidLoad];self.view.backgroundColor=UIColor.systemBackgroundColor;UILabel *label=[UILabel new];label.text=[Greeting text];label.textAlignment=NSTextAlignmentCenter;label.numberOfLines=0;label.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:label];[NSLayoutConstraint activateConstraints:@[[label.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],[label.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],[label.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.view.leadingAnchor constant:24],[label.trailingAnchor constraintLessThanOrEqualToAnchor:self.view.trailingAnchor constant:-24]]];}\n@end\n";files[[@"Sources/Models/Greeting." stringByAppendingString:ext]]=xx?@"#import \"Greeting.h\"\n#include <algorithm>\n#include <string>\n#include <vector>\n@implementation Greeting\n+ (NSString *)text{std::vector<std::string> words={\"Demo\",\"Studio\"};std::sort(words.begin(),words.end());return [NSString stringWithUTF8String:(words[0]+\" \"+words[1]).c_str()];}\n@end\n":@"#import \"Greeting.h\"\n@implementation Greeting\n+ (NSString *)text{return @\"Demo Studio\";}\n@end\n";files[[@"Sources/main." stringByAppendingString:ext]]=@"#import <UIKit/UIKit.h>\n#import \"AppDelegate.h\"\nint main(int argc,char *argv[]){@autoreleasepool{return UIApplicationMain(argc,argv,nil,NSStringFromClass(AppDelegate.class));}}\n";}
 
-else if([type isEqualToString:@"c"]||[type isEqualToString:@"cpp"]){BOOL cpp=[type isEqualToString:@"cpp"];files[@"Sources/AppDelegate.h"]=@"#import <UIKit/UIKit.h>\n@interface AppDelegate : UIResponder <UIApplicationDelegate>\n@end\n";files[@"Sources/SceneDelegate.h"]=@"#import <UIKit/UIKit.h>\n@interface SceneDelegate : UIResponder <UIWindowSceneDelegate>\n@property(nonatomic,strong) UIWindow *window;\n@end\n";files[@"Sources/SceneDelegate.mm"]=@"#import \"SceneDelegate.h\"\n#import \"ViewController.h\"\n@implementation SceneDelegate\n- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions{if(![scene isKindOfClass:UIWindowScene.class])return;self.window=[[UIWindow alloc]initWithWindowScene:(UIWindowScene *)scene];self.window.rootViewController=[ViewController new];[self.window makeKeyAndVisible];}\n@end\n";files[@"Sources/AppDelegate.mm"]=@"#import \"AppDelegate.h\"\n#import \"SceneDelegate.h\"\n@implementation AppDelegate\n- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options{return YES;}\n- (UISceneConfiguration *)application:(UIApplication *)application configurationForConnectingSceneSession:(UISceneSession *)connectingSceneSession options:(UISceneConnectionOptions *)options{UISceneConfiguration *configuration=[[UISceneConfiguration alloc]initWithName:@\"Default Configuration\" sessionRole:connectingSceneSession.role];configuration.delegateClass=SceneDelegate.class;return configuration;}\n@end\n";files[@"Sources/ViewController.h"]=@"#import <UIKit/UIKit.h>\n@interface ViewController : UIViewController\n@end\n";files[@"Sources/ViewController.mm"]=[NSString stringWithFormat:@"#import \"ViewController.h\"\n#import \"Models/Greeting.%@\"\n@implementation ViewController\n- (void)viewDidLoad{[super viewDidLoad];self.view.backgroundColor=UIColor.systemBackgroundColor;UILabel *label=[UILabel new];label.text=[NSString stringWithUTF8String:ZenithGreetingText()];label.textAlignment=NSTextAlignmentCenter;label.numberOfLines=0;label.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:label];[NSLayoutConstraint activateConstraints:@[[label.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],[label.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor]]];}\n@end\n",cpp?@"hpp":@"h"];files[@"Sources/main.mm"]=@"#import <UIKit/UIKit.h>\n#import \"AppDelegate.h\"\nint main(int argc,char *argv[]){@autoreleasepool{return UIApplicationMain(argc,argv,nil,NSStringFromClass(AppDelegate.class));}}\n";
+else if([type isEqualToString:@"c"]||[type isEqualToString:@"cpp"]){BOOL cpp=[type isEqualToString:@"cpp"];files[@"Sources/AppDelegate.h"]=@"#import <UIKit/UIKit.h>\n@interface AppDelegate : UIResponder <UIApplicationDelegate>\n@end\n";files[@"Sources/SceneDelegate.h"]=@"#import <UIKit/UIKit.h>\n@interface SceneDelegate : UIResponder <UIWindowSceneDelegate>\n@property(nonatomic,strong) UIWindow *window;\n@end\n";files[@"Sources/SceneDelegate.mm"]=@"#import \"SceneDelegate.h\"\n#import \"ViewController.h\"\n@implementation SceneDelegate\n- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)connectionOptions{if(![scene isKindOfClass:UIWindowScene.class])return;self.window=[[UIWindow alloc]initWithWindowScene:(UIWindowScene *)scene];self.window.rootViewController=[ViewController new];[self.window makeKeyAndVisible];}\n@end\n";files[@"Sources/AppDelegate.mm"]=@"#import \"AppDelegate.h\"\n#import \"SceneDelegate.h\"\n@implementation AppDelegate\n- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options{return YES;}\n- (UISceneConfiguration *)application:(UIApplication *)application configurationForConnectingSceneSession:(UISceneSession *)connectingSceneSession options:(UISceneConnectionOptions *)options{UISceneConfiguration *configuration=[[UISceneConfiguration alloc]initWithName:@\"Default Configuration\" sessionRole:connectingSceneSession.role];configuration.delegateClass=SceneDelegate.class;return configuration;}\n@end\n";files[@"Sources/ViewController.h"]=@"#import <UIKit/UIKit.h>\n@interface ViewController : UIViewController\n@end\n";files[@"Sources/ViewController.mm"]=[NSString stringWithFormat:@"#import \"ViewController.h\"\n#import \"Models/Greeting.%@\"\n@implementation ViewController\n- (void)viewDidLoad{[super viewDidLoad];self.view.backgroundColor=UIColor.systemBackgroundColor;UILabel *label=[UILabel new];label.text=[NSString stringWithUTF8String:DemoGreetingText()];label.textAlignment=NSTextAlignmentCenter;label.numberOfLines=0;label.translatesAutoresizingMaskIntoConstraints=NO;[self.view addSubview:label];[NSLayoutConstraint activateConstraints:@[[label.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],[label.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor]]];}\n@end\n",cpp?@"hpp":@"h"];files[@"Sources/main.mm"]=@"#import <UIKit/UIKit.h>\n#import \"AppDelegate.h\"\nint main(int argc,char *argv[]){@autoreleasepool{return UIApplicationMain(argc,argv,nil,NSStringFromClass(AppDelegate.class));}}\n";
 
-if(cpp){files[@"Sources/Models/Greeting.hpp"]=@"#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nconst char *ZenithGreetingText(void);\n#ifdef __cplusplus\n}\n#endif\n";files[@"Sources/main.cpp"]=@"#include \"Models/Greeting.hpp\"\n#include <algorithm>\n#include <string>\n#include <vector>\nconst char *ZenithGreetingText(void){static std::string text;std::vector<std::string> words={\"Zenith\",\"Studio\"};std::sort(words.begin(),words.end());text=words[0]+\" \"+words[1];return text.c_str();}\n";}else{files[@"Sources/Models/Greeting.h"]=@"#pragma once\nconst char *ZenithGreetingText(void);\n";files[@"Sources/main.c"]=@"#include \"Models/Greeting.h\"\nconst char *ZenithGreetingText(void){return \"Zenith Studio\";}\n";}}
+if(cpp){files[@"Sources/Models/Greeting.hpp"]=@"#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\nconst char *DemoGreetingText(void);\n#ifdef __cplusplus\n}\n#endif\n";files[@"Sources/main.cpp"]=@"#include \"Models/Greeting.hpp\"\n#include <algorithm>\n#include <string>\n#include <vector>\nconst char *DemoGreetingText(void){static std::string text;std::vector<std::string> words={\"Demo\",\"Studio\"};std::sort(words.begin(),words.end());text=words[0]+\" \"+words[1];return text.c_str();}\n";}else{files[@"Sources/Models/Greeting.h"]=@"#pragma once\nconst char *DemoGreetingText(void);\n";files[@"Sources/main.c"]=@"#include \"Models/Greeting.h\"\nconst char *DemoGreetingText(void){return \"Demo Studio\";}\n";}}
 
 else if([type isEqualToString:@"swift"]){
 // Synced with Resources/IPATemplates/Swift on disk (same contents).
 files[@"Sources/Models/Counter.swift"]=@"import Foundation\n\nfinal class Counter: ObservableObject {\n    @Published var count = 0\n}\n";
 files[@"Sources/ContentView.swift"]=@"import SwiftUI\n\nstruct ContentView: View {\n    @StateObject private var counter = Counter()\n\n    var body: some View {\n        VStack(spacing: 16) {\n            Text(\"العدد: \\(counter.count)\")\n                .font(.largeTitle)\n            Button(\"زيادة العدد\") {\n                counter.count += 1\n            }\n        }\n        .padding()\n    }\n}\n";
-files[@"Sources/ZenithApp.swift"]=@"import SwiftUI\n\n@main\nstruct ZenithApp: App {\n    var body: some Scene {\n        WindowGroup {\n            ContentView()\n        }\n    }\n}\n";
-files[@"README.md"]=@"# Swift — Zenith Studio\n\nمشروع Swift وSwiftUI حقيقي يُجمَّع داخل Zenith Studio.\n\n- نقطة الدخول: `Sources/ZenithApp.swift` مع `@main`.\n- الحالة: `@StateObject` مع `ObservableObject`.\n- غير مدعوم في الوقت الحالي: `@State` و`@Observable` و`#Preview` و`@Model` (تحتاج إضافات مترجم غير مضمّنة).\n- يلزم تنزيل iOS SDK من الإعدادات ← البناء ← Swift SDK بحساب Apple الخاص بك قبل أول بناء.\n";
+files[@"Sources/DemoApp.swift"]=@"import SwiftUI\n\n@main\nstruct DemoApp: App {\n    var body: some Scene {\n        WindowGroup {\n            ContentView()\n        }\n    }\n}\n";
+files[@"README.md"]=@"# Swift — Demo Studio\n\nمشروع Swift وSwiftUI حقيقي يُجمَّع داخل Demo Studio.\n\n- نقطة الدخول: `Sources/DemoApp.swift` مع `@main`.\n- الحالة: `@StateObject` مع `ObservableObject`.\n- غير مدعوم في الوقت الحالي: `@State` و`@Observable` و`#Preview` و`@Model` (تحتاج إضافات مترجم غير مضمّنة).\n- يلزم تنزيل iOS SDK من الإعدادات ← البناء ← Swift SDK بحساب Apple الخاص بك قبل أول بناء.\n";
 }
-else if([type isEqualToString:@"javascript"]){files[@"Sources/Models/Greeting.js"]=@"function greetingText() { return \"Zenith Studio\"; }\n";files[@"Sources/main.js"]=@"// JavaScriptCore app. See LANGUAGES.md for the native Zenith bridge.\nZenith.setTitle(\"Zenith\");\nvar count = 0;\nvar countLabel = Zenith.label(greetingText());\nZenith.button(\"زيادة العدد\", function () { count += 1; Zenith.setLabel(countLabel, \"العدد: \" + count); });\n";}
+else if([type isEqualToString:@"javascript"]){files[@"Sources/Models/Greeting.js"]=@"function greetingText() { return \"Demo Studio\"; }\n";files[@"Sources/main.js"]=@"// JavaScriptCore app. See LANGUAGES.md for the native Demo bridge.\nDemo.setTitle(\"Demo\");\nvar count = 0;\nvar countLabel = Demo.label(greetingText());\nDemo.button(\"زيادة العدد\", function () { count += 1; Demo.setLabel(countLabel, \"العدد: \" + count); });\n";}
 return files;}
 
 
@@ -3613,7 +3613,7 @@ static BOOL IPACreateProject(NSString *name, NSString *projectType, BOOL keyboar
     NSFileManager *fm = NSFileManager.defaultManager;
     // Name reuse is blocked only by a live project with the same display
     // name. The on-disk folder is a sanitized form (every Arabic name
-    // becomes ZenithApp), so folder existence alone must not block
+    // becomes DemoApp), so folder existence alone must not block
     // creation after a same-named project was deleted.
     for (NSString *entry in [fm contentsOfDirectoryAtPath:IPAProjectsRoot() error:nil] ?: @[]) {
         NSString *existing = [IPAProjectsRoot() stringByAppendingPathComponent:entry];
@@ -3813,7 +3813,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
     BOOL hasHostSwift = nativeHost && languageSources.count &&
         ![hostSwiftMode isEqualToString:@"stub"];
     NSString *hostSwiftModule = IPAConfigString(config, @"swiftModule",
-                                                @"ZenithApp");
+                                                @"DemoApp");
     if (languageSources.count && usesJavaScriptCoreHost) {
         *errorMessage = @"ملفات Swift داخل مشروع JavaScript غير مدعومة؛ انقلها إلى امتداد أو غيّر نوع المشروع.";
         return NO;
@@ -3901,7 +3901,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
             }
         }
         if (hasSwiftExtension && !ZSSwiftLinkerCanRunAgain()) {
-            *errorMessage = @"أعد تشغيل Zenith Studio ثم ابنِ من جديد (رابط Swift الداخلي لا يعمل مرة ثانية في نفس الجلسة، والامتداد يحتاجه).";
+            *errorMessage = @"أعد تشغيل Demo Studio ثم ابنِ من جديد (رابط Swift الداخلي لا يعمل مرة ثانية في نفس الجلسة، والامتداد يحتاجه).";
             return NO;
         }
     }
@@ -3918,7 +3918,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
             return NO;
         }
         if (!ZSSwiftLinkerCanRunAgain()) {
-            *errorMessage = @"أعد تشغيل Zenith Studio ثم ابنِ Swift من جديد (الرابط الداخلي لا يعمل مرة ثانية في نفس الجلسة).";
+            *errorMessage = @"أعد تشغيل Demo Studio ثم ابنِ Swift من جديد (الرابط الداخلي لا يعمل مرة ثانية في نفس الجلسة).";
             return NO;
         }
         // Exactly one @main entry point; macro-plugin constructs are
@@ -3961,11 +3961,11 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
              (unsigned long)languageSources.count, minimum]);
     }
     if (usesJavaScriptCoreHost) {
-        NSString *hostTemplate = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"IPATemplates/ZenithIPAHost.m"];
+        NSString *hostTemplate = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"IPATemplates/DemoIPAHost.m"];
         NSError *hostError = nil;
         NSString *hostSource = [NSString stringWithContentsOfFile:hostTemplate encoding:NSUTF8StringEncoding error:&hostError];
         if (!hostSource) { *errorMessage = [NSString stringWithFormat:@"تعذر تحميل مضيف JavaScriptCore: %@", hostError.localizedDescription ?: @"الملف غير موجود."]; return NO; }
-        NSString *hostPath = [buildDir stringByAppendingPathComponent:@"ZenithIPAHost.m"];
+        NSString *hostPath = [buildDir stringByAppendingPathComponent:@"DemoIPAHost.m"];
         if (![hostSource writeToFile:hostPath atomically:YES encoding:NSUTF8StringEncoding error:&hostError]) { *errorMessage = hostError.localizedDescription; return NO; }
         [sources addObject:hostPath];
         NSString *javascript = nil;
@@ -3980,12 +3980,12 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
     NSString *sceneDelegateClass = swiftUIApp ? nil
         : IPADetectSceneDelegateClass(projectPath, sources, &sceneAware);
     if (!swiftUIApp && !sceneDelegateClass.length) {
-        sceneDelegateClass = @"ZenithSceneDelegate";
+        sceneDelegateClass = @"DemoSceneDelegate";
         for (NSString *source in sources) {
             NSString *text = [NSString stringWithContentsOfFile:source encoding:NSUTF8StringEncoding error:nil];
-            if ([text containsString:sceneDelegateClass]) { sceneDelegateClass = @"ZenithStudioFallbackSceneDelegate"; break; }
+            if ([text containsString:sceneDelegateClass]) { sceneDelegateClass = @"DemoStudioFallbackSceneDelegate"; break; }
         }
-        NSString *sceneSupportPath = [buildDir stringByAppendingPathComponent:@"ZenithSceneSupport.m"];
+        NSString *sceneSupportPath = [buildDir stringByAppendingPathComponent:@"DemoSceneSupport.m"];
         NSError *sceneError = nil;
         if (![IPAFallbackSceneDelegateSource(sceneDelegateClass) writeToFile:sceneSupportPath atomically:YES encoding:NSUTF8StringEncoding error:&sceneError]) { *errorMessage = [NSString stringWithFormat:@"تعذر تجهيز دعم المشهد: %@", sceneError.localizedDescription ?: @"خطأ غير معروف"]; return NO; }
         [sources addObject:sceneSupportPath];
@@ -3998,7 +3998,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
     log([NSString stringWithFormat:@"عدد ملفات المصدر: %lu", (unsigned long)(sources.count + ((isSwiftProject || hasHostSwift) ? languageSources.count : 0))]); if (progress) progress(@"تجهيز SDK", 0.08);
     NSString *embeddedError = nil;
     NSDictionary *embedded = IPAEmbeddedLibraries(projectPath,
-        [buildDir stringByAppendingPathComponent:@"ZenithStubs"],
+        [buildDir stringByAppendingPathComponent:@"DemoStubs"],
         &embeddedError);
     if (!embedded) { *errorMessage = embeddedError ?: @"تعذر فحص Frameworks وLibraries."; return NO; }
     if ([embedded[@"frameworkNames"] count] || [embedded[@"linkInputs"] count])
@@ -4028,7 +4028,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         NSString *framework = IPANormalizeFrameworkName(entry);
         if (!framework.length) continue;
         if (IPAFrameworkKnownSDKValue(framework)) {
-            *errorMessage = [NSString stringWithFormat:@"القيمة «%@» وضعت في إطارات المشروع؛ احذف رقم SDK؛ الأساس الوحيد SDK Zenith المطوّر 16.4.", framework];
+            *errorMessage = [NSString stringWithFormat:@"القيمة «%@» وضعت في إطارات المشروع؛ احذف رقم SDK؛ الأساس الوحيد SDK Demo المطوّر 16.4.", framework];
             return NO;
         }
         if (![IPAFrameworkNames() containsObject:framework] &&
@@ -4041,7 +4041,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
     for (NSString *entry in IPAListValue(IPAConfigString(config, @"libraries", @""))) {
         NSString *library = IPANormalizeFrameworkName(entry);
         if (IPAFrameworkKnownSDKValue(library)) {
-            *errorMessage = [NSString stringWithFormat:@"القيمة «%@» وضعت في مكتبات المشروع؛ احذف رقم SDK؛ الأساس الوحيد SDK Zenith المطوّر 16.4.", library];
+            *errorMessage = [NSString stringWithFormat:@"القيمة «%@» وضعت في مكتبات المشروع؛ احذف رقم SDK؛ الأساس الوحيد SDK Demo المطوّر 16.4.", library];
             return NO;
         }
         if ([IPAFrameworkNames() containsObject:library]) {
@@ -4066,7 +4066,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         log([NSString stringWithFormat:@"iOS SDK المنزَّل 27.3 — أقل iOS: %@ — arm64.", minimum]);
     } else {
         NSMutableDictionary *sdkConfig = [config mutableCopy]; sdkConfig[@"deploymentTarget"] = minimum; sdkConfig[@"sdkVersion"] = @"16.4";
-        // Sole base for non-Swift: Zenith enhanced SDK 16.4 with iOS 26
+        // Sole base for non-Swift: Demo enhanced SDK 16.4 with iOS 26
         // essentials; the recorded SDK stamp stays 16.4.
         NSDictionary *sdkSettings = TMCSDKBuildSettings(sdkConfig, NSUserDefaults.standardUserDefaults, &error);
         if (!sdkSettings) { *errorMessage = [NSString stringWithFormat:@"تعذر تجهيز إعدادات SDK: %@", error.localizedDescription ?: @"خطأ غير معروف"]; return NO; }
@@ -4078,7 +4078,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         sdk = TMCPrepareSelectedSDK(NSBundle.mainBundle, cacheRoot, toolchainSDKVersion, &error);
         if (!sdk.length) { *errorMessage = [NSString stringWithFormat:@"تعذر تجهيز SDK %@: %@", toolchainSDKVersion, error.localizedDescription ?: @"خطأ غير معروف"]; return NO; }
         if (progress) progress(@"تجهيز SDK", 0.15);
-        log([NSString stringWithFormat:@"SDK Zenith المطوّر 16.4 مع أساسيات iOS 26 — أقل iOS: %@ — arm64.", minimum]);
+        log([NSString stringWithFormat:@"SDK Demo المطوّر 16.4 مع أساسيات iOS 26 — أقل iOS: %@ — arm64.", minimum]);
     }
     NSString *linkSDK = sdk;
     NSFileManager *sdkFileManager = NSFileManager.defaultManager;
@@ -4111,7 +4111,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
     NSString *headers = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"ClangInclude"];
     NSString *include = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Include"];
     NSString *vendorFrameworks = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"VendorFrameworks"];
-    NSString *glassHeader = [buildDir stringByAppendingPathComponent:@"ZenithGlass.h"];
+    NSString *glassHeader = [buildDir stringByAppendingPathComponent:@"DemoGlass.h"];
     { NSError *glassError = nil;
       if (!TMCWriteEnhancedSDKHeader(glassHeader, &glassError)) { *errorMessage = glassError.localizedDescription; [fm removeItemAtPath:finalIPA error:nil]; return NO; } }
     NSMutableArray<NSString *> *objects = [NSMutableArray array];
@@ -4166,7 +4166,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         // which is why repeat builds there take seconds.
         NSString *appSupport = NSSearchPathForDirectoriesInDomains(
             NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
-        NSString *swiftModuleCache = [[appSupport stringByAppendingPathComponent:@"ZenithStudio"]
+        NSString *swiftModuleCache = [[appSupport stringByAppendingPathComponent:@"DemoStudio"]
             stringByAppendingPathComponent:@"SwiftModuleCache-27.3"];
         // A mixed host compiles its Swift against the downloaded SDK
         // while its Objective-C compiles against enhanced 16.4; a
@@ -4179,7 +4179,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
             @"-target", [NSString stringWithFormat:@"arm64-apple-ios%@", minimum],
             @"-sdk", swiftSDKPath,
             @"-resource-dir", ZSSwiftResourceDirPath(),
-            @"-module-name", isSwiftProject ? @"ZenithApp" : hostSwiftModule,
+            @"-module-name", isSwiftProject ? @"DemoApp" : hostSwiftModule,
             @"-F", [projectPath stringByAppendingPathComponent:@"Frameworks"],
             @"-Onone", @"-swift-version", @"5",
             @"-module-cache-path", swiftModuleCache,
@@ -4267,12 +4267,12 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         // through objc_msgSend; NSOperatingSystemVersion is three
         // NSInteger fields. Signature matches libclang_rt:
         // int __isPlatformVersionAtLeast(uint32_t, uint32_t, uint32_t, uint32_t).
-        NSString *shimSource = [buildDir stringByAppendingPathComponent:@"ZenithAvailability.c"];
-        NSString *shimObject = [buildDir stringByAppendingPathComponent:@"zenith-availability.o"];
+        NSString *shimSource = [buildDir stringByAppendingPathComponent:@"DemoAvailability.c"];
+        NSString *shimObject = [buildDir stringByAppendingPathComponent:@"demo-availability.o"];
         NSString *shimCode =
             @"typedef unsigned int uint32_t;\n"
             @"typedef long NSInteger;\n"
-            @"struct ZenithOSVersion { NSInteger major; NSInteger minor; NSInteger patch; };\n"
+            @"struct DemoOSVersion { NSInteger major; NSInteger minor; NSInteger patch; };\n"
             @"extern void *objc_getClass(const char *name);\n"
             @"extern void *sel_registerName(const char *name);\n"
             @"extern void *objc_msgSend(void *self, void *op, ...);\n"
@@ -4280,7 +4280,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
             @"    (void)platform;\n"
             @"    void *cls = objc_getClass(\"NSProcessInfo\");\n"
             @"    void *info = objc_msgSend(cls, sel_registerName(\"processInfo\"));\n"
-            @"    struct ZenithOSVersion v = ((struct ZenithOSVersion (*)(void *, void *))objc_msgSend)"
+            @"    struct DemoOSVersion v = ((struct DemoOSVersion (*)(void *, void *))objc_msgSend)"
             @"(info, sel_registerName(\"operatingSystemVersion\"));\n"
             @"    if (v.major != (NSInteger)major) return v.major > (NSInteger)major;\n"
             @"    if (v.minor != (NSInteger)minor) return v.minor > (NSInteger)minor;\n"
@@ -4429,7 +4429,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
             [linkArguments subarrayWithRange:NSMakeRange(1, linkArguments.count - 1)],
             &linkOutput);
         if (linkStatus == 126) {
-            *errorMessage = @"أعد تشغيل Zenith Studio ثم ابنِ Swift من جديد (الرابط الداخلي لا يعمل مرة ثانية في نفس الجلسة).";
+            *errorMessage = @"أعد تشغيل Demo Studio ثم ابنِ Swift من جديد (الرابط الداخلي لا يعمل مرة ثانية في نفس الجلسة).";
             [fm removeItemAtPath:finalIPA error:nil];
             return NO;
         }
@@ -5367,7 +5367,7 @@ static NSDictionary *IPAPendingMove;
     __weak typeof(self) weakSelf = self;
     _githubActiveObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) { __strong typeof(weakSelf) strongSelf=weakSelf; if (strongSelf) [strongSelf resumeGitHubDeviceFlow]; }];
     NSDictionary *config = IPAReadConfig(self.projectPath);
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(githubAuthInvalid:) name:ZenithGitHubAuthInvalidNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(githubAuthInvalid:) name:DemoGitHubAuthInvalidNotification object:nil];
     if (self.gitHubOnly) { [self setupGitHubOnlyWithConfig:config]; return; }
     UIScrollView *scroll = [UIScrollView new]; scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive; UITapGestureRecognizer *dismissTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissKeyboard)]; dismissTap.cancelsTouchesInView = NO; [self.view addGestureRecognizer:dismissTap]; scroll.translatesAutoresizingMaskIntoConstraints = NO; [self.view addSubview:scroll];
     UIStackView *stack = [UIStackView new]; stack.axis = UILayoutConstraintAxisVertical; stack.spacing = 10;
@@ -5481,7 +5481,7 @@ static NSDictionary *IPAPendingMove;
 
 - (void)flushLogBuffer{_logFlushScheduled=NO;if(!_logBuffer.length||!_logView)return;BOOL nearBottom=_logView.contentSize.height<=_logView.bounds.size.height+80||_logView.contentOffset.y+_logView.bounds.size.height>=_logView.contentSize.height-80;NSString *chunk=[_logBuffer copy];[_logBuffer setString:@""];[_logView.textStorage beginEditing];[_logView.textStorage appendAttributedString:ZSBuildLogAttributedString(chunk,_logView.font,_logView.textColor?:UIColor.labelColor)];NSUInteger cap=120000;if(_logView.textStorage.length>cap){NSUInteger remove=_logView.textStorage.length-cap;NSString *head=[_logView.textStorage.string substringToIndex:MIN(remove+1000,_logView.textStorage.length)];NSRange nl=[head rangeOfString:@"\n" options:0 range:NSMakeRange(remove,head.length-remove)];if(nl.location!=NSNotFound)remove=nl.location+1;[_logView.textStorage deleteCharactersInRange:NSMakeRange(0,remove)];}[_logView.textStorage endEditing];if(nearBottom)[_logView scrollRangeToVisible:NSMakeRange(_logView.text.length,0)];}
 - (void)appendLog:(NSString *)line{IPAPersistLog(self.projectPath,line);dispatch_async(dispatch_get_main_queue(),^{if(!self->_logBuffer)self->_logBuffer=[NSMutableString string];[self->_logBuffer appendFormat:@"%@\n",line];if(self->_logBuffer.length>20000){[self flushLogBuffer];return;}if(!self->_logFlushScheduled){self->_logFlushScheduled=YES;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.15*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[self flushLogBuffer];});}});}
-- (void)exportLog{NSString *full=[NSString stringWithContentsOfFile:IPABuildLogPath(self.projectPath) encoding:NSUTF8StringEncoding error:nil]?:_logView.text?:@"";NSString *path=[NSTemporaryDirectory() stringByAppendingPathComponent:@"ZenithStudio-BuildLog.txt"];NSError *error=nil;if(![full writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error]){IPAShowAlert(self,@"تصدير السجل",error.localizedDescription?:@"تعذر إنشاء ملف السجل.");return;}UIActivityViewController *share=[[UIActivityViewController alloc]initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];share.popoverPresentationController.sourceView=self.view;share.popoverPresentationController.sourceRect=self.view.bounds;[self presentViewController:share animated:YES completion:nil];}
+- (void)exportLog{NSString *full=[NSString stringWithContentsOfFile:IPABuildLogPath(self.projectPath) encoding:NSUTF8StringEncoding error:nil]?:_logView.text?:@"";NSString *path=[NSTemporaryDirectory() stringByAppendingPathComponent:@"DemoStudio-BuildLog.txt"];NSError *error=nil;if(![full writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error]){IPAShowAlert(self,@"تصدير السجل",error.localizedDescription?:@"تعذر إنشاء ملف السجل.");return;}UIActivityViewController *share=[[UIActivityViewController alloc]initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];share.popoverPresentationController.sourceView=self.view;share.popoverPresentationController.sourceRect=self.view.bounds;[self presentViewController:share animated:YES completion:nil];}
 
 - (void)buildIPA {
     if (![self saveSettings]) return;
@@ -5518,7 +5518,7 @@ static NSDictionary *IPAPendingMove;
  else _githubStatus.text=@"متصل بـ GitHub • اختر مستودعًا للمزامنة.";
 }
 - (NSString *)githubOAuthClientID {
- NSString *cid=[[NSUserDefaults standardUserDefaults] stringForKey:@"ZenithGitHubOAuthClientID"];
+ NSString *cid=[[NSUserDefaults standardUserDefaults] stringForKey:@"DemoGitHubOAuthClientID"];
  if (!cid.length) cid=[[NSBundle mainBundle] objectForInfoDictionaryKey:@"GitHubOAuthClientID"];
  if (!cid.length) cid=@"Ov23liyxpCZhzjWRYrJY";
  return [cid stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] ?: @"";
@@ -5643,10 +5643,10 @@ static NSDictionary *IPAPendingMove;
  request.HTTPBody=[body dataUsingEncoding:NSUTF8StringEncoding];
  [[[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){
   NSDictionary *json=IPAParseOAuthResponse(data);
-  NSError *resultError=error?[NSError errorWithDomain:@"Zenith.GitHubOAuth" code:error.code userInfo:@{NSLocalizedDescriptionKey:IPAOAuthArabicError(nil,0),NSUnderlyingErrorKey:error}]:nil;
+  NSError *resultError=error?[NSError errorWithDomain:@"Demo.GitHubOAuth" code:error.code userInfo:@{NSLocalizedDescriptionKey:IPAOAuthArabicError(nil,0),NSUnderlyingErrorKey:error}]:nil;
   NSInteger status=[response isKindOfClass:NSHTTPURLResponse.class]?[(NSHTTPURLResponse *)response statusCode]:0;
-  NSMutableDictionary *payload=[NSMutableDictionary dictionaryWithDictionary:[json isKindOfClass:NSDictionary.class]?json:@{}]; payload[@"_http_status"]=@(status); if (!resultError && (status<200 || status>=300) && !payload[@"error"] && !payload[@"access_token"] && !payload[@"device_code"]) resultError=[NSError errorWithDomain:@"Zenith.GitHubOAuth" code:status userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"HTTP %ld",(long)status]}];
-  if (!resultError && ![json isKindOfClass:NSDictionary.class]) resultError=[NSError errorWithDomain:@"Zenith.GitHubOAuth" code:1 userInfo:@{NSLocalizedDescriptionKey:@"أعاد GitHub استجابة تسجيل دخول غير صالحة."}];
+  NSMutableDictionary *payload=[NSMutableDictionary dictionaryWithDictionary:[json isKindOfClass:NSDictionary.class]?json:@{}]; payload[@"_http_status"]=@(status); if (!resultError && (status<200 || status>=300) && !payload[@"error"] && !payload[@"access_token"] && !payload[@"device_code"]) resultError=[NSError errorWithDomain:@"Demo.GitHubOAuth" code:status userInfo:@{NSLocalizedDescriptionKey:[NSString stringWithFormat:@"HTTP %ld",(long)status]}];
+  if (!resultError && ![json isKindOfClass:NSDictionary.class]) resultError=[NSError errorWithDomain:@"Demo.GitHubOAuth" code:1 userInfo:@{NSLocalizedDescriptionKey:@"أعاد GitHub استجابة تسجيل دخول غير صالحة."}];
   dispatch_async(dispatch_get_main_queue(),^{ completion(payload,resultError); });
  }] resume];
 }
@@ -5655,7 +5655,7 @@ static NSDictionary *IPAPendingMove;
  if (!cid.length) { [self showGitHubMessage:@"Client ID فارغ. أدخل معرّف OAuth App الصحيح ثم أعد المحاولة."]; return; }
  _githubPollGeneration++;
  _githubPollInFlight=NO;
- [NSUserDefaults.standardUserDefaults removeObjectForKey:@"ZenithGitHubPendingDeviceFlow"];_githubAuthRecovery=NO;
+ [NSUserDefaults.standardUserDefaults removeObjectForKey:@"DemoGitHubPendingDeviceFlow"];_githubAuthRecovery=NO;
  NSUInteger generation=_githubPollGeneration;
  __weak typeof(self) weakSelf=self;
  NSString *body=[NSString stringWithFormat:@"client_id=%@&scope=repo",IPAFormEncode(cid)];
@@ -5677,7 +5677,7 @@ static NSDictionary *IPAPendingMove;
   NSTimeInterval deadline=NSDate.date.timeIntervalSince1970+expiresIn;
   if (!isfinite(deadline)) { [strongSelf finishGitHubDeviceFlowWithError:@"أعاد GitHub مهلة تسجيل دخول غير صالحة."]; return; }
   NSDictionary *pending=@{@"device_code":deviceCode,@"client_id":cid,@"interval":@(interval),@"expires_at":@(deadline),@"deadline":@(deadline),@"next_poll_at":@(NSDate.date.timeIntervalSince1970+interval)};
-  [NSUserDefaults.standardUserDefaults setObject:pending forKey:@"ZenithGitHubPendingDeviceFlow"];
+  [NSUserDefaults.standardUserDefaults setObject:pending forKey:@"DemoGitHubPendingDeviceFlow"];
   strongSelf->_githubStatus.text=[NSString stringWithFormat:@"رمز الجهاز: %@ (نُسخ). ستُفتح صفحة GitHub داخل التطبيق؛ أدخل الرمز ووافق على الربط وسيكتمل تلقائيًا.",userCode];
   NSURLComponents *verificationComponents=[NSURLComponents componentsWithString:uri];
 NSString *verificationPath=verificationComponents.path ?: @"";
@@ -5688,7 +5688,7 @@ NSURL *verificationURL=verificationComponents.URL;
 if (!verificationURL) { [strongSelf finishGitHubDeviceFlowWithError:@"أعاد GitHub رابط تحقق غير صالح."]; return; }
 ASWebAuthenticationSession *previousSession=strongSelf->_githubAuthSession; strongSelf->_githubAuthSession=nil; [previousSession cancel];
 __weak IPAProjectViewController *weakSelf=strongSelf;
-ASWebAuthenticationSession *authSession=[[ASWebAuthenticationSession alloc] initWithURL:verificationURL callbackURLScheme:@"zenithstudio" completionHandler:^(NSURL * _Nullable callbackURL, NSError * _Nullable authError) {
+ASWebAuthenticationSession *authSession=[[ASWebAuthenticationSession alloc] initWithURL:verificationURL callbackURLScheme:@"demostudio" completionHandler:^(NSURL * _Nullable callbackURL, NSError * _Nullable authError) {
     IPAProjectViewController *sessionSelf=weakSelf;
     if (!sessionSelf || !sessionSelf->_githubAuthSession) return;
     sessionSelf->_githubAuthSession=nil;
@@ -5714,7 +5714,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
  [presenter presentViewController:alert animated:YES completion:nil];
 }
 - (void)finishGitHubDeviceFlowWithError:(NSString *)message { ASWebAuthenticationSession *session=_githubAuthSession; _githubAuthSession=nil; [session cancel];
-    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"ZenithGitHubPendingDeviceFlow"];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"DemoGitHubPendingDeviceFlow"];
     _githubPollGeneration++;
     _githubPollInFlight=NO;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -5724,12 +5724,12 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     });
 }
 - (void)scheduleGitHubDevicePollAfter:(NSTimeInterval)delay {
-    NSMutableDictionary *pending=[[NSUserDefaults.standardUserDefaults dictionaryForKey:@"ZenithGitHubPendingDeviceFlow"] mutableCopy];
+    NSMutableDictionary *pending=[[NSUserDefaults.standardUserDefaults dictionaryForKey:@"DemoGitHubPendingDeviceFlow"] mutableCopy];
     if (!pending[@"device_code"]) return;
     NSTimeInterval remaining=[pending[@"deadline"] doubleValue]-NSDate.date.timeIntervalSince1970;
     NSTimeInterval wait=MIN(MAX(0,delay),MAX(0,remaining));
     pending[@"next_poll_at"]=@(NSDate.date.timeIntervalSince1970+wait);
-    [NSUserDefaults.standardUserDefaults setObject:pending forKey:@"ZenithGitHubPendingDeviceFlow"];
+    [NSUserDefaults.standardUserDefaults setObject:pending forKey:@"DemoGitHubPendingDeviceFlow"];
     NSUInteger generation=++_githubPollGeneration;
     __weak typeof(self) weakSelf=self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(wait*NSEC_PER_SEC)),dispatch_get_main_queue(), ^{
@@ -5740,7 +5740,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
 }
 - (void)resumeGitHubDeviceFlow {
     if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(),^{ [self resumeGitHubDeviceFlow]; }); return; }
-    NSDictionary *pending=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"ZenithGitHubPendingDeviceFlow"];
+    NSDictionary *pending=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"DemoGitHubPendingDeviceFlow"];
     if (![pending[@"device_code"] isKindOfClass:NSString.class] || ![pending[@"client_id"] isKindOfClass:NSString.class]) return;
     if ([pending[@"deadline"] doubleValue]<=NSDate.date.timeIntervalSince1970) {
         [self finishGitHubDeviceFlowWithError:@"انتهت مهلة تسجيل الدخول إلى GitHub. ابدأ تسجيل الدخول من جديد."];
@@ -5749,7 +5749,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     [self pollGitHubDeviceFlowImmediately:YES];
 }
 - (void)pollGitHubDeviceFlowImmediately:(BOOL)immediate {
-    NSDictionary *pending=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"ZenithGitHubPendingDeviceFlow"];
+    NSDictionary *pending=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"DemoGitHubPendingDeviceFlow"];
     NSString *deviceCode=pending[@"device_code"],*clientID=pending[@"client_id"];
     if (!deviceCode.length || !clientID.length || _githubPollInFlight) return;
     NSTimeInterval deadline=[pending[@"deadline"] doubleValue];
@@ -5774,7 +5774,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
         } else if ([oauthError isEqual:@"slow_down"]) {
             NSMutableDictionary *slower=[pending mutableCopy];
             slower[@"interval"]=@([pending[@"interval"] doubleValue]+5.0);
-            [NSUserDefaults.standardUserDefaults setObject:slower forKey:@"ZenithGitHubPendingDeviceFlow"];
+            [NSUserDefaults.standardUserDefaults setObject:slower forKey:@"DemoGitHubPendingDeviceFlow"];
             [strongSelf scheduleGitHubDevicePollAfter:[slower[@"interval"] doubleValue]];
         } else {
             NSString *detail=[json[@"error_description"] isKindOfClass:NSString.class]?json[@"error_description"]:@"";
@@ -5790,7 +5790,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     request.HTTPMethod=@"GET";
     [request setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"];
     [request setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
-    [request setValue:@"Zenith-Studio" forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"Demo-Studio" forHTTPHeaderField:@"User-Agent"];
     [request setValue:@"2022-11-28" forHTTPHeaderField:@"X-GitHub-Api-Version"];
     __weak typeof(self) weakSelf=self;
     [[[NSURLSession sharedSession] dataTaskWithRequest:request completionHandler:^(NSData *data,NSURLResponse *response,NSError *error){
@@ -5798,8 +5798,8 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
         id user=data.length?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf=weakSelf;
-            if (!strongSelf || generation!=strongSelf->_githubPollGeneration || ![NSUserDefaults.standardUserDefaults dictionaryForKey:@"ZenithGitHubPendingDeviceFlow"]) return;
-            NSDictionary *pendingNow=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"ZenithGitHubPendingDeviceFlow"]; if ((error || status==0 || status>=500) && [pendingNow[@"deadline"] doubleValue]>NSDate.date.timeIntervalSince1970) { strongSelf->_githubStatus.text=@"انقطع الاتصال أثناء التحقق — إعادة المحاولة تلقائياً…"; dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ [strongSelf verifyGitHubAccessToken:token generation:generation]; }); return; } if (error || status<200 || status>=300 || ![user isKindOfClass:NSDictionary.class] || ![user[@"login"] isKindOfClass:NSString.class]) {
+            if (!strongSelf || generation!=strongSelf->_githubPollGeneration || ![NSUserDefaults.standardUserDefaults dictionaryForKey:@"DemoGitHubPendingDeviceFlow"]) return;
+            NSDictionary *pendingNow=[NSUserDefaults.standardUserDefaults dictionaryForKey:@"DemoGitHubPendingDeviceFlow"]; if ((error || status==0 || status>=500) && [pendingNow[@"deadline"] doubleValue]>NSDate.date.timeIntervalSince1970) { strongSelf->_githubStatus.text=@"انقطع الاتصال أثناء التحقق — إعادة المحاولة تلقائياً…"; dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ [strongSelf verifyGitHubAccessToken:token generation:generation]; }); return; } if (error || status<200 || status>=300 || ![user isKindOfClass:NSDictionary.class] || ![user[@"login"] isKindOfClass:NSString.class]) {
                 [strongSelf finishGitHubDeviceFlowWithError:error?@"تعذر التحقق من جلسة GitHub بسبب مشكلة شبكة. لم يُحفظ التوكن.":IPAOAuthArabicError(nil,status)];
                 return;
             }
@@ -5807,7 +5807,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
                 [strongSelf finishGitHubDeviceFlowWithError:@"تعذر حفظ جلسة GitHub أو التحقق من قراءتها من Keychain. لم يُعرض الاتصال كمتصل."];
                 return;
             }
-            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"ZenithGitHubPendingDeviceFlow"];
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"DemoGitHubPendingDeviceFlow"];
             strongSelf->_githubPollGeneration++;
             strongSelf->_githubPollInFlight=NO;
             strongSelf->_tokenField.text=@"";
@@ -5900,7 +5900,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     _headerTitle = [UILabel new];
     _headerTitle.text = @"بناء IPA";
     _headerTitle.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];
-    _headerSubtitle.text = @"Zenith Studio";
+    _headerSubtitle.text = @"Demo Studio";
     _headerTitle.textColor = UIColor.labelColor;
     _headerSubtitle = [UILabel new];
     _headerSubtitle.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];

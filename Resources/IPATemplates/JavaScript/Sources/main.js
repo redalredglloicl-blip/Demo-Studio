@@ -1,13 +1,13 @@
-// JavaScriptCore app. See LANGUAGES.md for the native Zenith bridge and require().
-Zenith.setTitle("عداد Zenith");
+// JavaScriptCore app. See LANGUAGES.md for the native Demo bridge and require().
+Demo.setTitle("عداد Demo");
 var count = 0;
-var countLabel = Zenith.label(greetingText());
-var input = Zenith.textField("اكتب اسمك");
-Zenith.button("زيادة العداد", function () {
+var countLabel = Demo.label(greetingText());
+var input = Demo.textField("اكتب اسمك");
+Demo.button("زيادة العداد", function () {
     count += 1;
-    Zenith.setLabel(countLabel, "العدد: " + count);
+    Demo.setLabel(countLabel, "العدد: " + count);
 });
-Zenith.button("تحية", function () {
-    var name = Zenith.getText(input) || "صديق Zenith";
-    Zenith.alert("مرحباً " + name + "!");
+Demo.button("تحية", function () {
+    var name = Demo.getText(input) || "صديق Demo";
+    Demo.alert("مرحباً " + name + "!");
 });

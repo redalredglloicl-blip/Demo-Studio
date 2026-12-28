@@ -4,7 +4,7 @@
 
 static NSError *SDKError(NSString *message){return [NSError errorWithDomain:@"TweakForgeSDK" code:4 userInfo:@{NSLocalizedDescriptionKey:message}];}
 NSDictionary *TMCSDKBuildSettings(NSDictionary *config,NSUserDefaults *defaults,NSError **error){
- // Sole base: Zenith enhanced SDK 16.4. Legacy sdkVersion values are ignored.
+ // Sole base: Demo enhanced SDK 16.4. Legacy sdkVersion values are ignored.
  NSString *sdk=@"16.4";
  id minimum=config[@"deploymentTarget"]?:[defaults objectForKey:@"StudioDeploymentTarget"]?:@"15.0";
  NSRegularExpression *versionPattern=[NSRegularExpression regularExpressionWithPattern:@"^[0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{1,2})?$" options:0 error:nil];
@@ -13,7 +13,7 @@ NSDictionary *TMCSDKBuildSettings(NSDictionary *config,NSUserDefaults *defaults,
 }
 NSString *TMCPrepareSDK(NSBundle *bundle,NSString *cacheRoot,NSError **error){return TMCPrepareSelectedSDK(bundle,cacheRoot,@"16.4",error);}
 NSString *TMCPrepareSelectedSDK(NSBundle *bundle, NSString *cacheRoot, NSString *version,NSError **error) {
-    if(![version isEqual:@"16.4"]){if(error)*error=SDKError(@"SDK Zenith المطوّر 16.4 هو الأساس الوحيد.");return nil;}
+    if(![version isEqual:@"16.4"]){if(error)*error=SDKError(@"SDK Demo المطوّر 16.4 هو الأساس الوحيد.");return nil;}
     @synchronized(NSBundle.class) {
         NSFileManager *fm=NSFileManager.defaultManager;
         NSString *stem=@"SDK";
@@ -69,21 +69,21 @@ BOOL TMCWriteEnhancedSDKHeader(NSString *path, NSError **error){
  "@property(nonatomic,getter=isInteractive)BOOL interactive;\n@end\n"
  "__attribute__((availability(ios,introduced=26.0))) @interface UIGlassContainerEffect:UIVisualEffect\n"
  "@property(nonatomic)CGFloat spacing;\n@end\n"
- "__attribute__((availability(ios,introduced=26.0))) @interface UIButtonConfiguration(ZenithEnhancedSDK)\n"
+ "__attribute__((availability(ios,introduced=26.0))) @interface UIButtonConfiguration(DemoEnhancedSDK)\n"
  "+(nonnull instancetype)glassButtonConfiguration;\n"
  "+(nonnull instancetype)prominentGlassButtonConfiguration;\n"
  "+(nonnull instancetype)tintedGlassButtonConfiguration;\n"
  "+(nonnull instancetype)clearGlassButtonConfiguration;\n"
  "+(nonnull instancetype)prominentClearGlassButtonConfiguration;\n@end\n"
- "__attribute__((availability(ios,introduced=26.0))) @interface UIBarButtonItem(ZenithEnhancedSDK)\n"
+ "__attribute__((availability(ios,introduced=26.0))) @interface UIBarButtonItem(DemoEnhancedSDK)\n"
  "@property(nonatomic)BOOL hidesSharedBackground;\n@end\n"
  "__attribute__((availability(ios,introduced=26.0))) @interface UIScrollEdgeEffect:NSObject\n@end\n"
- "__attribute__((availability(ios,introduced=26.0))) @interface UINavigationItem(ZenithEnhancedSDK)\n"
+ "__attribute__((availability(ios,introduced=26.0))) @interface UINavigationItem(DemoEnhancedSDK)\n"
  "@property(nonatomic,strong,nullable)UIScrollEdgeEffect *scrollEdgeEffect;\n@end\n"
  "__attribute__((availability(ios,introduced=26.0))) @interface UICornerConfiguration:NSObject\n"
  "+(nonnull instancetype)uniformCornerRadius:(CGFloat)radius;\n"
  "+(nonnull instancetype)capsuleCornerConfiguration;\n@end\n"
- "__attribute__((availability(ios,introduced=26.0))) @interface UIView(ZenithEnhancedSDK)\n"
+ "__attribute__((availability(ios,introduced=26.0))) @interface UIView(DemoEnhancedSDK)\n"
  "@property(nonatomic,strong,nullable)UICornerConfiguration *cornerConfiguration;\n@end\n"
 
  "#if defined(__OBJC__)\n"
@@ -92,24 +92,24 @@ BOOL TMCWriteEnhancedSDKHeader(NSString *path, NSError **error){
  "+(nonnull instancetype)emptyConfiguration; +(nonnull instancetype)searchConfiguration; +(nonnull instancetype)loadingConfiguration;\n"
  "@property(nonatomic,copy,nullable)NSString *text; @property(nonatomic,copy,nullable)NSString *secondaryText;\n"
  "@property(nonatomic,strong,nullable)UIImage *image; @property(nonatomic,strong,nullable)UIButtonConfiguration *button;\n@end\n"
- "__attribute__((availability(ios,introduced=17.0))) @interface UIViewController(ZenithEnhancedSDK17)\n"
+ "__attribute__((availability(ios,introduced=17.0))) @interface UIViewController(DemoEnhancedSDK17)\n"
  "@property(nonatomic,strong,nullable)UIContentUnavailableConfiguration *contentUnavailableConfiguration;\n@end\n"
- "__attribute__((availability(ios,introduced=17.0))) @interface UIScrollView(ZenithEnhancedSDK17)\n"
+ "__attribute__((availability(ios,introduced=17.0))) @interface UIScrollView(DemoEnhancedSDK17)\n"
  "@property(nonatomic)BOOL automaticallyAdjustsScrollIndicatorInsets;\n@end\n"
  "__attribute__((availability(ios,introduced=18.0))) @interface UITab:NSObject\n"
  "- (nonnull instancetype)initWithTitle:(nonnull NSString *)title image:(nullable UIImage *)image identifier:(nonnull NSString *)identifier viewControllerProvider:(nonnull UIViewController * _Nonnull (^)(UITab * _Nonnull))provider;\n"
  "@property(nonatomic,copy,readonly,nonnull)NSString *title; @property(nonatomic,strong,readonly,nullable)UIImage *image;\n"
  "@property(nonatomic,copy,readonly,nonnull)NSString *identifier; @property(nonatomic,strong,nullable)UIViewController *viewController;\n@end\n"
- "__attribute__((availability(ios,introduced=18.0))) @interface UITabBarController(ZenithEnhancedSDK18)\n"
+ "__attribute__((availability(ios,introduced=18.0))) @interface UITabBarController(DemoEnhancedSDK18)\n"
  "@property(nonatomic,copy,nonnull)NSArray<UITab *> *tabs; @property(nonatomic,strong,nullable)UITab *selectedTab;\n"
  "@property(nonatomic,assign,getter=isTabBarHidden)BOOL tabBarHidden;\n"
  "- (void)setTabBarHidden:(BOOL)hidden animated:(BOOL)animated;\n@end\n"
  "__attribute__((availability(ios,introduced=26.0))) @interface UISearchTab:UITab\n@end\n"
- "__attribute__((availability(ios,introduced=26.0))) @interface UIView(ZenithEnhancedSDK26)\n"
+ "__attribute__((availability(ios,introduced=26.0))) @interface UIView(DemoEnhancedSDK26)\n"
  "@property(nonatomic)BOOL prefersGlassEffect;\n@end\n"
- "__attribute__((availability(ios,introduced=26.0))) @interface UINavigationBar(ZenithEnhancedSDK26)\n"
+ "__attribute__((availability(ios,introduced=26.0))) @interface UINavigationBar(DemoEnhancedSDK26)\n"
  "@property(nonatomic)BOOL prefersLargeTitleGlassBackground;\n@end\n"
- "__attribute__((availability(ios,introduced=26.0))) @interface UITabBar(ZenithEnhancedSDK26)\n"
+ "__attribute__((availability(ios,introduced=26.0))) @interface UITabBar(DemoEnhancedSDK26)\n"
  "@property(nonatomic)BOOL minimizesOnScroll;\n@end\n"
  "#endif\n"
  "#ifndef __IPHONE_17_0\n#define __IPHONE_17_0 170000\n#endif\n"

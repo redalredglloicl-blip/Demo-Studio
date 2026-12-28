@@ -45,25 +45,25 @@
 -(instancetype)initWithFilePath:(NSString *)filePath projectPath:(NSString *)projectPath{if((self=[super init])){_filePath=[filePath copy];_projectPath=[projectPath copy];_undoStack=[NSMutableArray array];_redoStack=[NSMutableArray array];_matches=@[];_matchIndex=-1;_wrap=YES;_fontSize=[NSUserDefaults.standardUserDefaults floatForKey:@"IPAEditorFontSize"];if(_fontSize<10||_fontSize>28)_fontSize=14;}return self;}
 -(void)viewDidLoad{[super viewDidLoad];self.title=self.filePath.lastPathComponent;self.view.backgroundColor=ZSTheme.backgroundColor;[ZSTheme applyToViewController:self];self.view.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
  self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"حفظ" style:UIBarButtonItemStyleDone target:self action:@selector(saveFile)];
- self.toolbar=[UIScrollView new];self.toolbar.showsHorizontalScrollIndicator=NO;self.toolbar.delaysContentTouches=NO;self.toolbar.canCancelContentTouches=YES;self.toolbar.backgroundColor=[UIColor colorWithWhite:0.13 alpha:1];[self.view addSubview:self.toolbar];
+ self.toolbar=[UIScrollView new];self.toolbar.showsHorizontalScrollIndicator=NO;self.toolbar.delaysContentTouches=NO;self.toolbar.canCancelContentTouches=YES;self.toolbar.backgroundColor=[ZSTheme cardColor];[self.view addSubview:self.toolbar];
  NSArray *titles=@[@"بحث",@"الكل",@"نسخ",@"قص",@"لصق",@"حذف",@"تراجع",@"إعادة",@"سطر",@"تعليق",@"تكرار سطر",@"حذف سطر",@"نقل لأعلى",@"نقل لأسفل",@"إزاحة",@"إلغاء إزاحة",@"مقتطفات",@"بحث المشروع",@"خط +",@"خط −",@"التفاف",@"إعادة تسمية",@"مشاركة",@"نسخ الكل",@"حذف الكل"];
- CGFloat x=8;for(NSUInteger i=0;i<titles.count;i++){UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.tag=i+1;[b setTitle:titles[i] forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];b.tintColor=UIColor.secondaryLabelColor;b.backgroundColor=[UIColor colorWithWhite:0.2 alpha:1];b.layer.cornerRadius=8;[b sizeToFit];CGRect f=b.frame;f.origin=CGPointMake(x,6);f.size.width+=18;f.size.height=34;b.frame=f;x+=f.size.width+8;[b addTarget:self action:@selector(toolTapped:) forControlEvents:UIControlEventTouchUpInside];[self.toolbar addSubview:b];}
+ CGFloat x=8;for(NSUInteger i=0;i<titles.count;i++){UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.tag=i+1;[b setTitle:titles[i] forState:UIControlStateNormal];b.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];b.tintColor=UIColor.secondaryLabelColor;b.backgroundColor=[ZSTheme cardColor];b.layer.cornerRadius=8;[b sizeToFit];CGRect f=b.frame;f.origin=CGPointMake(x,6);f.size.width+=18;f.size.height=34;b.frame=f;x+=f.size.width+8;[b addTarget:self action:@selector(toolTapped:) forControlEvents:UIControlEventTouchUpInside];[self.toolbar addSubview:b];}
  self.toolbar.contentSize=CGSizeMake(x,46);
- self.searchBar=[UIView new];self.searchBar.backgroundColor=[UIColor colorWithWhite:0.13 alpha:1];self.searchBar.hidden=YES;[self.view addSubview:self.searchBar];
+ self.searchBar=[UIView new];self.searchBar.backgroundColor=[ZSTheme cardColor];self.searchBar.hidden=YES;[self.view addSubview:self.searchBar];
  self.searchField=[self makeField:@"بحث"];self.replaceField=[self makeField:@"استبدال بـ"];
  [self.searchBar addSubview:self.searchField];[self.searchBar addSubview:self.replaceField];
- self.countLabel=[UILabel new];self.countLabel.textColor=UIColor.whiteColor;self.countLabel.font=[UIFont systemFontOfSize:13];self.countLabel.textAlignment=NSTextAlignmentCenter;[self.searchBar addSubview:self.countLabel];
+ self.countLabel=[UILabel new];self.countLabel.textColor=UIColor.labelColor;self.countLabel.font=[UIFont systemFontOfSize:13];self.countLabel.textAlignment=NSTextAlignmentCenter;[self.searchBar addSubview:self.countLabel];
  NSArray *searchTitles=@[@"السابق",@"التالي",@"استبدال",@"الكل"];
  for(NSUInteger i=0;i<searchTitles.count;i++){UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];b.tag=101+i;[b setTitle:searchTitles[i] forState:UIControlStateNormal];b.tintColor=UIColor.secondaryLabelColor;[b addTarget:self action:@selector(searchTapped:) forControlEvents:UIControlEventTouchUpInside];[self.searchBar addSubview:b];}
- self.gutter=[UITextView new];self.gutter.editable=NO;self.gutter.selectable=NO;self.gutter.scrollEnabled=YES;self.gutter.backgroundColor=[UIColor colorWithWhite:0.1 alpha:1];self.gutter.textColor=UIColor.grayColor;self.gutter.textAlignment=NSTextAlignmentRight;self.gutter.semanticContentAttribute=UISemanticContentAttributeForceLeftToRight;[self.view addSubview:self.gutter];
+ self.gutter=[UITextView new];self.gutter.editable=NO;self.gutter.selectable=NO;self.gutter.scrollEnabled=YES;self.gutter.backgroundColor=[ZSTheme backgroundColor];self.gutter.textColor=UIColor.grayColor;self.gutter.textAlignment=NSTextAlignmentRight;self.gutter.semanticContentAttribute=UISemanticContentAttributeForceLeftToRight;[self.view addSubview:self.gutter];
  self.editor=[IPAProTextView new];self.editor.delegate=self;__weak typeof(self) weakSelf=self;((IPAProTextView *)self.editor).searchReplaceHandler=^{[weakSelf showSearch];};((IPAProTextView *)self.editor).deleteAllHandler=^{[weakSelf confirmDeleteAll];};self.editor.backgroundColor=ZSTheme.backgroundColor;self.editor.textColor=UIColor.labelColor;self.editor.tintColor=ZSTheme.accentColor;self.editor.semanticContentAttribute=UISemanticContentAttributeForceLeftToRight;self.editor.autocorrectionType=UITextAutocorrectionTypeNo;self.editor.autocapitalizationType=UITextAutocapitalizationTypeNone;self.editor.smartQuotesType=UITextSmartQuotesTypeNo;self.editor.smartDashesType=UITextSmartDashesTypeNo;self.editor.keyboardDismissMode=UIScrollViewKeyboardDismissModeInteractive;self.editor.alwaysBounceVertical=YES;self.editor.layoutManager.allowsNonContiguousLayout=YES;[self.view addSubview:self.editor];
- self.statusLabel=[UILabel new];self.statusLabel.backgroundColor=[UIColor colorWithWhite:0.13 alpha:1];self.statusLabel.textColor=UIColor.whiteColor;self.statusLabel.font=[UIFont systemFontOfSize:13];self.statusLabel.textAlignment=NSTextAlignmentCenter;[self.view addSubview:self.statusLabel];
+ self.statusLabel=[UILabel new];self.statusLabel.backgroundColor=[ZSTheme cardColor];self.statusLabel.textColor=UIColor.labelColor;self.statusLabel.font=[UIFont systemFontOfSize:13];self.statusLabel.textAlignment=NSTextAlignmentCenter;[self.view addSubview:self.statusLabel];
  [self installSymbolBar];[self applyFont];
  NSError *error=nil;NSString *text=[NSString stringWithContentsOfFile:self.filePath encoding:NSUTF8StringEncoding error:&error];
  if(!text)text=[NSString stringWithContentsOfFile:self.filePath encoding:NSISOLatin1StringEncoding error:nil]?:@"";
  self.editor.text=text;self.dirty=NO;[self refreshAll];
 }
--(UITextField *)makeField:(NSString *)placeholder{UITextField *f=[UITextField new];f.placeholder=placeholder;f.textColor=UIColor.whiteColor;f.backgroundColor=[UIColor colorWithWhite:0.2 alpha:1];f.layer.cornerRadius=8;f.delegate=self;f.autocorrectionType=UITextAutocorrectionTypeNo;f.autocapitalizationType=UITextAutocapitalizationTypeNone;f.returnKeyType=UIReturnKeySearch;[f addTarget:self action:@selector(searchChanged) forControlEvents:UIControlEventEditingChanged];return f;}
+-(UITextField *)makeField:(NSString *)placeholder{UITextField *f=[UITextField new];f.placeholder=placeholder;f.textColor=UIColor.labelColor;f.backgroundColor=[ZSTheme cardColor];f.layer.cornerRadius=8;f.delegate=self;f.autocorrectionType=UITextAutocorrectionTypeNo;f.autocapitalizationType=UITextAutocapitalizationTypeNone;f.returnKeyType=UIReturnKeySearch;[f addTarget:self action:@selector(searchChanged) forControlEvents:UIControlEventEditingChanged];return f;}
 -(void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];CGRect safe=self.view.safeAreaLayoutGuide.layoutFrame;CGFloat w=self.view.bounds.size.width;CGFloat layoutTop=self.embedded?0:safe.origin.y;CGFloat layoutBottom=self.embedded?self.view.bounds.size.height:safe.origin.y+safe.size.height;
  self.toolbar.frame=CGRectMake(0,layoutTop,w,46);
  CGFloat searchHeight=self.searchVisible?92:0;self.searchBar.frame=CGRectMake(0,layoutTop+46,w,searchHeight);
@@ -73,9 +73,9 @@
  self.gutter.frame=CGRectMake(0,top,46,bottom-top);self.editor.frame=CGRectMake(46,top,w-46,bottom-top);
  self.statusLabel.frame=CGRectMake(0,bottom,w,30);}
 -(void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];if(!self.dirty)return;if(self.embedded)[self notifyTextChanged];else[self saveFile];}
--(void)installSymbolBar{UILabel *hint=nil;(void)hint;UIScrollView *bar=[[UIScrollView alloc] initWithFrame:CGRectMake(0,0,self.view.bounds.size.width,44)];bar.backgroundColor=[UIColor colorWithWhite:0.16 alpha:1];bar.showsHorizontalScrollIndicator=NO;bar.delaysContentTouches=NO;bar.canCancelContentTouches=YES;
+-(void)installSymbolBar{UILabel *hint=nil;(void)hint;UIScrollView *bar=[[UIScrollView alloc] initWithFrame:CGRectMake(0,0,self.view.bounds.size.width,44)];bar.backgroundColor=[ZSTheme cardColor];bar.showsHorizontalScrollIndicator=NO;bar.delaysContentTouches=NO;bar.canCancelContentTouches=YES;
  NSArray *symbols=@[@"{",@"}",@"[",@"]",@"(",@")",@"@",@"\"",@"'",@";",@":",@"=",@"<",@">",@"/",@"*",@"+",@"-",@"_",@".",@",",@"#",@"$",@"%",@"&",@"|",@"!",@"?",@"\\"];
- CGFloat x=6;for(NSString *s in symbols){UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:s forState:UIControlStateNormal];b.titleLabel.font=[UIFont monospacedSystemFontOfSize:17 weight:UIFontWeightMedium];b.tintColor=UIColor.whiteColor;b.backgroundColor=[UIColor colorWithWhite:0.25 alpha:1];b.layer.cornerRadius=7;b.frame=CGRectMake(x,5,38,34);x+=44;[b addTarget:self action:@selector(symbolTapped:) forControlEvents:UIControlEventTouchUpInside];[bar addSubview:b];}
+ CGFloat x=6;for(NSString *s in symbols){UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:s forState:UIControlStateNormal];b.titleLabel.font=[UIFont monospacedSystemFontOfSize:17 weight:UIFontWeightMedium];b.tintColor=[ZSTheme accentColor];b.backgroundColor=[ZSTheme cardColor];b.layer.cornerRadius=7;b.frame=CGRectMake(x,5,38,34);x+=44;[b addTarget:self action:@selector(symbolTapped:) forControlEvents:UIControlEventTouchUpInside];[bar addSubview:b];}
  UIButton *hide=[UIButton buttonWithType:UIButtonTypeSystem];[hide setTitle:@"إخفاء" forState:UIControlStateNormal];hide.tintColor=UIColor.secondaryLabelColor;hide.frame=CGRectMake(x,5,62,34);[hide addTarget:self action:@selector(hideKeyboard) forControlEvents:UIControlEventTouchUpInside];[bar addSubview:hide];x+=68;
  bar.contentSize=CGSizeMake(x,44);self.editor.inputAccessoryView=bar;}
 -(void)hideKeyboard{[self.view endEditing:YES];}
@@ -101,12 +101,12 @@
  NSArray *rules=nil;
  if([@[@"swift"] containsObject:language])rules=@[
   @[@"\\b(import|let|var|func|class|struct|enum|protocol|extension|if|else|for|in|while|switch|case|guard|return|throw|try|catch|defer|self|Self|static|final|public|private|internal|async|await|true|false|nil)\\b",UIColor.systemPurpleColor],
-  @[@"\\b(String|Int|Double|Float|Bool|Void|Array|Dictionary|Set|Any|Character|Optional|Zenith)\\b",UIColor.systemTealColor],
+  @[@"\\b(String|Int|Double|Float|Bool|Void|Array|Dictionary|Set|Any|Character|Optional|Demo)\\b",UIColor.systemTealColor],
   @[@"\\b[0-9]+(\\.[0-9]+)?\\b",UIColor.systemOrangeColor],
   @[@"\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",UIColor.systemGreenColor],
   @[@"//.*|/\\*[\\s\\S]*?\\*/",UIColor.systemGrayColor]];
  else if([@[@"js",@"mjs"] containsObject:language])rules=@[
-  @[@"\\b(const|let|var|function|class|new|if|else|for|of|in|while|switch|case|break|continue|return|throw|try|catch|finally|async|await|import|export|from|default|true|false|null|undefined|this|typeof|instanceof|Zenith)\\b",UIColor.systemPurpleColor],
+  @[@"\\b(const|let|var|function|class|new|if|else|for|of|in|while|switch|case|break|continue|return|throw|try|catch|finally|async|await|import|export|from|default|true|false|null|undefined|this|typeof|instanceof|Demo)\\b",UIColor.systemPurpleColor],
   @[@"\\b(Array|Object|String|Number|Boolean|Promise|Map|Set|JSON|Math|Date|Error)\\b",UIColor.systemTealColor],
   @[@"\\b[0-9]+(\\.[0-9]+)?\\b",UIColor.systemOrangeColor],
   @[@"`([^`\\\\]|\\\\.)*`|\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",UIColor.systemGreenColor],
@@ -297,7 +297,7 @@
  UIAction *search=[UIAction actionWithTitle:@"بحث واستبدال" image:[UIImage systemImageNamed:@"magnifyingglass"] identifier:nil handler:^(__kindof UIAction *action){[weakSelf showSearch];}];
  UIAction *deleteAll=[UIAction actionWithTitle:@"حذف الكل" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(__kindof UIAction *action){[weakSelf confirmDeleteAll];}];
  deleteAll.attributes=textView.editable&&textView.text.length?UIMenuElementAttributesDestructive:UIMenuElementAttributesDisabled;
- UIMenu *custom=[UIMenu menuWithTitle:@"" image:nil identifier:@"zenith.editor.all" options:UIMenuOptionsDisplayInline children:@[copyAll,selectAll,search,deleteAll]];
+ UIMenu *custom=[UIMenu menuWithTitle:@"" image:nil identifier:@"demo.editor.all" options:UIMenuOptionsDisplayInline children:@[copyAll,selectAll,search,deleteAll]];
  return [UIMenu menuWithChildren:[@[custom] arrayByAddingObjectsFromArray:suggestedActions?:@[]]];
 }
 -(void)scrollViewDidScroll:(UIScrollView *)scrollView{if(scrollView==self.editor)self.gutter.contentOffset=CGPointMake(0,scrollView.contentOffset.y);}

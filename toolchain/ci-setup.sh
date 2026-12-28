@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Copyright (C) 2026 Zenith Studio contributors.
+# Copyright (C) 2026 Demo Studio contributors.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # See NOTICE.md in this directory and LICENSE-AGPL-3.0.txt.
 #

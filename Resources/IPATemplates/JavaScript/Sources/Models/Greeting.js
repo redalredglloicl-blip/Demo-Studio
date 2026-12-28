@@ -1,1 +1,1 @@
-function greetingText() { return "Zenith Studio"; }
+function greetingText() { return "Demo Studio"; }

@@ -18,19 +18,19 @@ be loaded; CommonJS is supported, not ES-module `import`/`export`. `.js`,
 `.mjs`, `.json`, `.html`, `.css`, `.txt`, and image/assets are packaged as
 resources. HTML/CSS are copied but not rendered as a web page.
 
-The global `Zenith` bridge provides:
+The global `Demo` bridge provides:
 
 | API | Behavior |
 | --- | --- |
-| `Zenith.log(value)` | Write a run log to the native console and the in-app run log |
-| `Zenith.alert(message)` | Show a native alert |
-| `Zenith.setTitle(title)` | Set the navigation title |
-| `Zenith.label(text)` | Add a right-to-left native label; return its index |
-| `Zenith.setLabel(index, text)` | Update a label |
-| `Zenith.button(title, callback)` | Add a native button and call the JS callback on tap |
-| `Zenith.textField(placeholder)` | Add a native text field; return its index |
-| `Zenith.getText(index)` / `Zenith.setText(index, value)` | Read or set a field |
-| `Zenith.storageSet(key, value)` / `Zenith.storageGet(key)` | Store/retrieve strings in `NSUserDefaults` |
+| `Demo.log(value)` | Write a run log to the native console and the in-app run log |
+| `Demo.alert(message)` | Show a native alert |
+| `Demo.setTitle(title)` | Set the navigation title |
+| `Demo.label(text)` | Add a right-to-left native label; return its index |
+| `Demo.setLabel(index, text)` | Update a label |
+| `Demo.button(title, callback)` | Add a native button and call the JS callback on tap |
+| `Demo.textField(placeholder)` | Add a native text field; return its index |
+| `Demo.getText(index)` / `Demo.setText(index, value)` | Read or set a field |
+| `Demo.storageSet(key, value)` / `Demo.storageGet(key)` | Store/retrieve strings in `NSUserDefaults` |
 
 JavaScript exceptions are logged and shown in the in-app run log and an Arabic,
 red error message. The in-app run log retains the latest 100 lines. JavaScriptCore
@@ -48,7 +48,7 @@ Swift projects are compiled by the real in-process Swift frontend
 -resource-dir <bundled> -parse-as-library`, with no macro-plugin flags.
 The template is a SwiftUI `@main` app with an `@StateObject` counter.
 
-The Apple iOS SDK is **not shipped** in Zenith Studio. The user downloads
+The Apple iOS SDK is **not shipped** in Demo Studio. The user downloads
 it once from Settings → Build → Swift SDK, signing in with their own
 Apple ID in a non-persistent web view; only the `ADCDownloadAuth`
 download cookie is read, kept in memory only, and sent only to

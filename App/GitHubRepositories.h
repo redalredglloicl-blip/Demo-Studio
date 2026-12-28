@@ -1,5 +1,5 @@
 #import <Foundation/Foundation.h>
-extern NSString * const ZenithGitHubAuthInvalidNotification;
+extern NSString * const DemoGitHubAuthInvalidNotification;
 @interface TFGitHubRepositories : NSObject <NSURLSessionTaskDelegate>
 @property(nonatomic)NSURLSession *session;
 @property(nonatomic,readonly)NSString *origin;

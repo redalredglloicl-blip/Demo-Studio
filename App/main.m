@@ -247,7 +247,7 @@ static NSArray<NSString *> *sourcePaths(NSString *root) {
 @end
 @implementation TMCLocalFolders
 - (void)viewDidLoad{
- [super viewDidLoad];self.title=[self.directory isEqual:self.boundary]?@"Zenith Studio Directory":self.directory.lastPathComponent;
+ [super viewDidLoad];self.title=[self.directory isEqual:self.boundary]?@"Demo Studio Directory":self.directory.lastPathComponent;
  self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"فتح" style:UIBarButtonItemStyleDone target:self action:@selector(choose)];self.navigationItem.rightBarButtonItem.accessibilityLabel=@"المشاريع الجارية المفتوحة";
  self.navigationItem.rightBarButtonItem.enabled=![self.directory isEqual:self.boundary];
  if([self.directory isEqual:self.boundary])self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
@@ -255,7 +255,7 @@ static NSArray<NSString *> *sourcePaths(NSString *root) {
  NSArray *urls=[NSFileManager.defaultManager contentsOfDirectoryAtURL:[NSURL fileURLWithPath:self.directory] includingPropertiesForKeys:@[NSURLIsDirectoryKey,NSURLIsSymbolicLinkKey] options:NSDirectoryEnumerationSkipsHiddenFiles error:&error];
  for(NSURL *url in urls){NSDictionary *v=[url resourceValuesForKeys:@[NSURLIsDirectoryKey,NSURLIsSymbolicLinkKey] error:nil];NSString *name=url.lastPathComponent;if([v[NSURLIsSymbolicLinkKey] boolValue]||[name hasPrefix:@"Build-"]||[name hasPrefix:@"Snapshot-"])continue;[items addObject:@{@"name":name,@"directory":v[NSURLIsDirectoryKey]?:@NO}];}
  [items sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){if([a[@"directory"] boolValue]!=[b[@"directory"] boolValue])return [a[@"directory"] boolValue]?NSOrderedAscending:NSOrderedDescending;return [a[@"name"] localizedStandardCompare:b[@"name"]];}];self.entries=items;
- if(error||!items.count){UILabel *empty=[UILabel new];empty.text=error.localizedDescription?:@"هذا الملف فارغ. يرجى نسخ المشروع إلى Zenith Studio أولاً في نظام File App.";empty.numberOfLines=0;empty.textAlignment=NSTextAlignmentCenter;empty.textColor=UIColor.secondaryLabelColor;self.tableView.backgroundView=empty;}
+ if(error||!items.count){UILabel *empty=[UILabel new];empty.text=error.localizedDescription?:@"هذا الملف فارغ. يرجى نسخ المشروع إلى Demo Studio أولاً في نظام File App.";empty.numberOfLines=0;empty.textAlignment=NSTextAlignmentCenter;empty.textColor=UIColor.secondaryLabelColor;self.tableView.backgroundView=empty;}
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section{return @"أدخل ملف المشروع ونقر \"افتح\" في الزاوية اليمنى";}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section{return self.entries.count;}
@@ -317,7 +317,7 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
         NSDate *date = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil][NSFileModificationDate];
         if (date && [date compare:latest] == NSOrderedDescending) { latest = date; self.lastBuild = path; }
     }
-    self.console.text = @"Zenith Studio Technical authentication version \n \n Import multiple الشفرة المصدرية project folders or read on the run-on build-in Objective-C sample. \n \n: Arm64 iOS 15+ Z Rootless. deb \n جميع خطوات البناء المنفذة في إطار عملية تطبيق.";
+    self.console.text = @"Demo Studio Technical authentication version \n \n Import multiple الشفرة المصدرية project folders or read on the run-on build-in Objective-C sample. \n \n: Arm64 iOS 15+ Z Rootless. deb \n جميع خطوات البناء المنفذة في إطار عملية تطبيق.";
     NSString *savedSource = [NSUserDefaults.standardUserDefaults stringForKey:@"ImportedSourceRelativePath"];
     if (savedSource) {
         NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -775,7 +775,7 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
             fclose(input);fclose(log);
             dispatch_async(dispatch_get_main_queue(), ^{self.hasBuilt=NO;TMCBuildRunning=NO;TFScreenAwakeSet(@"build",NO);self.navigationItem.leftBarButtonItem.enabled=YES;self.navigationItem.rightBarButtonItem.enabled=YES;((UIBarButtonItem *)self.toolbarItems.firstObject).enabled=YES;self.console.text=sdkError.localizedDescription;if(self.buildCompletion)self.buildCompletion(NO);});return;
         }
-        TMCLog(log,"SDK=Zenith enhanced 16.4 with iOS 26 essentials; deployment target=%s; embedded Clang/LLD 14\n",minimum.UTF8String);{NSError *he=nil;if(!TMCWriteEnhancedSDKHeader([build stringByAppendingPathComponent:@"ZenithEnhancedSDK.h"],&he)){TMCLog(log,"BUILD FAILED — enhanced SDK header: %s\n",he.localizedDescription.UTF8String);return;}}
+        TMCLog(log,"SDK=Demo enhanced 16.4 with iOS 26 essentials; deployment target=%s; embedded Clang/LLD 14\n",minimum.UTF8String);{NSError *he=nil;if(!TMCWriteEnhancedSDKHeader([build stringByAppendingPathComponent:@"DemoEnhancedSDK.h"],&he)){TMCLog(log,"BUILD FAILED — enhanced SDK header: %s\n",he.localizedDescription.UTF8String);return;}}
         NSString *headers = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"ClangInclude"];
         NSString *include = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"Include"];
         NSString *vendorFrameworks = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"VendorFrameworks"];
@@ -813,7 +813,7 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
             // pointer, ARM64 EH falls back to DWARF FDEs that bundled LLD 14
             // misrelocates. Preserve exceptions and emit normal Darwin unwind.
             [arguments addObjectsFromArray:@[@"-mframe-pointer=non-leaf", @"-funwind-tables=1"]];
-            if(objc)[arguments addObjectsFromArray:@[@"-include",[build stringByAppendingPathComponent:@"ZenithEnhancedSDK.h"]]];
+            if(objc)[arguments addObjectsFromArray:@[@"-include",[build stringByAppendingPathComponent:@"DemoEnhancedSDK.h"]]];
             [arguments addObjectsFromArray:@[@"-I", [originalSources[index] stringByDeletingLastPathComponent], @"-I", inputSource.stringByDeletingLastPathComponent, @"-internal-isystem", [sdk stringByAppendingPathComponent:@"usr/include/libxml2"]]];
             for (NSString *relative in config[@"includeDirectories"]) {
                 NSString *path = [relative isEqualToString:@"."] ? projectDirectory : projectPath(projectDirectory, relative);
@@ -848,14 +848,14 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
         NSMutableOrderedSet *normalizedFrameworks=[NSMutableOrderedSet orderedSet];
         BOOL invalidFramework=NO;
         for(id frameworkValue in config[@"frameworks"]){if(![frameworkValue isKindOfClass:NSString.class])continue;NSString *text=(NSString*)frameworkValue;text=[text stringByReplacingOccurrencesOfString:@"-framework" withString:@" "];for(NSString *part in [text componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@",; \t\r\n"]]){NSString *framework=[[[part stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] stringByReplacingOccurrencesOfString:@".framework" withString:@""] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(framework.length&&[knownFrameworkNames containsObject:framework])[normalizedFrameworks addObject:framework];}}
-        for(id libraryValue in config[@"libraries"]){if(![libraryValue isKindOfClass:NSString.class])continue;NSString *library=[(NSString*)libraryValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];NSString *lower=library.lowercaseString;if([lower containsString:@"26.0"]||[lower containsString:@"ios 26"]||[lower containsString:@"sdk26"])TMCLog(log,"تصحيح مطلوب: القيمة «%s» في المكتبات هي إصدار SDK؛ احذفها من المكتبات؛ الأساس الوحيد SDK Zenith المطوّر 16.4.\n",library.UTF8String);else{library=[[library stringByReplacingOccurrencesOfString:@"-l" withString:@""] stringByReplacingOccurrencesOfString:@".dylib" withString:@""];if([knownFrameworkNames containsObject:library])[normalizedFrameworks addObject:library];else if(library.length&&![normalizedLibraries containsObject:library])[normalizedLibraries addObject:library];}}
+        for(id libraryValue in config[@"libraries"]){if(![libraryValue isKindOfClass:NSString.class])continue;NSString *library=[(NSString*)libraryValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];NSString *lower=library.lowercaseString;if([lower containsString:@"26.0"]||[lower containsString:@"ios 26"]||[lower containsString:@"sdk26"])TMCLog(log,"تصحيح مطلوب: القيمة «%s» في المكتبات هي إصدار SDK؛ احذفها من المكتبات؛ الأساس الوحيد SDK Demo المطوّر 16.4.\n",library.UTF8String);else{library=[[library stringByReplacingOccurrencesOfString:@"-l" withString:@""] stringByReplacingOccurrencesOfString:@".dylib" withString:@""];if([knownFrameworkNames containsObject:library])[normalizedFrameworks addObject:library];else if(library.length&&![normalizedLibraries containsObject:library])[normalizedLibraries addObject:library];}}
         for(NSString *framework in normalizedFrameworks.array){NSString *frameworkPath=[[sdk stringByAppendingPathComponent:@"System/Library/Frameworks"] stringByAppendingPathComponent:[framework stringByAppendingPathExtension:@"framework"]];BOOL exists=[NSFileManager.defaultManager fileExistsAtPath:frameworkPath];if(!exists)exists=[NSFileManager.defaultManager fileExistsAtPath:[[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"VendorFrameworks"] stringByAppendingPathComponent:[framework stringByAppendingPathExtension:@"framework"]]];if(!exists){TMCLog(log,"BUILD FAILED — الإطار «%s» غير موجود في SDK %s المحدد.\n",framework.UTF8String,sdkVersion.UTF8String);invalidFramework=YES;break;}[link addObjectsFromArray:@[@"-framework",framework]];}
         for(NSString *library in normalizedLibraries)[link addObject:[@"-l" stringByAppendingString:library]];
         [link addObjectsFromArray:objects];
         [link addObjectsFromArray:@[@"-o", [build stringByAppendingPathComponent:dylibName]]];
         [commands addObject:link];
         TMCLog(log, "source count=%lu; compile all objects, then link once\n", (unsigned long)projectSources.count);
-        NSString *inputFingerprint=TMCBuildInputFingerprint(projectDirectory,config);NSString *checkpointCache=self.checkpointCacheDirectory?:[NSSearchPathForDirectoriesInDomains(NSCachesDirectory,NSUserDomainMask,YES).firstObject stringByAppendingPathComponent:@"ZenithBuildCheckpoints"];
+        NSString *inputFingerprint=TMCBuildInputFingerprint(projectDirectory,config);NSString *checkpointCache=self.checkpointCacheDirectory?:[NSSearchPathForDirectoriesInDomains(NSCachesDirectory,NSUserDomainMask,YES).firstObject stringByAppendingPathComponent:@"DemoBuildCheckpoints"];
         NSMutableArray *results = [NSMutableArray array];
         // Progress weighted by source size (link counts as ~10% of the
         // compile weight) so one large file does not sit still then
@@ -998,10 +998,10 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
 @end
 
 // UIKit owns the window lifecycle; retain the same window during data restoration.
-@interface ZenithStudioSceneDelegate : UIResponder <UIWindowSceneDelegate>
+@interface DemoStudioSceneDelegate : UIResponder <UIWindowSceneDelegate>
 @property(nonatomic, strong) UIWindow *window;
 @end
-@implementation ZenithStudioSceneDelegate
+@implementation DemoStudioSceneDelegate
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     if (![scene isKindOfClass:UIWindowScene.class]) return;
     AppDelegate *app = (AppDelegate *)UIApplication.sharedApplication.delegate;
@@ -1023,7 +1023,7 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
 }
 @end
 @implementation AppDelegate
-- (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey,id> *)options {if(url.isFileURL){TFIncomingReceive(self.window.rootViewController,url);return YES;}if(([url.scheme isEqual:@"zenithstudio"]||[url.scheme isEqual:@"tweakforge"])&&[url.host isEqual:@"incoming"]){TFIncomingDrain(self.window.rootViewController);return YES;}return NO;}
+- (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey,id> *)options {if(url.isFileURL){TFIncomingReceive(self.window.rootViewController,url);return YES;}if(([url.scheme isEqual:@"demostudio"]||[url.scheme isEqual:@"tweakforge"])&&[url.host isEqual:@"incoming"]){TFIncomingDrain(self.window.rootViewController);return YES;}return NO;}
 - (void)applicationDidBecomeActive:(UIApplication *)application {TFIncomingDrain(self.window.rootViewController);}
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     return YES;
@@ -1046,9 +1046,9 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
     self.window.overrideUserInterfaceStyle=ZSTheme.interfaceStyle;self.window.backgroundColor=ZSTheme.backgroundColor;
     BOOL testing = [NSProcessInfo.processInfo.arguments containsObject:@"--self-test"] || [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-project"];
     self.window.rootViewController = testing ? [[TMCNavigationController alloc] initWithRootViewController:[CompilerController new]] : TMCStudioRoot();
-    if (!testing && !ZSAccountIsSignedIn()) {
-        // Mandatory Google sign-in on first launch only; the persisted
-        // Keychain session means it never shows again after sign-in.
+    if (!testing && !ZSAccountHasAccess()) {
+        // Account choice on first launch only; a persisted Google session
+        // or guest choice means it never shows again.
         dispatch_async(dispatch_get_main_queue(), ^{
             UIViewController *root=self.window.rootViewController;
             __weak UIViewController *weakRoot=root;

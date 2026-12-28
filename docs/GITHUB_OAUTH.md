@@ -1,4 +1,4 @@
-# ربط GitHub في Zenith Studio
+# ربط GitHub في Demo Studio
 
 ## المسار الحالي (2026-12-13)
 
@@ -9,9 +9,9 @@
 
 ## تدقيق OAuth App
 
-- Client ID في الشفرة `Ov23liyxpCZhzjWRYrJY` مطابق لتطبيق **Zenith Studio** وDevice Flow مفعّل فيه.
+- Client ID في الشفرة `Ov23liyxpCZhzjWRYrJY` مطابق لتطبيق **Demo Studio** وDevice Flow مفعّل فيه.
 - النطاق `repo` فقط: لازم لقراءة وكتابة المستودعات الخاصة وتشغيل Actions فيها. لا يُطلب `workflow`، لذا رفع ملفات `.github/workflows` عبر API قد يتطلب نطاقًا إضافيًا إن احتاجه المشروع لاحقًا.
-- Homepage URL أصبحت `https://github.com/redalredglloicl-blip` وAuthorization callback URL أصبحت `zenithstudio://oauth/github` بدل رابط المستودع الخاص الذي كان يعيد 404 لمن لا يملك صلاحية عليه بعد إدخال الرمز.
+- Homepage URL أصبحت `https://github.com/redalredglloicl-blip` وAuthorization callback URL أصبحت `demostudio://oauth/github` بدل رابط المستودع الخاص الذي كان يعيد 404 لمن لا يملك صلاحية عليه بعد إدخال الرمز.
 - لا حاجة لجعل المستودع عامًا لعمل الربط.
 
 ## لماذا لا Web OAuth كامل؟

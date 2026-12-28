@@ -1,5 +1,6 @@
 #import "ZSTheme.h"
 #import <AudioToolbox/AudioToolbox.h>
+#import <stdlib.h>
 NSString * const ZSThemeChangedNotification = @"ZSThemeChangedNotification";
 static NSString * const kAccent = @"ZSAccentColorRGBA";
 static NSString * const kMode = @"ZSAppearanceMode";
@@ -245,10 +246,19 @@ static NSString * const kMode = @"ZSAppearanceMode";
 @end
 
 @interface ZSAppearanceViewController : UITableViewController <UIColorPickerViewControllerDelegate>
+@property (nonatomic, strong) UIColor *pendingColor;
 @end
+static BOOL ZSAppearanceEnglish(void) {
+    return [[NSUserDefaults.standardUserDefaults stringForKey:@"StudioLanguage"] isEqualToString:@"en"];
+}
+static NSString *ZSAppearanceLoc(NSString *arabic, NSString *english) {
+    return ZSAppearanceEnglish() ? english : arabic;
+}
 @implementation ZSAppearanceViewController
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.title = @"المظهر والألوان"; self.tableView.backgroundColor = [ZSTheme backgroundColor];
+    [super viewDidLoad];
+    self.title = ZSAppearanceLoc(@"المظهر والألوان", @"Appearance & Colors");
+    self.tableView.backgroundColor = [ZSTheme backgroundColor];
     [ZSTheme applyToViewController:self];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }
@@ -258,12 +268,14 @@ static NSString * const kMode = @"ZSAppearanceMode";
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     c.textLabel.font = [UIFont systemFontOfSize:17];
     if (i.section == 0) {
-        c.textLabel.text = @[@"تلقائي", @"داكن", @"فاتح"][i.row];
+        c.textLabel.text = @[ZSAppearanceLoc(@"تلقائي", @"Automatic"),
+                             ZSAppearanceLoc(@"داكن", @"Dark"),
+                             ZSAppearanceLoc(@"فاتح", @"Light")][i.row];
         c.imageView.image = [UIImage systemImageNamed:@[@"circle.lefthalf.filled", @"moon.fill", @"sun.max.fill"][i.row]];
         [ZSTheme styleIconView:c.imageView color:[ZSTheme colorForKey:c.textLabel.text]];
         c.accessoryType = [ZSTheme appearanceMode] == i.row ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     } else if (i.section == 1) {
-        c.textLabel.text = @"اختر أي لون";
+        c.textLabel.text = ZSAppearanceLoc(@"اختر أي لون", @"Pick Any Color");
         c.imageView.image = [UIImage systemImageNamed:@"paintpalette.fill"];
         [ZSTheme styleIconView:c.imageView color:[ZSTheme accentColor]];
         UIColorWell *well = [[UIColorWell alloc] initWithFrame:CGRectMake(0,0,44,32)];
@@ -271,28 +283,88 @@ static NSString * const kMode = @"ZSAppearanceMode";
         [well addTarget:self action:@selector(colorWellChanged:) forControlEvents:UIControlEventValueChanged];
         c.accessoryView = well;
     } else {
-        c.textLabel.text = @"Zenith Studio";
+        c.textLabel.text = @"Demo Studio";
         c.textLabel.textColor = [ZSTheme accentColor];
         c.textLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
-        c.imageView.image = [ZSTheme avatarImageForName:@"Zenith Studio" size:44];
+        c.imageView.image = [ZSTheme avatarImageForName:@"Demo Studio" size:44];
         c.selectionStyle = UITableViewCellSelectionStyleNone;
     }
     return c;
 }
+// Appearance/color changes apply on relaunch only. Nothing is saved
+// until the user confirms; cancelling reloads the picker from the
+// still-current saved values, so the selection visibly reverts.
+- (void)confirmRestartApplying:(void (^)(void))apply {
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:ZSAppearanceLoc(@"يلزم إعادة تشغيل التطبيق لتطبيق التغيير",
+                                                 @"Restart Required to Apply the Change")
+        message:nil preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weak = self;
+    [alert addAction:[UIAlertAction
+        actionWithTitle:ZSAppearanceLoc(@"إلغاء", @"Cancel")
+        style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
+            weak.pendingColor = nil;
+            [weak.tableView reloadData];
+        }]];
+    [alert addAction:[UIAlertAction
+        actionWithTitle:ZSAppearanceLoc(@"إعادة التشغيل", @"Restart")
+        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            apply();
+            [NSUserDefaults.standardUserDefaults synchronize];
+            // iOS has no public self-restart API; closing is the
+            // reliable way to make every screen rebuild with the
+            // saved appearance/color on the next launch.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ exit(0); });
+        }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (BOOL)color:(UIColor *)a equalsColor:(UIColor *)b {
+    CGFloat ar=0,ag=0,ab=0,aa=0,br=0,bg=0,bb=0,ba=0;
+    [a getRed:&ar green:&ag blue:&ab alpha:&aa];
+    [b getRed:&br green:&bg blue:&bb alpha:&ba];
+    return fabs(ar-br) < 0.001 && fabs(ag-bg) < 0.001 && fabs(ab-bb) < 0.001;
+}
+- (void)confirmColor:(UIColor *)color {
+    if (!color || [self color:color equalsColor:[ZSTheme accentColor]]) {
+        [self.tableView reloadData];
+        return;
+    }
+    self.pendingColor = color;
+    __weak typeof(self) weak = self;
+    [self confirmRestartApplying:^{
+        // Persist only; no live repaint before closing, so no
+        // half-applied or blank screen can appear.
+        CGFloat r=0,g=0,b=0,a=1;
+        [weak.pendingColor getRed:&r green:&g blue:&b alpha:&a];
+        [NSUserDefaults.standardUserDefaults setObject:@[@(r),@(g),@(b),@(a)]
+                                                forKey:@"ZSAccentColorRGBA"];
+    }];
+}
 - (void)colorWellChanged:(UIColorWell *)well {
-    if (well.selectedColor) [ZSTheme setAccentColor:well.selectedColor];
+    [self confirmColor:well.selectedColor];
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
     [t deselectRowAtIndexPath:i animated:YES];
-    if (i.section == 0) { [ZSTheme setAppearanceMode:i.row]; [self.tableView reloadData]; }
-    else if (i.section == 1) {
+    if (i.section == 0) {
+        if ([ZSTheme appearanceMode] == i.row) return;
+        NSInteger mode = i.row;
+        [self confirmRestartApplying:^{
+            [NSUserDefaults.standardUserDefaults setInteger:mode forKey:@"ZSAppearanceMode"];
+            [NSUserDefaults.standardUserDefaults setInteger:mode forKey:@"StudioTheme"];
+        }];
+    } else if (i.section == 1) {
         UIColorPickerViewController *picker = [UIColorPickerViewController new];
         picker.selectedColor = [ZSTheme accentColor]; picker.supportsAlpha = NO; picker.delegate = self;
         [self presentViewController:picker animated:YES completion:nil];
     }
 }
 - (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)picker {
-    [ZSTheme setAccentColor:picker.selectedColor];
+    // Track only; saving waits for finish + restart confirmation.
+    self.pendingColor = picker.selectedColor;
+}
+- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)picker {
+    [self confirmColor:picker.selectedColor ?: self.pendingColor];
 }
 @end
 UIViewController *ZSAppearanceController(void) {

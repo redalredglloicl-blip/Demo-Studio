@@ -1,5 +1,6 @@
 #import "IPATools.h"
 #import "ZSTheme.h"
+#import "DemoEditorIcon.h"
 #import "../Vendor/libarchive-headers/archive.h"
 #import "../Vendor/libarchive-headers/archive_entry.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -24,12 +25,29 @@ static BOOL ZSIPEnglish(void) {
 static NSString *ZSIPLoc(NSString *arabic, NSString *english) {
     return ZSIPEnglish() ? english : arabic;
 }
+static UIImage *ZSIPDemoEditorIcon(void) {
+    static UIImage *icon = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSData *data = [[NSData alloc] initWithBase64EncodedString:ZSDemoEditorIconBase64
+            options:NSDataBase64DecodingIgnoreUnknownCharacters];
+        UIImage *image = data ? [UIImage imageWithData:data] : nil;
+        if (image) {
+            UIGraphicsImageRenderer *renderer =
+                [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(44, 44)];
+            icon = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+                [image drawInRect:CGRectMake(0, 0, 44, 44)];
+            }];
+        }
+    });
+    return icon;
+}
 // fraction is 0..1 (or <0 when unknown); done/total are byte counters when
 // known (total == 0 means no byte counter).
 typedef void (^ZSIPProgressBlock)(double fraction, unsigned long long done, unsigned long long total);
 
 static NSError *ZSIPError(NSString *message) {
-    return [NSError errorWithDomain:@"ZenithStudio.IPATools" code:1
+    return [NSError errorWithDomain:@"DemoStudio.IPATools" code:1
                            userInfo:@{NSLocalizedDescriptionKey: message ?: ZSIPLoc(@"خطأ غير معروف", @"Unknown error")}];
 }
 static BOOL ZSIPFail(NSError **error, NSString *message) {
@@ -1868,7 +1886,7 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
         case ZSIPSectionChoose: return 1;
         case ZSIPSectionApp: return 6;
         case ZSIPSectionEdit: return 5;
-        case ZSIPSectionLibraries: return self.libraries.count + 1;
+        case ZSIPSectionLibraries: return self.libraries.count + 2;
         case ZSIPSectionExport: return 1;
         case ZSIPSectionSaved: return self.savedEntries.count;
     }
@@ -2089,6 +2107,15 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
             return [self cellWithTitle:ZSIPLoc(@"حقن مكتبة dylib", @"Inject dylib") subtitle:ZSIPLoc(@"اختيار ملف dylib وحقنه في التطبيق", @"Choose a dylib to inject into the app")
                                   icon:@"syringe.fill" accessory:YES];
         }
+        if (indexPath.row == (NSInteger)self.libraries.count + 1) {
+            UITableViewCell *cell = [self cellWithTitle:ZSIPLoc(@"محرر ديمو", @"Demo Editor")
+                subtitle:ZSIPLoc(@"حقن محرر ديمو في التطبيق", @"Inject Demo Editor into the app")
+                icon:nil accessory:YES];
+            cell.imageView.image = ZSIPDemoEditorIcon();
+            cell.imageView.layer.cornerRadius = 22;
+            cell.imageView.clipsToBounds = YES;
+            return cell;
+        }
         NSDictionary *library = self.libraries[indexPath.row];
         NSString *subtitle = [NSString stringWithFormat:@"%@ · %@",
                               [library[@"framework"] boolValue] ? ZSIPLoc(@"إطار", @"Framework") : ZSIPLoc(@"مكتبة", @"Library"),
@@ -2138,6 +2165,7 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
                                   withRowAnimation:UITableViewRowAnimationNone];
             }
         } else if (indexPath.row == (NSInteger)self.libraries.count) [self pickDylib];
+        else if (indexPath.row == (NSInteger)self.libraries.count + 1) [self injectDemoEditor];
         else [self libraryActions:self.libraries[indexPath.row]];
     } else if (kind == ZSIPSectionExport) {
         [self exportIPA];
@@ -2566,13 +2594,28 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
 
 #pragma mark - Inject / extract / delete
 
+- (void)injectDemoEditor {
+    NSURL *url = [NSBundle.mainBundle URLForResource:@"DemoEditor" withExtension:@"dylib"];
+    if (!url) {
+        [self alert:ZSIPLoc(@"تعذر حقن محرر ديمو", @"Could Not Inject Demo Editor")
+              message:ZSIPLoc(@"ملف محرر ديمو غير موجود داخل Demo Studio", @"The Demo Editor file is missing inside Demo Studio")];
+        return;
+    }
+    [self injectDylib:url demoEditor:YES];
+}
+
 - (void)injectDylib:(NSURL *)url {
+    [self injectDylib:url demoEditor:NO];
+}
+
+- (void)injectDylib:(NSURL *)url demoEditor:(BOOL)demoEditor {
     NSString *name = url.lastPathComponent;
     if (![name hasSuffix:@".dylib"]) name = [name stringByAppendingPathExtension:@"dylib"];
     NSString *frameworks = [self.appPath stringByAppendingPathComponent:@"Frameworks"];
     NSString *destination = [frameworks stringByAppendingPathComponent:name];
     NSString *executable = self.executablePath;
-    [self runBusy:ZSIPLoc(@"جارٍ حقن المكتبة", @"Injecting library…") progress:YES
+    [self runBusy:demoEditor ? ZSIPLoc(@"جارٍ حقن محرر ديمو", @"Injecting Demo Editor…")
+                             : ZSIPLoc(@"جارٍ حقن المكتبة", @"Injecting library…") progress:YES
              work:^BOOL(ZSIPProgressBlock progress, NSError **error) {
         NSData *data = [NSData dataWithContentsOfFile:url.path];
         if (!data) return ZSIPFail(error, ZSIPLoc(@"تعذر قراءة ملف dylib", @"Could not read the dylib file"));
@@ -2587,6 +2630,18 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
             if (ZSIPIsARM64Slice(sliceData, &filetype) && filetype == MH_DYLIB) valid = YES;
         }
         if (!valid) return ZSIPFail(error, ZSIPLoc(@"الملف المختار ليس مكتبة dylib ‏arm64 صالحة", @"The selected file is not a valid arm64 dylib"));
+        if (demoEditor) {
+            // The injected menu reads this key, so it follows the
+            // language selected in Studio at injection time.
+            NSMutableDictionary *info = [self.info mutableCopy] ?: [NSMutableDictionary dictionary];
+            info[@"DemoEditorLanguage"] = ZSIPEnglish() ? @"en" : @"ar";
+            NSData *plist = [NSPropertyListSerialization dataWithPropertyList:info
+                format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
+            if (!plist) return NO;
+            NSString *infoPath = [self.appPath stringByAppendingPathComponent:@"Info.plist"];
+            if (![plist writeToFile:infoPath options:NSDataWritingAtomic error:error]) return NO;
+            self.info = info;
+        }
         [self markCurrentEntryNeedsPackage];
         NSFileManager *fm = NSFileManager.defaultManager;
         if (![fm createDirectoryAtPath:frameworks withIntermediateDirectories:YES attributes:nil error:error])
@@ -2611,7 +2666,11 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
         [self autoSaveWithProgress:progress];
         return YES;
     } done:^{
-        [self alert:ZSIPLoc(@"تم حقن المكتبة", @"Library Injected") message:name];
+        if (demoEditor)
+            [self alert:ZSIPLoc(@"تم حقن محرر ديمو", @"Demo Editor Injected")
+                  message:ZSIPLoc(@"محرر ديمو", @"Demo Editor")];
+        else
+            [self alert:ZSIPLoc(@"تم حقن المكتبة", @"Library Injected") message:name];
     }];
 }
 

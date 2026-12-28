@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Blackpaw Studio (Appwright); modifications Copyright (C) 2026
-# Zenith Studio contributors.
+# Demo Studio contributors.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Vendored from Appwright (https://github.com/blackpaw-studio/appwright) at commit
 # b0fcad5. See NOTICE.md in this directory for attribution and the list of
 # modifications, and LICENSE-AGPL-3.0.txt for the full license text.
 #
-# Assemble work/dist/resource-dir, the clang resource directory Zenith Studio
+# Assemble work/dist/resource-dir, the clang resource directory Demo Studio
 # ships for on-device Swift builds:
 #   clang/include              clang's builtin headers from OUR iOS LLVM build
 #                              (build-ios.sh ios llvm, clang-resource-headers)
@@ -15,7 +15,7 @@
 #                              Exceptions, built by build-ios.sh ios llvm),
 #                              thinned to arm64 and lzfse-compressed.
 #
-# Zenith modification vs upstream: upstream copied libclang_rt.ios.a and
+# Demo modification vs upstream: upstream copied libclang_rt.ios.a and
 # libclang_rt.iossim.a out of Xcode's toolchain. We never redistribute Xcode's
 # runtime (or any Apple SDK / macro plugin): the archive here is the one our
 # own compiler-rt build produced, iOS device slice only, and this script

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Copyright (C) 2026 Blackpaw Studio (Appwright); modifications Copyright (C) 2026
-# Zenith Studio contributors.
+# Demo Studio contributors.
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Vendored from Appwright (https://github.com/blackpaw-studio/appwright) at commit
 # b0fcad5. See NOTICE.md in this directory for attribution and the list of
@@ -8,7 +8,7 @@
 # Merge the static libs/objects that make up swift-frontend and lld
 # (taken from their final link commands) plus the C shim into one static
 # library per platform, then wrap the built variants in ToolchainKit.xcframework.
-# Zenith Studio build 69 packages the ios slice only: package-toolchain.sh ios
+# Demo Studio build 69 packages the ios slice only: package-toolchain.sh ios
 # Layout: this script lives in toolchain/, sources in toolchain/work/src,
 # build output in toolchain/work/build/<variant>, result in toolchain/work/dist.
 #

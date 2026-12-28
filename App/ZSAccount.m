@@ -7,10 +7,22 @@
 #import "../Vendor/libarchive-headers/archive_entry.h"
 
 // Google account + project backup to Drive appDataFolder.
-// Requires a Google Cloud iOS OAuth client for bundle com.zenith.studio:
+// Requires a Google Cloud iOS OAuth client for bundle com.demo.studio:
 // set ZSGoogleOAuthClientID in Info.plist (scripts/build.py) and add the
 // reversed client ID as a URL scheme. Without it sign-in explains setup
 // instead of pretending to work. See docs/GOOGLE_ACCOUNT.md.
+static BOOL ZSAccountEnglish(void) {
+    return [[NSUserDefaults.standardUserDefaults stringForKey:@"StudioLanguage"] isEqualToString:@"en"];
+}
+static NSString *ZSAccountLoc(NSString *arabic, NSString *english) {
+    return ZSAccountEnglish() ? english : arabic;
+}
+static BOOL ZSGuestMode(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"StudioGuestMode"];
+}
+static void ZSSetGuestMode(BOOL guest) {
+    [NSUserDefaults.standardUserDefaults setBool:guest forKey:@"StudioGuestMode"];
+}
 static NSString *ZSClientID(void) {
     NSString *v = [NSBundle.mainBundle objectForInfoDictionaryKey:@"ZSGoogleOAuthClientID"];
     return [v isKindOfClass:NSString.class] ? v : @"";
@@ -22,7 +34,7 @@ static NSString *ZSRedirectScheme(void) {
 }
 static void ZSKeychainSet(NSString *key, NSString *value) {
     NSDictionary *q = @{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
-                        (__bridge id)kSecAttrService:@"com.zenith.studio.google",
+                        (__bridge id)kSecAttrService:@"com.demo.studio.google",
                         (__bridge id)kSecAttrAccount:key};
     SecItemDelete((__bridge CFDictionaryRef)q);
     if (!value) return;
@@ -33,7 +45,7 @@ static void ZSKeychainSet(NSString *key, NSString *value) {
 }
 static NSString *ZSKeychainGet(NSString *key) {
     NSDictionary *q = @{(__bridge id)kSecClass:(__bridge id)kSecClassGenericPassword,
-                        (__bridge id)kSecAttrService:@"com.zenith.studio.google",
+                        (__bridge id)kSecAttrService:@"com.demo.studio.google",
                         (__bridge id)kSecAttrAccount:key,
                         (__bridge id)kSecReturnData:@YES};
     CFTypeRef out = NULL;
@@ -98,7 +110,7 @@ static NSArray<NSString *> *ZSProjectRoots(void) {
              [docs stringByAppendingPathComponent:@"IPAProjects"]];
 }
 static NSData *ZSBackupZip(void) {
-    NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"zenith-backup.zip"];
+    NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"demo-backup.zip"];
     struct archive *a = archive_write_new();
     archive_write_set_format_zip(a);
     if (archive_write_open_filename(a, tmp.UTF8String) != ARCHIVE_OK) { archive_write_free(a); return nil; }
@@ -153,26 +165,29 @@ static BOOL ZSRestoreZip(NSData *zip) {
 @end
 @implementation ZSAccountViewController
 - (void)viewDidLoad {
-    [super viewDidLoad]; self.title = @"حسابي";
+    [super viewDidLoad]; self.title = ZSAccountLoc(@"حسابي", @"My Account");
     self.tableView.backgroundColor = [ZSTheme backgroundColor];
     [ZSTheme applyToViewController:self];
 }
 - (BOOL)signedIn { return ZSKeychainGet(@"refresh").length > 0; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 1; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    return [self signedIn] ? 6 : 1;
+    return [self signedIn] ? 6 : 3;
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     NSArray *rows = [self signedIn]
-        ? @[@[@"person.crop.circle.fill", ZSKeychainGet(@"email") ?: @"حساب Google", @"مسجل الدخول"],
-            @[@"icloud.and.arrow.up.fill", @"نسخ المشاريع احتياطياً", @"إلى Google Drive"],
-            @[@"icloud.and.arrow.down.fill", @"استرجاع المشاريع", @"من Google Drive"],
-            @[@"arrow.triangle.2.circlepath", @"تغيير الحساب", @""],
-            @[@"rectangle.portrait.and.arrow.right", @"تسجيل الخروج", @""],
-            @[@"trash.fill", @"حذف الحساب نهائياً", @"يحذف النسخة الاحتياطية والحساب من التطبيق"]]
-        : @[@[@"person.crop.circle.badge.plus", @"تسجيل الدخول بحساب Google",
-             @"مشاريعك تنحفظ وترجع بعد حذف التطبيق وإعادة تثبيته"]];
+        ? @[@[@"person.crop.circle.fill", ZSKeychainGet(@"email") ?: ZSAccountLoc(@"حساب Google", @"Google Account"), ZSAccountLoc(@"مسجل الدخول", @"Signed in")],
+            @[@"icloud.and.arrow.up.fill", ZSAccountLoc(@"نسخ المشاريع احتياطياً", @"Back Up Projects"), ZSAccountLoc(@"إلى Google Drive", @"To Google Drive")],
+            @[@"icloud.and.arrow.down.fill", ZSAccountLoc(@"استرجاع المشاريع", @"Restore Projects"), ZSAccountLoc(@"من Google Drive", @"From Google Drive")],
+            @[@"arrow.triangle.2.circlepath", ZSAccountLoc(@"تغيير الحساب", @"Switch Account"), @""],
+            @[@"rectangle.portrait.and.arrow.right", ZSAccountLoc(@"تسجيل الخروج", @"Sign Out"), @""],
+            @[@"trash.fill", ZSAccountLoc(@"حذف الحساب نهائياً", @"Delete Account Permanently"), ZSAccountLoc(@"يحذف النسخة الاحتياطية والحساب من التطبيق", @"Deletes the backup and account from the app")]]
+        : @[@[@"person.crop.circle.fill", ZSGuestMode() ? ZSAccountLoc(@"ضيف", @"Guest") : ZSAccountLoc(@"غير مسجل الدخول", @"Not Signed In"),
+             ZSGuestMode() ? ZSAccountLoc(@"المشاريع محفوظة على هذا الجهاز فقط", @"Projects are saved on this device only") : @""],
+            @[@"person.crop.circle.badge.plus", ZSAccountLoc(@"تسجيل الدخول بحساب Google", @"Sign In with Google"),
+             ZSAccountLoc(@"النسخ الاحتياطي والاسترجاع عبر Google Drive", @"Backup and restore through Google Drive")],
+            @[@"rectangle.portrait.and.arrow.right", ZSGuestMode() ? ZSAccountLoc(@"الخروج من وضع الضيف", @"Exit Guest Mode") : ZSAccountLoc(@"الدخول كضيف", @"Continue as Guest"), @""]];
     NSArray *r = rows[i.row];
     c.textLabel.text = r[1]; c.detailTextLabel.text = r[2];
     c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
@@ -184,27 +199,48 @@ static BOOL ZSRestoreZip(NSData *zip) {
 - (void)alert:(NSString *)title message:(NSString *)message {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:message
         preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"حسناً" style:UIAlertActionStyleDefault handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:ZSAccountLoc(@"حسناً", @"OK") style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
     [t deselectRowAtIndexPath:i animated:YES];
-    if (![self signedIn]) { [self signIn]; return; }
+    if (![self signedIn]) {
+        if (i.row == 1) [self signIn];
+        else if (i.row == 2) {
+            if (ZSGuestMode()) {
+                ZSSetGuestMode(NO);
+                [self.tableView reloadData];
+                [self presentGate];
+            } else {
+                ZSSetGuestMode(YES);
+                [self.tableView reloadData];
+            }
+        }
+        return;
+    }
     switch (i.row) {
         case 1: [self backup]; break;
         case 2: [self restore]; break;
         case 3: [self signOut]; [self signIn]; break;
-        case 4: [self signOut]; [self.tableView reloadData]; break;
+        case 4: [self signOut]; [self.tableView reloadData]; [self presentGate]; break;
         case 5: [self confirmDelete]; break;
     }
+}
+- (void)presentGate {
+    __weak typeof(self) weak = self;
+    UIViewController *gate = ZSAccountGateController(^{
+        [weak dismissViewControllerAnimated:YES completion:nil];
+        [weak.tableView reloadData];
+    });
+    [self presentViewController:gate animated:YES completion:nil];
 }
 - (ASPresentationAnchor)presentationAnchorForWebAuthenticationSession:(ASWebAuthenticationSession *)s {
     return self.view.window;
 }
 - (void)signIn {
     if (!ZSClientID().length) {
-        [self alert:@"يحتاج إعداداً مرة واحدة"
-            message:@"حتى يشتغل تسجيل Google لازم تنشئ OAuth Client من نوع iOS لحزمة com.zenith.studio في Google Cloud وتفعّل Drive API، وبعدها ينحط Client ID بالتطبيق. التفاصيل بملف docs/GOOGLE_ACCOUNT.md بالمستودع."];
+        [self alert:ZSAccountLoc(@"يحتاج إعداداً مرة واحدة", @"One-Time Setup Required")
+            message:ZSAccountLoc(@"حتى يشتغل تسجيل Google لازم تنشئ OAuth Client من نوع iOS لحزمة com.demo.studio في Google Cloud وتفعّل Drive API، وبعدها ينحط Client ID بالتطبيق. التفاصيل بملف docs/GOOGLE_ACCOUNT.md بالمستودع.", @"Google sign-in needs an iOS OAuth client for com.demo.studio in Google Cloud with the Drive API enabled. See docs/GOOGLE_ACCOUNT.md in the repository.")];
         return;
     }
     self.verifier = ZSRandomString();
@@ -232,16 +268,17 @@ static BOOL ZSRestoreZip(NSData *zip) {
                 @{@"code":code, @"client_id":ZSClientID(), @"redirect_uri":redirect,
                   @"grant_type":@"authorization_code", @"code_verifier":weak.verifier},
                 ^(NSDictionary *json, NSError *e) {
-                    if (!json[@"access_token"]) { [weak alert:@"فشل تسجيل الدخول" message:e.localizedDescription ?: @""]; return; }
+                    if (!json[@"access_token"]) { [weak alert:ZSAccountLoc(@"فشل تسجيل الدخول", @"Sign-In Failed") message:e.localizedDescription ?: @""]; return; }
                     ZSKeychainSet(@"access", json[@"access_token"]);
                     if (json[@"refresh_token"]) ZSKeychainSet(@"refresh", json[@"refresh_token"]);
                     ZSAPI(@"GET", @"https://www.googleapis.com/oauth2/v3/userinfo", nil, nil,
                         ^(NSData *d, NSInteger st, NSError *e2) {
                             id info = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
                             if ([info isKindOfClass:NSDictionary.class]) ZSKeychainSet(@"email", info[@"email"]);
+                            ZSSetGuestMode(NO);
                             [weak.tableView reloadData];
                             if (weak.signInCompletion) { void (^done)(void)=weak.signInCompletion; weak.signInCompletion=nil; done(); }
-                            else [weak alert:@"تم تسجيل الدخول" message:@"مشاريعك تننسخ احتياطياً من هذا القسم، وترجع بتسجيل الدخول بعد إعادة التثبيت."];
+                            else [weak alert:ZSAccountLoc(@"تم تسجيل الدخول", @"Signed In") message:ZSAccountLoc(@"مشاريعك تننسخ احتياطياً من هذا القسم، وترجع بتسجيل الدخول بعد إعادة التثبيت.", @"Back up your projects from this section and restore them after reinstalling.")];
                         });
                 });
         }];
@@ -259,7 +296,7 @@ static BOOL ZSRestoreZip(NSData *zip) {
         });
 }
 - (void)findBackup:(void (^)(NSString *fileID))done {
-    NSString *q = [@"name='zenith-studio-backup.zip' and 'appDataFolder' in parents"
+    NSString *q = [@"name='demo-studio-backup.zip' and 'appDataFolder' in parents"
         stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet];
     ZSAPI(@"GET", [@"https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=" stringByAppendingString:q],
         nil, nil, ^(NSData *d, NSInteger st, NSError *e) {
@@ -270,12 +307,12 @@ static BOOL ZSRestoreZip(NSData *zip) {
 }
 - (void)backup {
     [self refreshToken:^(BOOL ok) {
-        if (!ok) { [self alert:@"انتهت الجلسة" message:@"سجل الدخول من جديد."]; return; }
+        if (!ok) { [self alert:ZSAccountLoc(@"انتهت الجلسة", @"Session Expired") message:ZSAccountLoc(@"سجل الدخول من جديد.", @"Sign in again.")]; return; }
         NSData *zip = ZSBackupZip();
-        if (!zip) { [self alert:@"فشل النسخ" message:@"تعذر تجهيز ملف المشاريع."]; return; }
+        if (!zip) { [self alert:ZSAccountLoc(@"فشل النسخ", @"Backup Failed") message:ZSAccountLoc(@"تعذر تجهيز ملف المشاريع.", @"Could not prepare the projects file.")]; return; }
         [self findBackup:^(NSString *fileID) {
-            NSString *meta = @"{\"name\":\"zenith-studio-backup.zip\",\"parents\":[\"appDataFolder\"]}";
-            NSString *boundary = @"zenith-boundary";
+            NSString *meta = @"{\"name\":\"demo-studio-backup.zip\",\"parents\":[\"appDataFolder\"]}";
+            NSString *boundary = @"demo-boundary";
             NSMutableData *body = [NSMutableData data];
             [body appendData:[[NSString stringWithFormat:
                 @"--%@\r\nContent-Type: application/json\r\n\r\n%@\r\n--%@\r\nContent-Type: application/zip\r\n\r\n",
@@ -289,37 +326,38 @@ static BOOL ZSRestoreZip(NSData *zip) {
             ZSAPI(fileID ? @"PATCH" : @"POST", url, body,
                 [@"multipart/related; boundary=" stringByAppendingString:boundary],
                 ^(NSData *d, NSInteger st, NSError *e) {
-                    [self alert:st < 300 ? @"تم النسخ الاحتياطي" : @"فشل النسخ"
-                        message:st < 300 ? @"مشاريعك محفوظة بحسابك." : (e.localizedDescription ?: @"")];
+                    [self alert:st < 300 ? ZSAccountLoc(@"تم النسخ الاحتياطي", @"Backup Complete") : ZSAccountLoc(@"فشل النسخ", @"Backup Failed")
+                        message:st < 300 ? ZSAccountLoc(@"مشاريعك محفوظة بحسابك.", @"Your projects are saved in your account.") : (e.localizedDescription ?: @"")];
                 });
         }];
     }];
 }
 - (void)restore {
     [self refreshToken:^(BOOL ok) {
-        if (!ok) { [self alert:@"انتهت الجلسة" message:@"سجل الدخول من جديد."]; return; }
+        if (!ok) { [self alert:ZSAccountLoc(@"انتهت الجلسة", @"Session Expired") message:ZSAccountLoc(@"سجل الدخول من جديد.", @"Sign in again.")]; return; }
         [self findBackup:^(NSString *fileID) {
-            if (!fileID) { [self alert:@"لا توجد نسخة" message:@"ما لكيت نسخة احتياطية بحسابك."]; return; }
+            if (!fileID) { [self alert:ZSAccountLoc(@"لا توجد نسخة", @"No Backup") message:ZSAccountLoc(@"ما لكيت نسخة احتياطية بحسابك.", @"No backup was found in your account.")]; return; }
             ZSAPI(@"GET", [NSString stringWithFormat:
                 @"https://www.googleapis.com/drive/v3/files/%@?alt=media", fileID], nil, nil,
                 ^(NSData *d, NSInteger st, NSError *e) {
                     BOOL restored = st < 300 && d && ZSRestoreZip(d);
-                    [self alert:restored ? @"تم الاسترجاع" : @"فشل الاسترجاع"
-                        message:restored ? @"مشاريعك رجعت. أعد فتح التطبيق حتى تظهر كلها." : @""];
+                    [self alert:restored ? ZSAccountLoc(@"تم الاسترجاع", @"Restore Complete") : ZSAccountLoc(@"فشل الاسترجاع", @"Restore Failed")
+                        message:restored ? ZSAccountLoc(@"مشاريعك رجعت. أعد فتح التطبيق حتى تظهر كلها.", @"Your projects are back. Reopen the app to see them all.") : @""];
                 });
         }];
     }];
 }
 - (void)signOut {
     ZSKeychainSet(@"access", nil); ZSKeychainSet(@"refresh", nil); ZSKeychainSet(@"email", nil);
+    ZSSetGuestMode(NO);
 }
 - (void)confirmDelete {
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"حذف الحساب نهائياً؟"
-        message:@"تنحذف النسخة الاحتياطية من Drive ويتلغي ربط حسابك بالتطبيق. مشاريعك على الجهاز تبقى."
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:ZSAccountLoc(@"حذف الحساب نهائياً؟", @"Delete Account Permanently?")
+        message:ZSAccountLoc(@"تنحذف النسخة الاحتياطية من Drive ويتلغي ربط حسابك بالتطبيق. مشاريعك على الجهاز تبقى.", @"The Drive backup will be deleted and your account unlinked. Projects on this device remain.")
         preferredStyle:UIAlertControllerStyleAlert];
-    [a addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:ZSAccountLoc(@"إلغاء", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weak = self;
-    [a addAction:[UIAlertAction actionWithTitle:@"حذف نهائي" style:UIAlertActionStyleDestructive
+    [a addAction:[UIAlertAction actionWithTitle:ZSAccountLoc(@"حذف نهائي", @"Delete Permanently") style:UIAlertActionStyleDestructive
         handler:^(UIAlertAction *action) {
             [weak refreshToken:^(BOOL ok) {
                 [weak findBackup:^(NSString *fileID) {
@@ -327,7 +365,7 @@ static BOOL ZSRestoreZip(NSData *zip) {
                         NSString *token = ZSKeychainGet(@"refresh");
                         if (token) ZSFormPOST(@"https://oauth2.googleapis.com/revoke",
                             @{@"token":token}, ^(NSDictionary *j, NSError *e) {});
-                        [weak signOut]; [weak.tableView reloadData];
+                        [weak signOut]; [weak.tableView reloadData]; [weak presentGate];
                     };
                     if (!fileID) { finish(); return; }
                     NSString *deleteURL = [@"https://www.googleapis.com/drive/v3/files/" stringByAppendingString:fileID];
@@ -340,14 +378,15 @@ static BOOL ZSRestoreZip(NSData *zip) {
 }
 @end
 
-// MARK: - Mandatory first-launch Google sign-in gate (build 88)
-// Shown once: only while no refresh token is stored. After sign-in the
-// persisted Keychain session means it never appears again; signing out
-// in Settings brings it back on next launch by design.
+// MARK: - First-launch account gate
+// Shown while neither a Google session nor guest mode is stored.
+// Google persists in Keychain; guest persists in NSUserDefaults and
+// keeps projects local only. Signing out / exiting guest returns here.
 @interface ZSAccountGateViewController : UIViewController
 @property (nonatomic, copy) void (^completion)(void);
 @property (nonatomic, strong) ZSAccountViewController *auth;
 @property (nonatomic, strong) UIButton *googleButton;
+@property (nonatomic, strong) UIButton *guestButton;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @end
 @implementation ZSAccountGateViewController
@@ -387,19 +426,19 @@ static BOOL ZSRestoreZip(NSData *zip) {
     [ZSTheme styleIconView:logo color:[ZSTheme accentColor] size:88];
     logo.translatesAutoresizingMaskIntoConstraints=NO;
     [disc addSubview:logo];
-    UILabel *title=[self label:@"Zenith Studio" size:32 weight:UIFontWeightBold color:UIColor.labelColor];
-    UILabel *subtitle=[self label:@"سجّل الدخول بحساب Google حتى تنحفظ مشاريعك وترجع إليك بعد حذف التطبيق وإعادة تثبيته."
+    UILabel *title=[self label:@"Demo Studio" size:32 weight:UIFontWeightBold color:UIColor.labelColor];
+    UILabel *subtitle=[self label:ZSAccountLoc(@"اختر طريقة الدخول إلى Demo Studio.", @"Choose how to enter Demo Studio.")
         size:16 weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
     UIView *card=[UIView new]; card.backgroundColor=[ZSTheme cardColor];
     card.layer.cornerRadius=24; card.layer.borderWidth=0.5;
     card.layer.borderColor=UIColor.separatorColor.CGColor;
     UIStackView *features=[[UIStackView alloc] initWithArrangedSubviews:@[
         [self featureRow:@"icloud.and.arrow.up.fill" color:UIColor.systemBlueColor
-            title:@"نسخ احتياطي لمشاريعك" subtitle:@"ينحفظ بمجلد مخفي خاص بالتطبيق في Google Drive"],
+            title:ZSAccountLoc(@"نسخ احتياطي لمشاريعك", @"Back Up Your Projects") subtitle:ZSAccountLoc(@"بحساب Google في Google Drive", @"With Google in Google Drive")],
         [self featureRow:@"arrow.counterclockwise.circle.fill" color:UIColor.systemGreenColor
-            title:@"استرجاع بعد إعادة التثبيت" subtitle:@"مجرد تسجل دخول يرجع كل شيء مثل ما كان"],
-        [self featureRow:@"lock.shield.fill" color:UIColor.systemPurpleColor
-            title:@"حسابك محفوظ بالتطبيق" subtitle:@"تسجل مرة واحدة فقط، بدون تكرار كل مرة"]]];
+            title:ZSAccountLoc(@"استرجاع بعد إعادة التثبيت", @"Restore After Reinstalling") subtitle:ZSAccountLoc(@"بتسجيل الدخول بحساب Google", @"By signing in with Google")],
+        [self featureRow:@"iphone" color:UIColor.systemPurpleColor
+            title:ZSAccountLoc(@"الدخول كضيف", @"Continue as Guest") subtitle:ZSAccountLoc(@"المشاريع محفوظة على هذا الجهاز فقط", @"Projects are saved on this device only")]]];
     features.axis=UILayoutConstraintAxisVertical; features.spacing=20;
     features.translatesAutoresizingMaskIntoConstraints=NO; [card addSubview:features];
     [NSLayoutConstraint activateConstraints:@[
@@ -409,7 +448,7 @@ static BOOL ZSRestoreZip(NSData *zip) {
         [features.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-20]]];
     UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
     UIButtonConfiguration *cfg=[UIButtonConfiguration filledButtonConfiguration];
-    cfg.title=@"المتابعة بحساب Google";
+    cfg.title=ZSAccountLoc(@"المتابعة بحساب Google", @"Continue with Google");
     cfg.image=[UIImage systemImageNamed:@"person.crop.circle.fill"];
     cfg.imagePadding=10; cfg.cornerStyle=UIButtonConfigurationCornerStyleLarge;
     cfg.baseBackgroundColor=[ZSTheme accentColor]; cfg.baseForegroundColor=UIColor.whiteColor;
@@ -419,12 +458,28 @@ static BOOL ZSRestoreZip(NSData *zip) {
     button.configuration=cfg;
     [button addTarget:self action:@selector(signInTapped) forControlEvents:UIControlEventTouchUpInside];
     self.googleButton=button;
+    UIButton *guestButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    UIButtonConfiguration *guestCfg=[UIButtonConfiguration grayButtonConfiguration];
+    guestCfg.title=ZSAccountLoc(@"الدخول كضيف", @"Continue as Guest");
+    guestCfg.image=[UIImage systemImageNamed:@"person.crop.circle"];
+    guestCfg.imagePadding=10; guestCfg.cornerStyle=UIButtonConfigurationCornerStyleLarge;
+    guestCfg.baseBackgroundColor=[ZSTheme cardColor];
+    guestCfg.baseForegroundColor=UIColor.labelColor;
+    guestCfg.titleTextAttributesTransformer=^NSDictionary *(NSDictionary *attrs){
+        NSMutableDictionary *m=[attrs mutableCopy];
+        m[NSFontAttributeName]=[UIFont systemFontOfSize:18 weight:UIFontWeightSemibold]; return m; };
+    guestButton.configuration=guestCfg;
+    guestButton.layer.borderWidth=1;
+    guestButton.layer.borderColor=UIColor.separatorColor.CGColor;
+    guestButton.layer.cornerRadius=16;
+    [guestButton addTarget:self action:@selector(guestTapped) forControlEvents:UIControlEventTouchUpInside];
+    self.guestButton=guestButton;
     self.spinner=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     self.spinner.hidesWhenStopped=YES;
-    UILabel *note=[self label:@"لن يظهر هذا مرة أخرى بعد تسجيل الدخول."
+    UILabel *note=[self label:ZSAccountLoc(@"لن يظهر هذا مرة أخرى بعد اختيار طريقة الدخول.", @"This will not appear again after you choose.")
         size:13 weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
-    UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[disc,title,subtitle,card,button,note]];
-    stack.axis=UILayoutConstraintAxisVertical; stack.spacing=22; stack.alignment=UIStackViewAlignmentFill;
+    UIStackView *stack=[[UIStackView alloc] initWithArrangedSubviews:@[disc,title,subtitle,card,button,guestButton,note]];
+    stack.axis=UILayoutConstraintAxisVertical; stack.spacing=18; stack.alignment=UIStackViewAlignmentFill;
     stack.translatesAutoresizingMaskIntoConstraints=NO; [self.view addSubview:stack];
     [self.view addSubview:self.spinner]; self.spinner.translatesAutoresizingMaskIntoConstraints=NO;
     UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
@@ -434,6 +489,7 @@ static BOOL ZSRestoreZip(NSData *zip) {
         [logo.centerXAnchor constraintEqualToAnchor:disc.centerXAnchor],
         [logo.centerYAnchor constraintEqualToAnchor:disc.centerYAnchor],
         [button.heightAnchor constraintEqualToConstant:56],
+        [guestButton.heightAnchor constraintEqualToConstant:56],
         [stack.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:28],
         [stack.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-28],
         [stack.centerYAnchor constraintEqualToAnchor:safe.centerYAnchor],
@@ -443,8 +499,12 @@ static BOOL ZSRestoreZip(NSData *zip) {
     disc.translatesAutoresizingMaskIntoConstraints=NO;
     [disc.centerXAnchor constraintEqualToAnchor:stack.centerXAnchor].active=YES;
 }
+- (void)guestTapped {
+    ZSSetGuestMode(YES);
+    if (self.completion) self.completion();
+}
 - (void)signInTapped {
-    self.googleButton.enabled=NO; [self.spinner startAnimating];
+    self.googleButton.enabled=NO; self.guestButton.enabled=NO; [self.spinner startAnimating];
     self.auth=[[ZSAccountViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     __weak typeof(self) weak=self;
     self.auth.signInCompletion=^{
@@ -458,11 +518,13 @@ static BOOL ZSRestoreZip(NSData *zip) {
     [self.auth didMoveToParentViewController:self];
     [self.auth signIn];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1*NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        if (!ZSAccountIsSignedIn()) { weak.googleButton.enabled=YES; [weak.spinner stopAnimating]; }
+        if (!ZSAccountIsSignedIn()) { weak.googleButton.enabled=YES; weak.guestButton.enabled=YES; [weak.spinner stopAnimating]; }
     });
 }
 @end
 BOOL ZSAccountIsSignedIn(void) { return ZSKeychainGet(@"refresh").length > 0; }
+BOOL ZSAccountIsGuest(void) { return !ZSAccountIsSignedIn() && ZSGuestMode(); }
+BOOL ZSAccountHasAccess(void) { return ZSAccountIsSignedIn() || ZSGuestMode(); }
 UIViewController *ZSAccountGateController(void (^completion)(void)) {
     ZSAccountGateViewController *gate=[ZSAccountGateViewController new];
     gate.completion=completion;
@@ -473,7 +535,8 @@ UIViewController *ZSAccountGateController(void (^completion)(void)) {
 NSString *ZSAccountSubtitle(void) {
     NSString *email = ZSKeychainGet(@"email");
     if (ZSKeychainGet(@"refresh").length && email.length) return email;
-    return @"تسجيل الدخول بحساب Google";
+    if (ZSGuestMode()) return ZSAccountLoc(@"ضيف · المشاريع على هذا الجهاز فقط", @"Guest · Projects on this device only");
+    return ZSAccountLoc(@"تسجيل الدخول بحساب Google", @"Sign In with Google");
 }
 UIViewController *ZSAccountController(void) {
     return [[ZSAccountViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];

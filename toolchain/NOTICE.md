@@ -1,6 +1,6 @@
-# Toolchain notices — Zenith Studio build 69
+# Toolchain notices — Demo Studio build 69
 
-Zenith Studio's on-device Swift toolchain (ToolchainKit: an in-process
+Demo Studio's on-device Swift toolchain (ToolchainKit: an in-process
 swift-frontend + lld Mach-O linker, iOS device slice only) ships in build 69
 as a **prebuilt binary** (see below); building it from source in GitHub
 Actions from the scripts in this directory remains the backup route. This
@@ -62,7 +62,7 @@ binary that build 69 ships comes from LiveContainerSwift under AGPL-3.0
 (see Prebuilt route above). The full AGPL text is in
 `LICENSE-AGPL-3.0.txt` in this directory, and every vendored file carries an
 AGPL-3.0-or-later header. The CI helper scripts (`ci-*.sh`) and
-`toolchain-ci.yml` are Zenith-authored and likewise AGPL-3.0-or-later.
+`toolchain-ci.yml` are Demo-authored and likewise AGPL-3.0-or-later.
 
 The compiler itself is built from unmodified upstream sources (plus the two
 patches above) at the commits Appwright's release toolchain used:

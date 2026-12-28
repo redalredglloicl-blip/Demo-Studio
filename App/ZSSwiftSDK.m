@@ -139,7 +139,7 @@ static int ZSRunOtc(NSArray<NSString *> *arguments, NSString **output, BOOL link
         dispatch_semaphore_signal(done);
     }];
     worker.stackSize = 64 * 1024 * 1024;
-    worker.name = link ? @"ZenithSwiftLinker" : @"ZenithSwiftFrontend";
+    worker.name = link ? @"DemoSwiftLinker" : @"DemoSwiftFrontend";
     [worker start];
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
     for (NSUInteger i = 0; i < arguments.count; i++) free(argv[i]);
@@ -670,7 +670,7 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
 - (NSString *)sdkRoot {
     NSString *support = NSSearchPathForDirectoriesInDomains(
         NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
-    NSString *root = [support stringByAppendingPathComponent:@"ZenithSwiftSDK"];
+    NSString *root = [support stringByAppendingPathComponent:@"DemoSwiftSDK"];
     [NSFileManager.defaultManager createDirectoryAtPath:root
         withIntermediateDirectories:YES attributes:nil error:nil];
     return root;
@@ -860,7 +860,7 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
         if (self->_backgroundTask != UIBackgroundTaskInvalid) return;
         __weak typeof(self) weak = self;
         self->_backgroundTask = [UIApplication.sharedApplication
-            beginBackgroundTaskWithName:@"ZenithSwiftSDKDownload" expirationHandler:^{
+            beginBackgroundTaskWithName:@"DemoSwiftSDKDownload" expirationHandler:^{
                 // iOS ends background time: the transfer suspends with
                 // the app, state stays persisted, and it resumes on
                 // return. Nothing is cancelled or lost.
