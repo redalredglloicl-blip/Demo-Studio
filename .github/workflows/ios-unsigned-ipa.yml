@@ -31,25 +31,25 @@ jobs:
         set -euo pipefail
         export PATH="$HOME/.cargo/bin:$PATH"
         python3 scripts/fetch_toolchain.py
-    - name: Build unsigned Zenith-Studio.ipa
+    - name: Build unsigned Demo-Studio.ipa
       run: |
         set -euo pipefail
         export PATH="/opt/homebrew/opt/llvm/bin:$HOME/.cargo/bin:$PATH"
-        python3 scripts/build.py --bundle-id com.zenith.studio
-        IPA=$(find build -name "Zenith-Studio-*.ipa" -type f | head -n 1)
+        python3 scripts/build.py --bundle-id com.demo.studio
+        IPA=$(find build -name "Demo-Studio-*.ipa" -type f | head -n 1)
         test -n "$IPA"
-        cp "$IPA" Zenith-Studio.ipa
-        ls -l Zenith-Studio.ipa
+        cp "$IPA" Demo-Studio.ipa
+        ls -l Demo-Studio.ipa
     - name: Verify bundle IDs and no symlinks
       run: |
         set -euo pipefail
-        python3 -c "import zipfile,plistlib,sys; z=zipfile.ZipFile('Zenith-Studio.ipa'); sym=[i.filename for i in z.infolist() if (i.external_attr>>16)&0o170000==0o120000]; print('symlinks:',sym); assert not sym; apps=sorted(set(n.split('/')[1] for n in z.namelist() if n.startswith('Payload/') and n.count('/')>=2 and n.split('/')[1].endswith('.app'))); print('apps:',apps); [print(a, plistlib.loads(z.read(f'Payload/{a}/Info.plist')).get('CFBundleIdentifier')) for a in apps]; exts=sorted(set(n.split('/')[3] for n in z.namelist() if n.startswith('Payload/') and '/PlugIns/' in n and n.count('/')>=4)); print('extensions:',exts); [print(e, plistlib.loads(z.read([n for n in z.namelist() if n.endswith(e+'/Info.plist')][0])).get('CFBundleIdentifier')) for e in exts]"
-        shasum -a 256 Zenith-Studio.ipa; stat -f "%z bytes" Zenith-Studio.ipa
+        python3 -c "import zipfile,plistlib,sys; z=zipfile.ZipFile('Demo-Studio.ipa'); sym=[i.filename for i in z.infolist() if (i.external_attr>>16)&0o170000==0o120000]; print('symlinks:',sym); assert not sym; apps=sorted(set(n.split('/')[1] for n in z.namelist() if n.startswith('Payload/') and n.count('/')>=2 and n.split('/')[1].endswith('.app'))); print('apps:',apps); [print(a, plistlib.loads(z.read(f'Payload/{a}/Info.plist')).get('CFBundleIdentifier')) for a in apps]; exts=sorted(set(n.split('/')[3] for n in z.namelist() if n.startswith('Payload/') and '/PlugIns/' in n and n.count('/')>=4)); print('extensions:',exts); [print(e, plistlib.loads(z.read([n for n in z.namelist() if n.endswith(e+'/Info.plist')][0])).get('CFBundleIdentifier')) for e in exts]"
+        shasum -a 256 Demo-Studio.ipa; stat -f "%z bytes" Demo-Studio.ipa
     - name: Upload IPA artifact
       uses: actions/upload-artifact@v4
       with:
-        name: Zenith-Studio-ipa
-        path: Zenith-Studio.ipa
+        name: Demo-Studio-ipa
+        path: Demo-Studio.ipa
         if-no-files-found: error
         retention-days: 14
         compression-level: 0
@@ -57,9 +57,9 @@ jobs:
     - name: Upload IPA to direct-download host
       id: external_upload
       continue-on-error: true
-      run: bash scripts/upload_ipa.sh Zenith-Studio.ipa
+      run: bash scripts/upload_ipa.sh Demo-Studio.ipa
     - name: Report missing external download link
       if: steps.external_upload.outcome == 'failure'
       run: |
-        echo "::warning::External upload failed; Zenith-Studio.ipa is retained as the Zenith-Studio-ipa artifact of this run"
-        echo "External upload failed. Download **Zenith-Studio-ipa** from this run's artifacts." >> "$GITHUB_STEP_SUMMARY"
+        echo "::warning::External upload failed; Demo-Studio.ipa is retained as the Demo-Studio-ipa artifact of this run"
+        echo "External upload failed. Download **Demo-Studio-ipa** from this run's artifacts." >> "$GITHUB_STEP_SUMMARY"
