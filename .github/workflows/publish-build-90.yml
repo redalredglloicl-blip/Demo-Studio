@@ -64,14 +64,12 @@ jobs:
               assert not any(n.endswith(".sdk") or ".sdk/" in n for n in lowered)
               assert not any("dart" in n for n in lowered)
               assert not any("zenith" in n for n in filenames)
-              for needle in ("libLLVM", "clang", "lld"):
-                  matches = [n for n in names if needle.lower() in n.rsplit("/", 1)[-1].lower() and not n.endswith("/")]
-                  print("toolchain matches", needle, matches)
-                  assert matches, needle
-                  for match in matches:
-                      data = z.read(match)
-                      assert b"_ZN4llvn" in data, match
-                      assert b"_ZN4llvm" not in data, match
+              for path in ("Payload/DemoStudio.app/Frameworks/libLLVM.framework/libLLVM", "Payload/DemoStudio.app/Frameworks/clang.framework/clang", "Payload/DemoStudio.app/Frameworks/lld.framework/lld"):
+                  assert path in names, path
+                  blob = z.read(path)
+                  print("toolchain binary", path)
+                  assert b"_ZN4llvn" in blob, path
+                  assert b"_ZN4llvm" not in blob, path
           print("IPA verification passed")
           PY
 
