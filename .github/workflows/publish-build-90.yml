@@ -1,0 +1,102 @@
+name: Publish verified Demo Studio Build 90 IPA
+
+on:
+  push:
+    branches:
+      - publish/build-90-3191925
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download verified Build 90 IPA artifact
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh run download 52396011092 --repo "$GITHUB_REPOSITORY" --name Demo-Studio-ipa --dir dist
+          test "$(find dist -maxdepth 1 -type f | wc -l)" = "1"
+          test -f dist/Demo-Studio.ipa
+          ls -lh dist/Demo-Studio.ipa
+          stat -c 'IPA bytes: %s' dist/Demo-Studio.ipa
+          sha256sum dist/Demo-Studio.ipa
+
+      - name: Verify IPA contents
+        run: |
+          python3 - <<'PY'
+          import plistlib, stat, zipfile
+          ipa = "dist/Demo-Studio.ipa"
+          with zipfile.ZipFile(ipa) as z:
+              infos = z.infolist()
+              names = [i.filename for i in infos]
+              symlinks = [i.filename for i in infos if stat.S_ISLNK(i.external_attr >> 16)]
+              assert not symlinks, symlinks
+              apps = sorted({n.split("/")[1] for n in names if n.startswith("Payload/") and len(n.split("/")) > 2 and n.split("/")[1].endswith(".app")})
+              assert apps == ["DemoStudio.app"], apps
+              app = "Payload/DemoStudio.app/"
+              info = plistlib.loads(z.read(app + "Info.plist"))
+              print("bundle", info.get("CFBundleIdentifier"), info.get("CFBundleShortVersionString"), info.get("CFBundleVersion"), info.get("CFBundleDisplayName"))
+              assert info.get("CFBundleIdentifier") == "com.demo.studio"
+              assert info.get("CFBundleShortVersionString") == "1.2.5"
+              assert str(info.get("CFBundleVersion")) == "306"
+              assert info.get("CFBundleDisplayName") == "Demo Studio"
+              for appex, bundle in [
+                  ("DemoStudioLiveActivity.appex", "com.demo.studio.activity"),
+                  ("DemoStudioShare.appex", "com.demo.studio.share"),
+              ]:
+                  path = f"{app}PlugIns/{appex}/Info.plist"
+                  assert path in names, path
+                  ext = plistlib.loads(z.read(path))
+                  print("extension", appex, ext.get("CFBundleIdentifier"))
+                  assert ext.get("CFBundleIdentifier") == bundle
+              assert any("ToolchainKit" in n for n in names)
+              assert app + "DemoEditor.dylib" in names
+              lowered = [n.lower() for n in names]
+              filenames = [n.rsplit("/", 1)[-1].lower() for n in names]
+              assert not any("macro" in n for n in lowered)
+              assert not any("libclang_rt" in n for n in lowered)
+              assert not any(n.endswith(".sdk") or ".sdk/" in n for n in lowered)
+              assert not any("dart" in n for n in lowered)
+              assert not any("zenith" in n for n in filenames)
+              for needle in ("libLLVM", "clang", "lld"):
+                  matches = [n for n in names if needle.lower() in n.rsplit("/", 1)[-1].lower() and not n.endswith("/")]
+                  print("toolchain matches", needle, matches)
+                  assert matches, needle
+                  for match in matches:
+                      data = z.read(match)
+                      assert b"_ZN4llvn" in data, match
+                      assert b"_ZN4llvm" not in data, match
+          print("IPA verification passed")
+          PY
+
+      - name: Publish GitHub Release
+        run: |
+          set -euo pipefail
+          if gh release view build-90-3191925 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release build-90-3191925 already exists" >&2
+            exit 1
+          fi
+          size=$(stat -c %s dist/Demo-Studio.ipa)
+          sha=$(sha256sum dist/Demo-Studio.ipa | awk '{print $1}')
+          cat > release-notes.md <<EOF
+          Demo Studio Build 90 verified IPA.
+
+          - Source commit: 31919255ef113a9eaa740359964cce6a34fbe51e
+          - CI run: 52396011092
+          - IPA size: $size bytes
+          - IPA SHA-256: $sha
+          - Bundle: com.demo.studio 1.2.5 (306)
+          - Extensions: com.demo.studio.activity, com.demo.studio.share
+          - Verified: no symlinks, ToolchainKit present, DemoEditor.dylib present, no macro/libclang_rt/.sdk/Dart, no zenith filenames, libLLVM/clang/lld contain _ZN4llvn and not _ZN4llvm.
+          EOF
+          gh release create build-90-3191925 dist/Demo-Studio.ipa \
+            --repo "$GITHUB_REPOSITORY" \
+            --target 31919255ef113a9eaa740359964cce6a34fbe51e \
+            --title "Demo Studio Build 90 (3191925)" \
+            --notes-file release-notes.md \
+            --latest
