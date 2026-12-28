@@ -59,7 +59,7 @@ jobs:
               lowered = [n.lower() for n in names]
               filenames = [n.rsplit("/", 1)[-1].lower() for n in names]
               print("macro plugin paths", [n for n in lowered if "/macro/" in n or n.endswith("swiftuimacros") or "macroplugin" in n])          
-          assert not any("/macro/" in n or n.endswith("swiftuimacros") or "macroplugin" in n for n in lowered)
+                assert not any("/macro/" in n or n.endswith("swiftuimacros") or "macroplugin" in n for n in lowered)
               assert not any("libclang_rt" in n for n in lowered)
               assert not any(n.endswith(".sdk") or ".sdk/" in n for n in lowered)
               assert not any("dart" in n for n in lowered)
