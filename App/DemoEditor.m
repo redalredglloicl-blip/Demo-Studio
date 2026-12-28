@@ -3999,7 +3999,7 @@ static UIImage *DemoEditorIconImage(void) {
 	static UIImage *image = nil;
 	static dispatch_once_t onceToken;
 	dispatch_once(&onceToken, ^{
-		NSData *data = [[NSData alloc] initWithBase64EncodedString:DemoEditorFishBase64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+		NSData *data = [[NSData alloc] initWithBase64EncodedString:DemoEditorIconBase64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
 		if (data != nil) {
 			image = [[UIImage imageWithData:data] retain];
 			[data release];

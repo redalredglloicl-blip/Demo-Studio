@@ -98,6 +98,14 @@ build_py = (ROOT / 'scripts/build.py').read_text(encoding='utf-8')
 version_match = re.search(r"'CFBundleShortVersionString':\s*'([^']+)'",
                           build_py)
 build_match = re.search(r"'CFBundleVersion':\s*'([^']+)'", build_py)
+google_client_match = re.search(
+    r"GOOGLE_OAUTH_CLIENT_ID\s*=\s*'([^']+)'", build_py)
+google_reversed_match = re.search(
+    r"GOOGLE_OAUTH_REVERSED_ID\s*=\s*'([^']+)'", build_py)
+if not google_client_match or not google_reversed_match:
+    die('could not parse Google OAuth client from scripts/build.py')
+GOOGLE_CLIENT_ID = google_client_match.group(1)
+GOOGLE_REVERSED_ID = google_reversed_match.group(1)
 if not version_match or not build_match:
     die('could not parse version/build from scripts/build.py')
 VERSION = version_match.group(1)
@@ -116,8 +124,14 @@ if args.staging.exists():
     shutil.rmtree(args.staging)
 PROJECT.mkdir(parents=True)
 
-# --- Host sources: exactly what build.py compiles. ---
-host_sources = sorted(set(re.findall(r"'(App/[^']+\.m)'", build_py)))
+# --- Host sources: exactly what build.py compiles into the host. ---
+# App/DemoEditor.m is compiled by build.py as a separate injected
+# dylib, never linked into the host: excluding it here stops the
+# self-build from compiling the MRC editor (with its constructor
+# and clock interpose) into Demo Studio itself. The ready-made
+# DemoEditor.dylib still ships via the payload resources below.
+host_sources = sorted(set(re.findall(r"'(App/[^']+\.m)'", build_py))
+                      - {'App/DemoEditor.m'})
 if len(host_sources) < 40:
     die('parsed only %d host sources from build.py; refusing to guess'
         % len(host_sources))
@@ -380,8 +394,9 @@ config = {
         }],
         'CFBundleURLTypes': [{
             'CFBundleURLName': 'Demo Studio Incoming',
-            'CFBundleURLSchemes': ['demostudio'],
+            'CFBundleURLSchemes': ['demostudio', GOOGLE_REVERSED_ID],
         }],
+        'ZSGoogleOAuthClientID': GOOGLE_CLIENT_ID,
         'UIApplicationSceneManifest': {
             'UIApplicationSupportsMultipleScenes': False,
             'UISceneConfigurations': {

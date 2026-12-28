@@ -28,12 +28,12 @@
 @end
 @implementation ShareViewController
 - (void)viewDidLoad{
- [super viewDidLoad];self.view.backgroundColor=UIColor.systemGroupedBackgroundColor;self.title=@"Save Dylix";
+ [super viewDidLoad];self.view.backgroundColor=UIColor.systemGroupedBackgroundColor;self.title=@"Save to Demo Studio";
  UIStackView *stack=[UIStackView new];stack.axis=UILayoutConstraintAxisVertical;stack.alignment=UIStackViewAlignmentCenter;stack.spacing=18;stack.translatesAutoresizingMaskIntoConstraints=NO;
  UIImageView *image=[[UIImageView alloc]initWithImage:[UIImage systemImageNamed:@"tray.and.arrow.down"]];self.receiveIcon=image;image.hidden=YES;image.tintColor=UIColor.secondaryLabelColor;[stack addArrangedSubview:image];
  self.spinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];[self.spinner startAnimating];[stack addArrangedSubview:self.spinner];
  self.status=[UILabel new];self.status.text=@"استلام الملفات...";self.status.hidden=YES;self.status.numberOfLines=0;self.status.textAlignment=NSTextAlignmentCenter;self.status.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];[stack addArrangedSubview:self.status];
- self.openButton=[UIButton buttonWithType:UIButtonTypeSystem];UIButtonConfiguration *openConfig=UIButtonConfiguration.filledButtonConfiguration;openConfig.title=@"Open Dylix";openConfig.image=[UIImage systemImageNamed:@"arrow.up.forward.app"];openConfig.imagePadding=8;self.openButton.configuration=openConfig;[self.openButton addTarget:self action:@selector(openHost) forControlEvents:UIControlEventTouchUpInside];self.openButton.hidden=YES;[stack addArrangedSubview:self.openButton];
+ self.openButton=[UIButton buttonWithType:UIButtonTypeSystem];UIButtonConfiguration *openConfig=UIButtonConfiguration.filledButtonConfiguration;openConfig.title=@"Open Demo Studio";openConfig.image=[UIImage systemImageNamed:@"arrow.up.forward.app"];openConfig.imagePadding=8;self.openButton.configuration=openConfig;[self.openButton addTarget:self action:@selector(openHost) forControlEvents:UIControlEventTouchUpInside];self.openButton.hidden=YES;[stack addArrangedSubview:self.openButton];
  self.exportButton=[UIButton buttonWithType:UIButtonTypeSystem];UIButtonConfiguration *config=UIButtonConfiguration.filledButtonConfiguration;config.title=@"إنقاذ الموقع";config.image=[UIImage systemImageNamed:@"folder"];config.imagePadding=8;config.cornerStyle=UIButtonConfigurationCornerStyleMedium;self.exportButton.configuration=config;[self.exportButton addTarget:self action:@selector(exportFiles) forControlEvents:UIControlEventTouchUpInside];self.exportButton.hidden=YES;[stack addArrangedSubview:self.exportButton];
  self.done=[UIButton buttonWithType:UIButtonTypeSystem];[self.done setTitle:@"تم" forState:UIControlStateNormal];[self.done addTarget:self action:@selector(doneShare) forControlEvents:UIControlEventTouchUpInside];self.done.hidden=YES;[stack addArrangedSubview:self.done];UIButton *diagnostic=[UIButton buttonWithType:UIButtonTypeSystem];self.diagnostic=diagnostic;diagnostic.hidden=YES;[diagnostic setTitle:[NSString stringWithFormat:@"تلقي التشخيص%@",NSBundle.mainBundle.infoDictionary[@"CFBundleVersion"]?:@""] forState:UIControlStateNormal];diagnostic.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];[diagnostic addTarget:self action:@selector(showDiagnostics) forControlEvents:UIControlEventTouchUpInside];[stack addArrangedSubview:diagnostic];
  [self.view addSubview:stack];[NSLayoutConstraint activateConstraints:@[[stack.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],[stack.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:28],[stack.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-28]]];[self receive];
@@ -49,7 +49,7 @@
   self.launcher.updated=^(NSDictionary *snapshot){typeof(self) strong=weak;if(!strong||strong.finishing)return;NSUInteger generation=++strong.presentationGeneration;NSString *state=snapshot[@"state"];BOOL opening=[state isEqual:@"opening"];strong.openButton.enabled=!opening;strong.done.enabled=!opening;if([state isEqual:@"opened"]){[strong doneShare];return;}if(opening){strong.status.hidden=YES;strong.receiveIcon.hidden=YES;strong.diagnostic.hidden=YES;strong.openButton.hidden=YES;strong.done.hidden=YES;[strong.spinner startAnimating];return;}
    // Some systems return NO even while the main app is being opened. Avoid
    // flashing an error during that transition; keep files queued either way.
-   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{typeof(self) current=weak;if(!current||current.finishing||current.presentationGeneration!=generation||![current.launcher.snapshot[@"state"] isEqual:@"failed"])return;[current showRecovery];current.openButton.hidden=NO;current.done.hidden=NO;current.status.text=@"الملف المستلم. إذا لم تُدخل شركة Dylix بعد، أنقر أو تدخل فيما بعد من الحاسوب المكتبي.";});
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,1500*NSEC_PER_MSEC),dispatch_get_main_queue(),^{typeof(self) current=weak;if(!current||current.finishing||current.presentationGeneration!=generation||![current.launcher.snapshot[@"state"] isEqual:@"failed"])return;[current showRecovery];current.openButton.hidden=NO;current.done.hidden=NO;current.status.text=@"الملف المستلم. إذا لم تُدخل شركة Demo Studio بعد، أنقر أو تدخل فيما بعد من الحاسوب المكتبي.";});
   };
  }
  [self.launcher openIncomingJob:self.readyJob];
@@ -60,10 +60,10 @@
  UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc]initForExportingURLs:self.exportURLs asCopy:YES];picker.delegate=self;picker.shouldShowFileExtensions=YES;picker.modalPresentationStyle=UIModalPresentationFormSheet;
  [self presentViewController:picker animated:YES completion:nil];
 }
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller{self.status.text=@"لم ينقذ بعد الملف لا يزال هنا. \n \n يرجى الاختيار؛ ثم فتح Dylix.";}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller{self.status.text=@"لم ينقذ بعد الملف لا يزال هنا. \n \n يرجى الاختيار؛ ثم فتح Demo Studio.";}
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls{
  if(!urls.count)return;
- [self showRecovery];self.status.text=@"الملفوف\n\nإذا انقذت على \"لي\"iPhone → Dylixسيتم تحديد التطبيق تلقائياً عند فتحه. \n\nعند الادخار إلى موقع آخر، اختيار استيراد أو استخدام في الملفDylixمفتوح.";self.exportButton.hidden=YES;[self.done setTitle:@"تم" forState:UIControlStateNormal];
+ [self showRecovery];self.status.text=@"الملفوف\n\nإذا انقذت على \"لي\"iPhone → Demo Studioسيتم تحديد التطبيق تلقائياً عند فتحه. \n\nعند الادخار إلى موقع آخر، اختيار استيراد أو استخدام في الملفDemo Studioمفتوح.";self.exportButton.hidden=YES;[self.done setTitle:@"تم" forState:UIControlStateNormal];
 }
 - (void)receive{
  self.receivePhase=@"loadingProviders";
@@ -98,7 +98,7 @@
   if(e){self.receivePhase=@"receiveFailed";self.failure=e;[NSFileManager.defaultManager removeItemAtURL:staging error:nil];[self showRecovery];self.status.text=e.localizedDescription;self.done.hidden=NO;return;}
   self.receivePhase=direct?@"readyInSharedContainer":@"awaitingManualExport";
   if(direct){[self.spinner startAnimating];self.readyJob=job;if(self.appeared)[self openHost];return;}
-  else{[self showRecovery];self.exportURLs=exports;self.status.text=[NSString stringWithFormat:@"جاهز%luFile\n\nاختر \"أنا\"iPhone → Dylix&quot; Save, open App Auto-Recognition. \n\nوينطبق ذلك على تركيب الشهادات العادية دون تقاسم الامتيازات الجماعية.",(unsigned long)self.files];self.exportButton.hidden=NO;[self.done setTitle:@"الاستلام" forState:UIControlStateNormal];}
+  else{[self showRecovery];self.exportURLs=exports;self.status.text=[NSString stringWithFormat:@"جاهز%luFile\n\nاختر \"أنا\"iPhone → Demo Studio&quot; Save, open App Auto-Recognition. \n\nوينطبق ذلك على تركيب الشهادات العادية دون تقاسم الامتيازات الجماعية.",(unsigned long)self.files];self.exportButton.hidden=NO;[self.done setTitle:@"الاستلام" forState:UIControlStateNormal];}
   self.done.hidden=NO;
  });
 }

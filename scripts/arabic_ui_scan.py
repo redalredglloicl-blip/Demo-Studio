@@ -45,7 +45,7 @@ def likely_ui_file(path):
         path.startswith("App/")
         or path.startswith("Resources/Editor/")
         or path.startswith("Resources/RemoteWeb/")
-        or path.startswith("LiveActivityExtension/")
+        or path.startswith("LiveActivity/")
         or path.startswith("Resources/IPATemplates/")
     )
 
