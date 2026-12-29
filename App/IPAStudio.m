@@ -7,6 +7,7 @@
 #import "Studio.h"
 #import "StudioLanguage.h"
 #import "ZSSwiftSDK.h"
+#import "LuauGame.h"
 #import "Build/ZSBuildBackground.h"
 #import <PhotosUI/PhotosUI.h>
 #import <AuthenticationServices/AuthenticationServices.h>
@@ -3603,6 +3604,14 @@ files[@"Sources/DemoApp.swift"]=@"import SwiftUI\n\n@main\nstruct DemoApp: App {
 files[@"README.md"]=@"# Swift — Demo Studio\n\nمشروع Swift وSwiftUI حقيقي يُجمَّع داخل Demo Studio.\n\n- نقطة الدخول: `Sources/DemoApp.swift` مع `@main`.\n- الحالة: `@StateObject` مع `ObservableObject`.\n- غير مدعوم في الوقت الحالي: `@State` و`@Observable` و`#Preview` و`@Model` (تحتاج إضافات مترجم غير مضمّنة).\n- يلزم تنزيل iOS SDK من الإعدادات ← البناء ← Swift SDK بحساب Apple الخاص بك قبل أول بناء.\n";
 }
 else if([type isEqualToString:@"javascript"]){files[@"Sources/Models/Greeting.js"]=@"function greetingText() { return \"Demo Studio\"; }\n";files[@"Sources/main.js"]=@"// JavaScriptCore app. See LANGUAGES.md for the native Demo bridge.\nDemo.setTitle(\"Demo\");\nvar count = 0;\nvar countLabel = Demo.label(greetingText());\nDemo.button(\"زيادة العدد\", function () { count += 1; Demo.setLabel(countLabel, \"العدد: \" + count); });\n";}
+else if([type isEqualToString:@"luau"]){
+files[@"main.luau"] = @"-- لعبة Luau في Demo Studio\nlocal Player = require(\"Game.Player\")\nGame.sky(\"#7db8e8\")\nGame.ground(120, 120, \"#4c9a4c\")\nGame.camera(0, 7, 16, 0, 1, 0)\nfor i = -4, 4 do\n    Game.box(i * 4, 1, -8, 2, 2, 2, i % 2 == 0 and \"#e8a33d\" or \"#3d7de8\")\n    Game.sphere(i * 4 + 2, 0.7, -14, 0.7, \"#e83d5a\")\nend\nlocal coins = {}\nfor i = 1, 6 do coins[i] = Game.sphere(-10 + i * 3, 1, -3, 0.45, \"#ffd23d\") end\nlocal player = Player.new()\nlocal score = 0\nGame.label(\"العملات: 0\")\nGame.button(\"اقفز\", function() player:jump() end)\nlocal t = 0\nGame.onUpdate(function(dt)\n    t += dt\n    local jx, jy = Game.joystick()\n    player:update(dt, jx, jy)\n    for i, coin in ipairs(coins) do\n        if coin then\n            local cx, cy, cz = coin:getPosition()\n            coin:setPosition(cx, 1 + math.sin(t * 3 + i) * 0.25, cz)\n            local px, py, pz = player.node:getPosition()\n            if math.abs(px - cx) < 1 and math.abs(pz - cz) < 1 then\n                coin:destroy(); coins[i] = nil; score += 1\n                Game.label(\"العملات: \" .. score)\n                print(\"عملة!\", score)\n            end\n        end\n    end\nend)\nprint(\"بدأت اللعبة\")\n";
+files[@"Game/Player.luau"] = @"local Player = {}\nPlayer.__index = Player\nfunction Player.new()\n    local self = setmetatable({}, Player)\n    self.node = Game.box(0, 1, 4, 1.2, 2, 1.2, \"#22c55e\")\n    self.vy = 0\n    return self\nend\nfunction Player:jump()\n    local x, y, z = self.node:getPosition()\n    if y <= 1.05 then self.vy = 7 end\nend\nfunction Player:update(dt, jx, jy)\n    local x, y, z = self.node:getPosition()\n    x += jx * dt * 8\n    z += jy * dt * 8\n    self.vy -= dt * 18\n    y += self.vy * dt\n    if y < 1 then y = 1; self.vy = 0 end\n    self.node:setPosition(x, y, z)\nend\nreturn Player\n";
+files[@"Models/README.txt"] = @"ضع المجسمات هنا (.obj أو .usdz) واستدعها بـ Game.model(\"Models/name.obj\", x, y, z)\n";
+files[@"Textures/README.txt"] = @"ضع الخامات هنا.\n";
+files[@"Sounds/README.txt"] = @"ضع الأصوات هنا.\n";
+files[@"README.md"] = @"# Luau — Demo Studio\n\n- `main.luau` بداية اللعبة، و`Game/*.luau` وحدات تستدعى بـ require.\n- المعاينة الحية من زر «معاينة اللعبة» داخل المشروع.\n- واجهة Game: box/sphere/ground/model/camera/sky/label/button/joystick/onUpdate/onTouch.\n";
+}
 return files;}
 
 
@@ -3648,9 +3657,10 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
     NSDictionary *config = IPAReadConfig(projectPath);
     NSString *projectType = IPAConfigString(config, @"projectType", @"objc");
     if ([projectType isEqual:@"dart"]) { *errorMessage = @"هذه اللغة البرمجية غير مدعومة بشكل كامل في الوقت الحالي."; return NO; }
-    if (![@[@"objc", @"objcxx", @"c", @"cpp", @"javascript", @"swift"] containsObject:projectType]) { *errorMessage = [NSString stringWithFormat:@"نوع مشروع IPA غير معروف: %@.", projectType]; return NO; }
+    if (![@[@"objc", @"objcxx", @"c", @"cpp", @"javascript", @"swift", @"luau"] containsObject:projectType]) { *errorMessage = [NSString stringWithFormat:@"نوع مشروع IPA غير معروف: %@.", projectType]; return NO; }
     BOOL isSwiftProject = [projectType isEqual:@"swift"];
     BOOL usesJavaScriptCoreHost = [projectType isEqual:@"javascript"];
+    BOOL usesLuauHost = [projectType isEqual:@"luau"];
     BOOL keyboardEnabled = IPAHasKeyboardSources(projectPath);
     NSString *displayName = IPAConfigString(config, @"displayName", projectPath.lastPathComponent);
     NSString *bundleID = IPAConfigString(config, @"bundleID", @"");
@@ -3723,7 +3733,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         NSString *extension = full.pathExtension.lowercaseString;
         if (![extensions containsObject:extension]) continue;
         if (IPAIsNativeSourceExtension(extension)) {
-            if (usesJavaScriptCoreHost || isSwiftProject) {
+            if (usesJavaScriptCoreHost || isSwiftProject || usesLuauHost) {
                 NSString *contents = [NSString stringWithContentsOfFile:full encoding:NSUTF8StringEncoding error:nil] ?: @"";
                 NSRegularExpression *mainPattern = [NSRegularExpression regularExpressionWithPattern:@"(?m)^\\s*(?:int|void)\\s+main\\s*\\(" options:0 error:nil];
                 if ([mainPattern firstMatchInString:contents options:0 range:NSMakeRange(0, contents.length)]) {
@@ -3761,7 +3771,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         }
         [languageSources sortUsingSelector:@selector(compare:)];
     }
-    if (!usesJavaScriptCoreHost && !isSwiftProject) {
+    if (!usesJavaScriptCoreHost && !isSwiftProject && !usesLuauHost) {
         // Importing a complete project into a newly-created template project
         // leaves the template entry point and delegates beside the imported
         // ones. Duplicate main/AppDelegate/SceneDelegate symbols can make the
@@ -3797,7 +3807,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
             log(@"تم استبعاد ملفات قالب البداية لأن المشروع المستورد يحتوي نقطة دخول main خاصة به.");
         }
     }
-    if (!usesJavaScriptCoreHost && !isSwiftProject && !sources.count) { *errorMessage = @"لا توجد ملفات مصدر (.m أو .mm أو .c أو .cpp) في المشروع."; return NO; }
+    if (!usesJavaScriptCoreHost && !isSwiftProject && !usesLuauHost && !sources.count) { *errorMessage = @"لا توجد ملفات مصدر (.m أو .mm أو .c أو .cpp) في المشروع."; return NO; }
     if (isSwiftProject && !languageSources.count) { *errorMessage = @"لا توجد ملفات .swift في مشروع Swift."; return NO; }
     // Mixed host Swift (build 79): .swift files inside a native
     // (Objective-C/C/C++) project compile whole-module with
@@ -3976,9 +3986,28 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         NSString *generatedEntry = [buildDir stringByAppendingPathComponent:@"main.js"];
         if (![javascript writeToFile:generatedEntry atomically:YES encoding:NSUTF8StringEncoding error:&hostError]) { *errorMessage = [NSString stringWithFormat:@"تعذر كتابة JavaScript الناتج: %@", hostError.localizedDescription ?: @"خطأ غير معروف"]; return NO; }
     }
+
+    if (usesLuauHost) {
+        NSString *entry = [projectPath stringByAppendingPathComponent:@"main.luau"];
+        if (![fm fileExistsAtPath:entry]) { *errorMessage = @"لا يوجد main.luau في جذر المشروع."; return NO; }
+        NSString *hostTemplate = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"IPATemplates/LuauHost.mm"];
+        NSError *hostError = nil;
+        NSString *hostSource = [NSString stringWithContentsOfFile:hostTemplate encoding:NSUTF8StringEncoding error:&hostError];
+        if (!hostSource) { *errorMessage = @"تعذر تحميل مضيف Luau."; return NO; }
+        NSString *hostPath = [buildDir stringByAppendingPathComponent:@"LuauHost.mm"];
+        if (![[@"#define LUAU_STANDALONE_MAIN 1\n" stringByAppendingString:hostSource] writeToFile:hostPath atomically:YES encoding:NSUTF8StringEncoding error:&hostError]) { *errorMessage = hostError.localizedDescription; return NO; }
+        [sources addObject:hostPath];
+        NSString *runtimeRoot = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"LuauRuntime"];
+        for (NSString *part in @[@"VM", @"Compiler", @"Ast", @"Common", @"Bytecode"]) {
+            NSString *srcDir = [[runtimeRoot stringByAppendingPathComponent:part] stringByAppendingPathComponent:@"src"];
+            for (NSString *file in [fm contentsOfDirectoryAtPath:srcDir error:nil] ?: @[])
+                if ([file.pathExtension isEqual:@"cpp"]) [sources addObject:[srcDir stringByAppendingPathComponent:file]];
+        }
+        log([NSString stringWithFormat:@"بناء Luau: مضيف اللعبة + محرك Luau (%lu ملف مصدر) + سكربتات المشروع.", (unsigned long)sources.count]);
+    }
     BOOL sceneAware = NO;
     NSString *sceneDelegateClass = swiftUIApp ? nil
-        : IPADetectSceneDelegateClass(projectPath, sources, &sceneAware);
+        : (usesLuauHost ? @"LuauSceneDelegate" : IPADetectSceneDelegateClass(projectPath, sources, &sceneAware));
     if (!swiftUIApp && !sceneDelegateClass.length) {
         sceneDelegateClass = @"DemoSceneDelegate";
         for (NSString *source in sources) {
@@ -4145,6 +4174,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
         if (cpp) [arguments addObject:@"-fexceptions"];
         // IPAProject.json defines/includePaths/compilerFlags last, so
         // e.g. -fno-objc-arc wins over the default above.
+        if (usesLuauHost) { NSString *runtimeRoot = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"LuauRuntime"]; for (NSString *part in @[@"VM", @"Compiler", @"Ast", @"Common", @"Bytecode"]) [arguments addObjectsFromArray:@[@"-I", [[runtimeRoot stringByAppendingPathComponent:part] stringByAppendingPathComponent:@"include"]]]; }
         [arguments addObjectsFromArray:hostCompileArguments];
         [arguments addObjectsFromArray:@[@"-o", object, source]];
         log([NSString stringWithFormat:@"تجميع %lu/%lu: %@", (unsigned long)(index + 1), (unsigned long)sources.count, source.lastPathComponent]); if (progress) progress([NSString stringWithFormat:@"تجميع %lu/%lu: %@", (unsigned long)(index + 1), (unsigned long)sources.count, source.lastPathComponent], 0.15 + 0.65 * (totalSourceWeight > 0 ? completedSourceWeight / totalSourceWeight : 0));
@@ -4327,6 +4357,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
     // "library not found for -lc++").
     if (!isSwiftProject) [linkArguments addObject:@"-lc++"];
     if (usesJavaScriptCoreHost) [linkArguments addObjectsFromArray:@[@"-framework", @"JavaScriptCore"]];
+    if (usesLuauHost) [linkArguments addObjectsFromArray:@[@"-framework", @"SceneKit", @"-framework", @"ModelIO"]];
     if (isSwiftProject || hasHostSwift) {
         // Selected Swift runtime libraries from the downloaded SDK;
         // at run time they resolve from /usr/lib/swift on the device.
@@ -4591,6 +4622,149 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
     [alert addAction:[UIAlertAction actionWithTitle:@"حسناً" style:UIAlertActionStyleDefault handler:nil]];
     [presenter presentViewController:alert animated:YES completion:nil];
 }
+
+@interface IPALuauPreviewViewController : UIViewController <UITextViewDelegate>
+@property (nonatomic, copy) NSString *projectPath;
+@end
+@implementation IPALuauPreviewViewController {
+    LuauGameViewController *_game; UITextView *_code; UITextView *_console;
+    UILabel *_fps; BOOL _fullscreen; BOOL _landscape; UISegmentedControl *_orientation; NSLayoutConstraint *_gameHeight; NSTimer *_reloadTimer; NSTimer *_fpsTimer;
+}
+- (UIButton *)barButton:(NSString *)title color:(UIColor *)color action:(SEL)action {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    [b setTitle:title forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+    b.backgroundColor = color; [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    b.layer.cornerRadius = 12; [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    b.translatesAutoresizingMaskIntoConstraints = NO;
+    [b.heightAnchor constraintEqualToConstant:40].active = YES;
+    return b;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"معاينة اللعبة";
+    self.view.backgroundColor = ZSTheme.backgroundColor;
+    _game = [LuauGameViewController new];
+    _game.projectPath = self.projectPath;
+    __weak typeof(self) weakSelf = self;
+    _game.logHandler = ^(NSString *line) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return;
+            strongSelf->_console.text = [strongSelf->_console.text stringByAppendingFormat:@"%@\n", line];
+            [strongSelf->_console scrollRangeToVisible:NSMakeRange(strongSelf->_console.text.length, 0)];
+        });
+    };
+    [self addChildViewController:_game];
+    _game.view.translatesAutoresizingMaskIntoConstraints = NO;
+    _game.view.layer.cornerRadius = 16; _game.view.clipsToBounds = YES;
+    [self.view addSubview:_game.view];
+    [_game didMoveToParentViewController:self];
+    UIStackView *bar = [[UIStackView alloc] initWithArrangedSubviews:@[
+        [self barButton:@"تشغيل" color:UIColor.systemGreenColor action:@selector(play)],
+        [self barButton:@"إيقاف" color:UIColor.systemOrangeColor action:@selector(pause)],
+        [self barButton:@"إعادة" color:UIColor.systemBlueColor action:@selector(restart)],
+        [self barButton:@"ملء الشاشة" color:UIColor.systemPurpleColor action:@selector(fullscreen)]]];
+    _landscape = [NSUserDefaults.standardUserDefaults boolForKey:[@"LuauPreviewLandscape:" stringByAppendingString:self.projectPath ?: @""]];
+    _orientation = [[UISegmentedControl alloc] initWithItems:@[@"طولي", @"عرضي"]];
+    _orientation.selectedSegmentIndex = _landscape ? 1 : 0;
+    _orientation.selectedSegmentTintColor = UIColor.systemTealColor;
+    [_orientation setTitleTextAttributes:@{NSForegroundColorAttributeName: UIColor.whiteColor} forState:UIControlStateSelected];
+    [_orientation addTarget:self action:@selector(orientationChanged) forControlEvents:UIControlEventValueChanged];
+    _orientation.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_orientation];
+    bar.axis = UILayoutConstraintAxisHorizontal; bar.spacing = 8; bar.distribution = UIStackViewDistributionFillEqually;
+    bar.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:bar];
+    _fps = [UILabel new]; _fps.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightBold];
+    _fps.textColor = UIColor.systemGreenColor; _fps.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_fps];
+    _code = [UITextView new];
+    _code.delegate = self;
+    _code.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
+    _code.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+    _code.autocorrectionType = UITextAutocorrectionTypeNo; _code.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    _code.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    _code.layer.cornerRadius = 12;
+    _code.text = [NSString stringWithContentsOfFile:[self.projectPath stringByAppendingPathComponent:@"main.luau"] encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    _code.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_code];
+    _console = [UITextView new];
+    _console.editable = NO;
+    _console.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
+    _console.backgroundColor = UIColor.blackColor; _console.textColor = UIColor.systemGreenColor;
+    _console.layer.cornerRadius = 12; _console.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:_console];
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    _gameHeight = [_game.view.heightAnchor constraintEqualToAnchor:safe.heightAnchor multiplier:_landscape ? 0.30 : 0.46];
+    [NSLayoutConstraint activateConstraints:@[
+        [_game.view.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
+        [_game.view.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:10],
+        [_game.view.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-10],
+        _gameHeight,
+        [bar.topAnchor constraintEqualToAnchor:_game.view.bottomAnchor constant:8],
+        [bar.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:10],
+        [_fps.leadingAnchor constraintEqualToAnchor:bar.trailingAnchor constant:10],
+        [_fps.centerYAnchor constraintEqualToAnchor:bar.centerYAnchor],
+        [_fps.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-10],
+        [_orientation.topAnchor constraintEqualToAnchor:bar.bottomAnchor constant:8],
+        [_orientation.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:10],
+        [_orientation.widthAnchor constraintEqualToConstant:180],
+        [_code.topAnchor constraintEqualToAnchor:_orientation.bottomAnchor constant:8],
+        [_code.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:10],
+        [_code.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-10],
+        [_console.topAnchor constraintEqualToAnchor:_code.bottomAnchor constant:8],
+        [_console.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:10],
+        [_console.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-10],
+        [_console.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
+        [_console.heightAnchor constraintEqualToConstant:74]]];
+    _fpsTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(__unused NSTimer *t) {
+        __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return;
+        strongSelf->_fps.text = [NSString stringWithFormat:@"%.0f FPS", strongSelf->_game.currentFPS];
+    }];
+}
+- (void)dealloc { [_fpsTimer invalidate]; [_reloadTimer invalidate]; }
+- (void)play { [_game setPaused:NO]; }
+- (void)pause { [_game setPaused:YES]; }
+- (void)restart { _console.text = @""; [_game reloadGame]; [_game setPaused:NO]; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return _landscape ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskPortrait;
+}
+- (void)applyOrientation {
+    _gameHeight.active = NO;
+    CGFloat ratio = _fullscreen ? 0.86 : (_landscape ? 0.30 : 0.46);
+    _gameHeight = [_game.view.heightAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.heightAnchor multiplier:ratio];
+    _gameHeight.active = YES;
+    if (@available(iOS 16.0, *)) {
+        UIWindowScene *scene = self.view.window.windowScene;
+        if (scene) {
+            UIWindowSceneGeometryPreferencesIOS *prefs = [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:_landscape ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskPortrait];
+            [scene requestGeometryUpdateWithPreferences:prefs errorHandler:nil];
+        }
+    }
+    [self setNeedsUpdateOfSupportedInterfaceOrientations];
+    [UIView animateWithDuration:0.25 animations:^{ [self.view layoutIfNeeded]; }];
+}
+- (void)orientationChanged {
+    _landscape = _orientation.selectedSegmentIndex == 1;
+    [NSUserDefaults.standardUserDefaults setBool:_landscape forKey:[@"LuauPreviewLandscape:" stringByAppendingString:self.projectPath ?: @""]];
+    [self applyOrientation];
+}
+- (void)fullscreen {
+    _fullscreen = !_fullscreen;
+    _code.hidden = _fullscreen; _console.hidden = _fullscreen; _orientation.hidden = _fullscreen;
+    [self applyOrientation];
+}
+- (void)textViewDidChange:(UITextView *)textView {
+    [_reloadTimer invalidate];
+    __weak typeof(self) weakSelf = self;
+    _reloadTimer = [NSTimer scheduledTimerWithTimeInterval:0.8 repeats:NO block:^(__unused NSTimer *t) {
+        __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return;
+        NSString *path = [strongSelf.projectPath stringByAppendingPathComponent:@"main.luau"];
+        [strongSelf->_code.text writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [strongSelf restart];
+    }];
+}
+@end
 @interface IPAFileEditorViewController : UIViewController
 @property (nonatomic, copy) NSString *filePath;
 @end
@@ -5230,7 +5404,7 @@ static NSDictionary *IPAPendingMove;
     }];
 }
 - (void)addFile {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"ملف جديد" message:@"المصادر: .m/.mm/.c/.cpp/.swift/.js/.mjs؛ والموارد: .json/.html/.css/.txt والصور داخل Resources/." preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"ملف جديد" message:@"المصادر: .m/.mm/.c/.cpp/.swift/.js/.mjs/.luau؛ والموارد: .json/.html/.css/.txt والصور داخل Resources/." preferredStyle:UIAlertControllerStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) { field.placeholder = @"اسم الملف"; field.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight; }];
     __weak typeof(self) weakSelf = self;
     [alert addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];
@@ -5393,6 +5567,8 @@ static NSDictionary *IPAPendingMove;
     };
       [self addSectionHeader:@"الأيقونة والملفات" stack:stack]; _iconPreview = [UIImageView new]; _iconPreview.contentMode = UIViewContentModeScaleAspectFill; _iconPreview.clipsToBounds = YES; _iconPreview.layer.cornerRadius = 22; _iconPreview.layer.cornerCurve = kCACornerCurveContinuous; _iconPreview.layer.borderWidth = 0.5; _iconPreview.layer.borderColor = UIColor.separatorColor.CGColor; [_iconPreview.heightAnchor constraintEqualToConstant:96].active = YES; [_iconPreview.widthAnchor constraintEqualToConstant:96].active = YES; UIView *iconWrap = [UIView new]; _iconPreview.translatesAutoresizingMaskIntoConstraints = NO; [iconWrap addSubview:_iconPreview]; [NSLayoutConstraint activateConstraints:@[[_iconPreview.centerXAnchor constraintEqualToAnchor:iconWrap.centerXAnchor],[_iconPreview.topAnchor constraintEqualToAnchor:iconWrap.topAnchor],[_iconPreview.bottomAnchor constraintEqualToAnchor:iconWrap.bottomAnchor]]]; [stack addArrangedSubview:iconWrap]; [self refreshIconPreview];
     [self buttonWithTitle:@"ملفات المشروع" action:@selector(openFiles) stack:stack];
+    if ([IPAConfigString(IPAReadConfig(self.projectPath), @"projectType", @"") isEqual:@"luau"])
+        [self buttonWithTitle:@"معاينة اللعبة" action:@selector(openLuauPreview) stack:stack];
     [self buttonWithTitle:@"اختيار أيقونة من الاستوديو أو الملفات" action:@selector(chooseIconSource) stack:stack];
     [self addSectionHeader:@"البناء والمشاركة" stack:stack]; _buildButton = [self buttonWithTitle:@"بناء IPA" action:@selector(buildIPA) stack:stack]; _buildButton.backgroundColor=ZSTheme.accentColor; _buildButton.layer.borderColor=ZSTheme.accentColor.CGColor; [_buildButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; [_buildButton setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateDisabled];
     _buildProgress = [ZSBuildProgressView new]; _buildProgress.hidden = YES; [stack addArrangedSubview:_buildProgress];
@@ -5466,6 +5642,7 @@ static NSDictionary *IPAPendingMove;
     };
     return YES;
 }
+- (void)openLuauPreview { IPALuauPreviewViewController *preview = [IPALuauPreviewViewController new]; preview.projectPath = self.projectPath; [self.navigationController pushViewController:preview animated:YES]; }
 - (void)openFiles { IPAFileListViewController *files = [IPAFileListViewController new]; files.projectPath = self.projectPath; [self.navigationController pushViewController:files animated:YES]; }
 - (void)importIcon {
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeImage] asCopy:YES];
@@ -6162,7 +6339,8 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
         @{@"title":@"C++",@"type":@"cpp"},
         @{@"title":@"JavaScript",@"type":@"javascript"},
         @{@"title":@"لوحة مفاتيح — Objective-C",@"type":@"objc",@"keyboard":@YES},
-        @{@"title":@"Swift",@"type":@"swift"}
+        @{@"title":@"Swift",@"type":@"swift"},
+        @{@"title":@"Luau — لعبة",@"type":@"luau"}
     ];
     for (NSDictionary *option in options) {
         BOOL isSwift=[option[@"type"] isEqual:@"swift"];

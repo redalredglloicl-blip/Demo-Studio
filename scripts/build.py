@@ -138,7 +138,7 @@ resource_headers = ROOT / 'Resources/ClangInclude'
 shutil.copytree(resource_headers, app / 'ClangInclude', dirs_exist_ok=True)
 perl_config = (ROOT / 'Resources/Perl/Config.pm').read_text()
 assert '$^V eq 5.34.0' in perl_config and "dlsrc => 'dl_none.xs'" in perl_config, 'Expected iOS Perl 5.34.0 modules'
-resources = ['CompatibilityRules', 'ThirdPartyNotices', 'Editor', 'IPATemplates', 'GitDiff', 'logos', 'Include', 'Perl', 'SampleProject', 'SampleObjectiveC', 'SampleMultiProject', 'FLEXProject', 'VendorFrameworks', 'Terminal', 'SwiftSDK']
+resources = ['CompatibilityRules', 'ThirdPartyNotices', 'Editor', 'IPATemplates', 'GitDiff', 'logos', 'Include', 'Perl', 'SampleProject', 'SampleObjectiveC', 'SampleMultiProject', 'FLEXProject', 'VendorFrameworks', 'Terminal', 'SwiftSDK', 'LuauRuntime']
 if args.simulator:
     resources.append('SampleLogosGenerated')
     resources.append('SampleMultiObjectiveC')
@@ -175,7 +175,7 @@ info = {
     'CFBundleExecutable': 'DemoStudio', 'CFBundleIdentifier': args.bundle_id,
     'CFBundleName': 'Demo Studio', 'CFBundleDisplayName': 'Demo Studio',
     'CFBundleDevelopmentRegion': 'ar', 'CFBundleLocalizations': ['ar', 'en'],
-    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.2.5', 'CFBundleVersion': '307',
+    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.2.6', 'CFBundleVersion': '308',
     'CFBundleDocumentTypes': [{'CFBundleTypeName':'Demo Studio Files','CFBundleTypeRole':'Editor','LSHandlerRank':'Alternate','LSItemContentTypes':['public.data','public.archive','public.source-code']}],
     'CFBundleURLTypes': [{'CFBundleURLName':'Demo Studio Incoming','CFBundleURLSchemes':['demostudio',GOOGLE_OAUTH_REVERSED_ID]}],
     'ZSGoogleOAuthClientID': GOOGLE_OAUTH_CLIENT_ID,
@@ -351,7 +351,7 @@ if not any(swift_platform in pathlib.PurePath(path).parts for path in swift_lib_
 print('Swift runtime library paths: ' + ', '.join(swift_lib_paths), flush=True)
 cmd = ['xcrun', '--sdk', sdk, 'clang', '-arch', arch, '-isysroot', sysroot,
        '-mios-simulator-version-min=15.0' if args.simulator else '-miphoneos-version-min=15.0',
-       '-fobjc-arc', '-fmodules', '-framework', 'Network', '-framework', 'CoreImage', '-I' + str(ROOT / 'Vendor/libgit2/include'), '-weak_framework', 'BackgroundTasks', '-weak_framework', 'ActivityKit', '-weak_framework', 'WidgetKit', '-framework', 'AVFoundation', '-framework', 'UserNotifications', '-framework', 'AuthenticationServices', '-framework', 'Security', '-framework', 'CoreFoundation', '-liconv', '-framework', 'UIKit', '-framework', 'CoreGraphics', '-framework', 'QuartzCore', '-framework', 'Foundation', '-framework', 'UniformTypeIdentifiers', '-framework', 'WebKit', '-framework', 'JavaScriptCore', '-lcompression', '-larchive',
+       '-fobjc-arc', '-fmodules', '-framework', 'Network', '-framework', 'CoreImage', '-I' + str(ROOT / 'Vendor/libgit2/include'), '-weak_framework', 'BackgroundTasks', '-weak_framework', 'ActivityKit', '-weak_framework', 'WidgetKit', '-framework', 'AVFoundation', '-framework', 'UserNotifications', '-framework', 'AuthenticationServices', '-framework', 'Security', '-framework', 'CoreFoundation', '-liconv', '-framework', 'UIKit', '-framework', 'CoreGraphics', '-framework', 'QuartzCore', '-framework', 'Foundation', '-framework', 'UniformTypeIdentifiers', '-framework', 'WebKit', '-framework', 'JavaScriptCore', '-framework', 'SceneKit', '-framework', 'ModelIO', '-I' + str(ROOT / 'Resources/LuauRuntime/VM/include'), '-I' + str(ROOT / 'Resources/LuauRuntime/Compiler/include'), '-I' + str(ROOT / 'Resources/LuauRuntime/Ast/include'), '-I' + str(ROOT / 'Resources/LuauRuntime/Common/include'), '-I' + str(ROOT / 'Resources/LuauRuntime/Bytecode/include'), '-lcompression', '-larchive',
        '-F' + str(frameworks), '-framework', 'ios_system',
        '-Wl,-needed_framework,libLLVM',
        # /usr/lib/swift: the Swift manager object links @rpath/libswift*.dylib;
@@ -416,6 +416,23 @@ if missing_sources:
     raise SystemExit('Missing application source(s): ' + ', '.join(missing_sources))
 cmd.extend(str(ROOT / source) for source in application_sources)
 cmd.append(str(ROOT / 'App/SDKResources.m'))
+# Luau (MIT) + game host: compile C++17 separately so -std does not
+# break the Objective-C sources in the main command.
+_luau_obj_dir = ROOT / 'build/luau-objects'
+_luau_obj_dir.mkdir(parents=True, exist_ok=True)
+_luau_includes = []
+for _part in ('VM','Compiler','Ast','Common','Bytecode'):
+    _luau_includes.append('-I' + str(ROOT / 'Resources/LuauRuntime' / _part / 'include'))
+_luau_sources = [ROOT / 'Resources/IPATemplates/LuauHost.mm']
+for _part in ('VM','Compiler','Ast','Common','Bytecode'):
+    _luau_sources.extend(sorted((ROOT / 'Resources/LuauRuntime' / _part / 'src').glob('*.cpp')))
+for _src in _luau_sources:
+    _obj = _luau_obj_dir / (_src.parent.parent.name + '-' + _src.stem + '.o')
+    subprocess.run(['xcrun', '--sdk', sdk, 'clang++', '-arch', arch, '-isysroot', sysroot,
+                    '-mios-simulator-version-min=15.0' if args.simulator else '-miphoneos-version-min=15.0',
+                    '-std=gnu++17', '-O2', '-fobjc-arc', '-fmodules'] + _luau_includes +
+                   ['-c', str(_src), '-o', str(_obj)], check=True)
+    cmd.append(str(_obj))
 cmd.extend(str(p) for p in sorted((ROOT / 'App/Incoming').glob('*.m')))
 cmd.extend([str(classdumplib), '-framework', 'PhotosUI', '-framework', 'AuthenticationServices', '-framework', 'ImageIO'])
 if args.sdk_root:
@@ -479,7 +496,7 @@ share.mkdir(parents=True, exist_ok=True)
 share_info = {
  'CFBundleExecutable':'DemoStudioShare','CFBundleIdentifier':args.bundle_id + '.share',
  'CFBundleName':'Demo Studio','CFBundleDisplayName':'Demo Studio','CFBundlePackageType':'XPC!',
- 'CFBundleShortVersionString':'1.2.5','CFBundleVersion':info['CFBundleVersion'],
+ 'CFBundleShortVersionString':'1.2.6','CFBundleVersion':info['CFBundleVersion'],
  'MinimumOSVersion':'15.0','UIDeviceFamily':[1,2],
  'CFBundleSupportedPlatforms':info['CFBundleSupportedPlatforms'],
  'DTSDKName':info['DTSDKName'],'DTPlatformVersion':info['DTPlatformVersion'],
@@ -507,7 +524,7 @@ activity_ext.mkdir(parents=True, exist_ok=True)
 activity_info = {
  'CFBundleExecutable':'DemoStudioLiveActivity','CFBundleIdentifier':args.bundle_id + '.activity',
  'CFBundleName':'Demo Studio','CFBundleDisplayName':'Demo Studio','CFBundlePackageType':'XPC!',
- 'CFBundleShortVersionString':'1.2.5','CFBundleVersion':info['CFBundleVersion'],
+ 'CFBundleShortVersionString':'1.2.6','CFBundleVersion':info['CFBundleVersion'],
  'MinimumOSVersion':'16.1','UIDeviceFamily':[1,2],
  'CFBundleSupportedPlatforms':info['CFBundleSupportedPlatforms'],
  'DTSDKName':info['DTSDKName'],'DTPlatformVersion':info['DTPlatformVersion'],
