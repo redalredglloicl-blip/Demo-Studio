@@ -19,7 +19,14 @@
 - (void)setPaused:(BOOL)paused;
 @end
 
-static LuauGameViewController *gHost = nil;
+static __weak LuauGameViewController *gHost = nil;
+// Lua userdata memory is not ARC-managed: store only an unsafe-unretained
+// pointer there. The host retains every pushed node in luaNodes (below),
+// so the pointer stays valid until reload/dealloc/destroy clears it.
+typedef __unsafe_unretained SCNNode *LGNodeRef;
+static LGNodeRef LGNodeFromLua(lua_State *L, int idx) {
+    return *(LGNodeRef *)luaL_checkudata(L, idx, "DemoNode");
+}
 
 static UIColor *LGColor(lua_State *L, int idx) {
     if (lua_isstring(L, idx)) {
@@ -56,6 +63,7 @@ static SCNMaterial *LGMaterial(UIColor *color) {
 @property (nonatomic) double fps;
 @property (nonatomic) BOOL pausedGame;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *buttonRefs;
+@property (nonatomic, strong) NSMutableSet<SCNNode *> *luaNodes;
 @end
 
 @implementation LuauGameViewController {
@@ -109,7 +117,8 @@ static SCNMaterial *LGMaterial(UIColor *color) {
 }
 - (void)dealloc {
     [_displayLink invalidate];
-    if (_L) lua_close(_L);
+    if (_L) { lua_close(_L); _L = nullptr; }
+    [_luaNodes removeAllObjects];
     if (gHost == self) gHost = nil;
 }
 - (void)setPaused:(BOOL)paused { _pausedGame = paused; _displayLink.paused = paused; }
@@ -151,7 +160,9 @@ static SCNMaterial *LGMaterial(UIColor *color) {
     return node;
 }
 - (void)pushNode:(lua_State *)L node:(SCNNode *)node {
-    SCNNode **ud = (SCNNode **)lua_newuserdata(L, sizeof(SCNNode *));
+    if (!_luaNodes) _luaNodes = [NSMutableSet set];
+    [_luaNodes addObject:node];
+    LGNodeRef *ud = (LGNodeRef *)lua_newuserdata(L, sizeof(LGNodeRef));
     *ud = node;
     luaL_getmetatable(L, "DemoNode"); lua_setmetatable(L, -2);
 }
@@ -168,6 +179,7 @@ static SCNMaterial *LGMaterial(UIColor *color) {
 }
 - (void)reloadGame {
     if (_L) { lua_close(_L); _L = nullptr; }
+    [_luaNodes removeAllObjects];
     _updateRef = LUA_NOREF; _touchRef = LUA_NOREF;
     _buttonRefs = [NSMutableDictionary dictionary];
     for (UIView *v in [self.view.subviews copy])
@@ -204,33 +216,36 @@ static SCNMaterial *LGMaterial(UIColor *color) {
     luaL_newmetatable(L, "DemoNode");
     lua_newtable(L);
     lua_pushcfunction(L, [](lua_State *L) -> int {
-        SCNNode *n = *(SCNNode **)luaL_checkudata(L, 1, "DemoNode");
+        SCNNode *n = LGNodeFromLua(L, 1);
         n.position = SCNVector3Make(lua_tonumber(L, 2), lua_tonumber(L, 3), lua_tonumber(L, 4)); return 0;
     }, "setPosition"); lua_setfield(L, -2, "setPosition");
     lua_pushcfunction(L, [](lua_State *L) -> int {
-        SCNNode *n = *(SCNNode **)luaL_checkudata(L, 1, "DemoNode");
+        SCNNode *n = LGNodeFromLua(L, 1);
         SCNVector3 p = n.position;
         n.position = SCNVector3Make(p.x + lua_tonumber(L, 2), p.y + lua_tonumber(L, 3), p.z + lua_tonumber(L, 4)); return 0;
     }, "move"); lua_setfield(L, -2, "move");
     lua_pushcfunction(L, [](lua_State *L) -> int {
-        SCNNode *n = *(SCNNode **)luaL_checkudata(L, 1, "DemoNode");
+        SCNNode *n = LGNodeFromLua(L, 1);
         n.eulerAngles = SCNVector3Make(lua_tonumber(L, 2), lua_tonumber(L, 3), lua_tonumber(L, 4)); return 0;
     }, "setRotation"); lua_setfield(L, -2, "setRotation");
     lua_pushcfunction(L, [](lua_State *L) -> int {
-        SCNNode *n = *(SCNNode **)luaL_checkudata(L, 1, "DemoNode");
+        SCNNode *n = LGNodeFromLua(L, 1);
         CGFloat s = lua_tonumber(L, 2); n.scale = SCNVector3Make(s, s, s); return 0;
     }, "setScale"); lua_setfield(L, -2, "setScale");
     lua_pushcfunction(L, [](lua_State *L) -> int {
-        SCNNode *n = *(SCNNode **)luaL_checkudata(L, 1, "DemoNode");
+        SCNNode *n = LGNodeFromLua(L, 1);
         if (n.geometry) n.geometry.materials = @[LGMaterial(LGColor(L, 2))]; return 0;
     }, "setColor"); lua_setfield(L, -2, "setColor");
     lua_pushcfunction(L, [](lua_State *L) -> int {
-        SCNNode *n = *(SCNNode **)luaL_checkudata(L, 1, "DemoNode");
+        SCNNode *n = LGNodeFromLua(L, 1);
         lua_pushnumber(L, n.position.x); lua_pushnumber(L, n.position.y); lua_pushnumber(L, n.position.z); return 3;
     }, "getPosition"); lua_setfield(L, -2, "getPosition");
     lua_pushcfunction(L, [](lua_State *L) -> int {
-        SCNNode *n = *(SCNNode **)luaL_checkudata(L, 1, "DemoNode");
-        [n removeFromParentNode]; return 0;
+        LGNodeRef *ud = (LGNodeRef *)luaL_checkudata(L, 1, "DemoNode");
+        SCNNode *n = *ud;
+        [n removeFromParentNode];
+        [gHost.luaNodes removeObject:n];
+        *ud = nil; return 0;
     }, "destroy"); lua_setfield(L, -2, "destroy");
     lua_setfield(L, -2, "__index"); lua_pop(L, 1);
 
