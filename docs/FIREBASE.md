@@ -71,7 +71,14 @@ these values; copy them from the console registration below.
 ## What the client does
 
 - **Google sign-in**: the OAuth `id_token` is captured and exchanged
-  immediately at `accounts:signInWithIdp`; it is never stored. Only the
+  immediately at `accounts:signInWithIdp`; it is never stored. The manual
+  OAuth flow's `id_token` audience is the iOS client, while Firebase
+  Google sign-in normally expects the Web client audience, so if the
+  `id_token` exchange is rejected the app retries once with the Google
+  `access_token` credential form. If both fail, Google/Drive sign-in
+  still works and only Firebase sync stays off until a successful
+  exchange (Sync Now shows a clear failure). The original iOS OAuth
+  client and its redirect scheme are kept; no client is deleted. Only the
   Firebase refresh token + uid are kept in Keychain
   (`com.demo.studio.firebase`); the Firebase ID token is memory-only.
 - **Migration**: a build-90 Google session refreshes its Google token on

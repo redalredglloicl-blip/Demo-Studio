@@ -173,16 +173,16 @@ static NSString *ZSSHA256Hex(NSData *data) {
 // Refresh the Google access token; the response normally also carries a
 // fresh id_token (openid scope), which is handed to Firebase immediately
 // and never stored. This is the build-90 -> 91 migration path.
-static void ZSRefreshGoogle(void (^done)(BOOL ok, NSString *idToken)) {
+static void ZSRefreshGoogle(void (^done)(BOOL ok, NSString *idToken, NSString *accessToken)) {
     NSString *refresh = ZSKeychainGet(@"refresh");
-    if (!refresh) { done(NO, nil); return; }
+    if (!refresh) { done(NO, nil, nil); return; }
     ZSFormPOST(@"https://oauth2.googleapis.com/token",
         @{@"client_id":ZSClientID(), @"refresh_token":refresh,
           @"grant_type":@"refresh_token"},
         ^(NSDictionary *json, NSError *e) {
             if (json[@"access_token"]) ZSKeychainSet(@"access", json[@"access_token"]);
             if (json[@"refresh_token"]) ZSKeychainSet(@"refresh", json[@"refresh_token"]);
-            done(json[@"access_token"] != nil, json[@"id_token"]);
+            done(json[@"access_token"] != nil, json[@"id_token"], json[@"access_token"]);
         });
 }
 void ZSAccountFirebaseBootstrap(void (^done)(BOOL ok)) {
@@ -195,9 +195,9 @@ void ZSAccountFirebaseBootstrap(void (^done)(BOOL ok)) {
             });
             return;
         }
-        ZSRefreshGoogle(^(BOOL ok, NSString *idToken) {
-            if (!ok || !idToken.length) { if (done) done(NO); return; }
-            ZSFBExchangeGoogleIDToken(idToken, ZSKeychainGet(@"email"),
+        ZSRefreshGoogle(^(BOOL ok, NSString *idToken, NSString *accessToken) {
+            if (!ok || (!idToken.length && !accessToken.length)) { if (done) done(NO); return; }
+            ZSFBExchangeGoogleCredential(idToken, accessToken, ZSKeychainGet(@"email"),
                 ^(BOOL exchanged, NSString *m) { if (done) done(exchanged); });
         });
         return;
@@ -574,8 +574,9 @@ static NSArray<NSDictionary *> *ZSProjectMetadata(NSString *driveFileID,
                             id info = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
                             if ([info isKindOfClass:NSDictionary.class]) ZSKeychainSet(@"email", info[@"email"]);
                             ZSSetGuestMode(NO);
-                            if (googleIDToken.length)
-                                ZSFBExchangeGoogleIDToken(googleIDToken,
+                            if (googleIDToken.length || ZSKeychainGet(@"access").length)
+                                ZSFBExchangeGoogleCredential(googleIDToken,
+                                    ZSKeychainGet(@"access"),
                                     ZSKeychainGet(@"email"),
                                     ^(BOOL ok, NSString *m) {
                                         [weak.tableView reloadData];
@@ -590,10 +591,10 @@ static NSArray<NSDictionary *> *ZSProjectMetadata(NSString *driveFileID,
     [self.session start];
 }
 - (void)refreshToken:(void (^)(BOOL ok))done {
-    ZSRefreshGoogle(^(BOOL ok, NSString *idToken) {
-        if (ok && idToken.length && ZSFBEnabled() &&
+    ZSRefreshGoogle(^(BOOL ok, NSString *idToken, NSString *accessToken) {
+        if (ok && (idToken.length || accessToken.length) && ZSFBEnabled() &&
             ![ZSFBProvider() isEqualToString:@"google"])
-            ZSFBExchangeGoogleIDToken(idToken, ZSKeychainGet(@"email"), nil);
+            ZSFBExchangeGoogleCredential(idToken, accessToken, ZSKeychainGet(@"email"), nil);
         done(ok);
     });
 }

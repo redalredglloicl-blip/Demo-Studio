@@ -51,6 +51,9 @@ service cloud.firestore {
         && optStr(request.resource.data, 'maintenanceMessageEn', 500)
         && optStr(request.resource.data, 'latestVersion', 32)
         && optStr(request.resource.data, 'updateUrl', 500)
+        && (!('updateUrl' in request.resource.data)
+            || request.resource.data.updateUrl == ''
+            || request.resource.data.updateUrl.matches('https?://[^\\s/]+.*'))
         && optStr(request.resource.data, 'updateMessageAr', 500)
         && optStr(request.resource.data, 'updateMessageEn', 500)
         && request.resource.data.flags is map

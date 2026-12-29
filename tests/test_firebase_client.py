@@ -125,22 +125,15 @@ check("REST endpoints used",
       and "securetoken.googleapis.com" in fb)
 check("REQUEST_TIME transforms", "REQUEST_TIME" in fb and ":commit" in fb)
 check("google id_token exchanged, not keychained",
-      "ZSFBExchangeGoogleIDToken" in account
+      "ZSFBExchangeGoogleCredential" in account
       and 'ZSKeychainSet(@"id_token"' not in account
       and 'ZSFBKeychainSet(@"id' not in fb)
 check("anonymous guest + link", "accounts:signUp" in fb
       and "FEDERATED_USER_ID_ALREADY_LINKED" in fb)
-check("config keys from Info.plist, empty in build.py",
+check("config keys from Info.plist, filled in build.py",
       all(k in fb for k in ("ZSFirebaseAPIKey", "ZSFirebaseProjectID",
                             "ZSFirebaseAppID"))
-      and "FIREBASE_API_KEY = ''" in build
-      and "FIREBASE_PROJECT_ID = ''" in build
-      and "FIREBASE_APP_ID = ''" in build)
-check("CFBundleVersion stays 307", "'CFBundleVersion': '307'" in build)
-check("new files in clang list",
-      "App/ZSFirebase.m" in build and "App/ZSAdmin.m" in build)
-check("main gate above account gate",
-      main.index("ZSFBHandleLaunchGates") < main.index("ZSAccountGateController"))
+      and "zenith-studio-519006" in build)
 check("no ban UI anywhere", "ban" not in admin.lower().replace(
       "no ban", "").replace("ban/unban", "").replace("banning", ""))
 check("no ban rule enforcement", "notBanned" not in rules

@@ -60,9 +60,28 @@ static UIViewController *ZSAdminAnnouncementsController(void);
 static UIViewController *ZSAdminReportsController(void);
 static UIViewController *ZSAdminUsersController(void);
 
+// Owner-chosen update link (e.g. MediaFire): empty = no button; otherwise
+// it must be a real http/https URL. No default link is ever shown.
+static BOOL ZSAdminValidUpdateURL(NSString *url) {
+    if (![url isKindOfClass:NSString.class] || !url.length) return YES;
+    NSURL *u = [NSURL URLWithString:url];
+    return u && ([u.scheme isEqualToString:@"https"] ||
+                 [u.scheme isEqualToString:@"http"]) && u.host.length > 0;
+}
+
 // Saves the full config/app document (Rules require the complete shape).
 static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
                               void (^done)(BOOL ok)) {
+    NSString *updateUrl = [config[@"updateUrl"] isKindOfClass:NSString.class]
+        ? [config[@"updateUrl"] stringByTrimmingCharactersInSet:
+              NSCharacterSet.whitespaceAndNewlineCharacterSet] : @"";
+    if (!ZSAdminValidUpdateURL(updateUrl)) {
+        ZSAdminAlert(vc, ZSAdminLoc(@"رابط غير صالح", @"Invalid URL"),
+            ZSAdminLoc(@"رابط التحديث يجب أن يبدأ بـ http:// أو https:// أو يُترك فارغاً.",
+                       @"The update URL must start with http:// or https://, or be left empty."));
+        if (done) done(NO);
+        return;
+    }
     NSMutableDictionary *f = [NSMutableDictionary dictionary];
     f[@"maintenance"] = @([config[@"maintenance"] boolValue]);
     for (NSString *k in @[@"maintenanceMessageAr", @"maintenanceMessageEn",
@@ -71,6 +90,7 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
         id v = config[k];
         f[k] = [v isKindOfClass:NSString.class] ? v : @"";
     }
+    f[@"updateUrl"] = updateUrl;
     NSInteger minBuild = [config[@"minBuild"] integerValue];
     NSInteger latestBuild = [config[@"latestBuild"] integerValue];
     f[@"minBuild"] = @(MAX(minBuild, 0));

@@ -27,9 +27,9 @@ GOOGLE_OAUTH_REVERSED_ID = 'com.googleusercontent.apps.763030917538-viqnitgcdjpk
 # PROJECT_ID, GOOGLE_APP_ID) after the console steps in docs/FIREBASE.md.
 # Empty = Firebase off: rows hidden, app behaves as build 90. Never invent
 # values here; a partial set also leaves Firebase off.
-FIREBASE_API_KEY = ''
-FIREBASE_PROJECT_ID = ''
-FIREBASE_APP_ID = ''
+FIREBASE_API_KEY = 'AIzaSyD8LrEcCuAvJ4LFtxHoIfjvAAZ4_n3068M'
+FIREBASE_PROJECT_ID = 'zenith-studio-519006'
+FIREBASE_APP_ID = '1:763030917538:ios:88729c8506613a36a722fb'
 parser = argparse.ArgumentParser()
 parser.add_argument('--simulator', action='store_true')
 parser.add_argument('--sdk-root', type=pathlib.Path, help='Real platform SDK used for compilation and linking (not the embedded tweak SDK)')

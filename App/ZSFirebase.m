@@ -314,11 +314,35 @@ void ZSFBWithIDToken(void (^done)(NSString *idToken)) {
     if (!ZSFBHasSession()) { done(nil); return; }
     ZSFBRefreshSession(^(BOOL ok, NSString *message) { done(ok ? gFBIDToken : nil); });
 }
-static void ZSFBSignInWithIdp(NSString *googleIDToken, NSString *linkIDToken,
-                              NSString *email, ZSFBCompletion done) {
+static void ZSFBSignInWithIdpCredential(NSString *credentialKey, NSString *credential,
+                                        NSString *linkIDToken, NSString *email,
+                                        ZSFBCompletion done);
+static void ZSFBSignInWithIdp(NSString *googleIDToken, NSString *googleAccessToken,
+                              NSString *linkIDToken, NSString *email,
+                              ZSFBCompletion done) {
+    // The manual OAuth flow's id_token audience is the iOS client, while
+    // Firebase Google sign-in normally expects the Web client audience.
+    // Try the id_token first; if Firebase rejects it, fall back to the
+    // Google access_token credential form documented for signInWithIdp.
+    // Either way Google/Drive sign-in itself is unaffected.
+    if (!googleIDToken.length) {
+        ZSFBSignInWithIdpCredential(@"access_token", googleAccessToken,
+                                    linkIDToken, email, done);
+        return;
+    }
+    ZSFBSignInWithIdpCredential(@"id_token", googleIDToken, linkIDToken, email,
+        ^(BOOL ok, NSString *message) {
+            if (ok || !googleAccessToken.length) { if (done) done(ok, message); return; }
+            ZSFBSignInWithIdpCredential(@"access_token", googleAccessToken,
+                                        linkIDToken, email, done);
+        });
+}
+static void ZSFBSignInWithIdpCredential(NSString *credentialKey, NSString *credential,
+                                        NSString *linkIDToken, NSString *email,
+                                        ZSFBCompletion done) {
     NSMutableDictionary *body = [NSMutableDictionary dictionary];
-    body[@"postBody"] = [NSString stringWithFormat:@"id_token=%@&providerId=google.com",
-                         ZSFBPercentEncode(googleIDToken)];
+    body[@"postBody"] = [NSString stringWithFormat:@"%@=%@&providerId=google.com",
+                         credentialKey, ZSFBPercentEncode(credential)];
     body[@"requestUri"] = @"http://localhost";
     body[@"returnSecureToken"] = @YES;
     if (linkIDToken.length) body[@"idToken"] = linkIDToken; // anonymous -> Google link
@@ -338,23 +362,29 @@ static void ZSFBSignInWithIdp(NSString *googleIDToken, NSString *linkIDToken,
         if (linkIDToken.length &&
             ([message containsString:@"FEDERATED_USER_ID_ALREADY_LINKED"] ||
              [message containsString:@"EMAIL_EXISTS"])) {
-            ZSFBSignInWithIdp(googleIDToken, nil, email, done);
+            ZSFBSignInWithIdpCredential(credentialKey, credential, nil, email, done);
             return;
         }
         if (done) done(NO, message);
     });
 }
-void ZSFBExchangeGoogleIDToken(NSString *idToken, NSString *email, ZSFBCompletion done) {
-    // The Google id_token is used here and immediately dropped; it is never
-    // written to Keychain, defaults, or disk.
-    if (!ZSFBEnabled() || !idToken.length) { if (done) done(NO, nil); return; }
+void ZSFBExchangeGoogleCredential(NSString *idToken, NSString *accessToken,
+                                  NSString *email, ZSFBCompletion done) {
+    // Google credentials are used here and immediately dropped; the
+    // id_token is never written to Keychain, defaults, or disk.
+    if (!ZSFBEnabled() || (!idToken.length && !accessToken.length)) {
+        if (done) done(NO, nil); return;
+    }
     if ([ZSFBProvider() isEqualToString:@"anonymous"] && ZSFBHasSession()) {
         ZSFBWithIDToken(^(NSString *anonToken) {
-            ZSFBSignInWithIdp(idToken, anonToken, email, done);
+            ZSFBSignInWithIdp(idToken, accessToken, anonToken, email, done);
         });
     } else {
-        ZSFBSignInWithIdp(idToken, nil, email, done);
+        ZSFBSignInWithIdp(idToken, accessToken, nil, email, done);
     }
+}
+void ZSFBExchangeGoogleIDToken(NSString *idToken, NSString *email, ZSFBCompletion done) {
+    ZSFBExchangeGoogleCredential(idToken, nil, email, done);
 }
 void ZSFBEnsureAnonymous(ZSFBCompletion done) {
     if (!ZSFBEnabled()) { if (done) done(NO, nil); return; }
@@ -708,7 +738,7 @@ static BOOL ZSFBValidUpdateURL(NSString *url) {
     self.messageLabel = [self label:[self configMessage] size:16
                              weight:UIFontWeightRegular
                               color:UIColor.secondaryLabelColor];
-    self.updateButton = [self button:ZSFBLocalized(@"تحديث Demo Studio", @"Update Demo Studio")
+    self.updateButton = [self button:ZSFBLocalized(@"تحديث الآن", @"Update Now")
                               symbol:@"arrow.down.circle.fill"
                                color:UIColor.systemBlueColor
                               action:@selector(updateTapped) filled:YES];

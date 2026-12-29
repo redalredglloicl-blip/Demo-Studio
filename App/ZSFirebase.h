@@ -57,6 +57,12 @@ void ZSFBPresentAnnouncementsAndUpdateNotice(UIViewController *presenter);
 // already linked elsewhere, falls back to a plain Google Firebase session.
 void ZSFBExchangeGoogleIDToken(NSString *idToken, NSString *_Nullable email,
                                ZSFBCompletion _Nullable done);
+// Preferred: id_token first, Google access_token fallback (manual OAuth
+// id_token audience is the iOS client, not Firebase's Web client).
+void ZSFBExchangeGoogleCredential(NSString *_Nullable idToken,
+                                  NSString *_Nullable accessToken,
+                                  NSString *_Nullable email,
+                                  ZSFBCompletion _Nullable done);
 // Guest: create (or reuse) an anonymous Firebase account.
 void ZSFBEnsureAnonymous(ZSFBCompletion _Nullable done);
 // Refresh the Firebase ID token from the stored refresh token.
