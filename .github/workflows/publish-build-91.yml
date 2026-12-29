@@ -1,0 +1,88 @@
+name: Publish verified Demo Studio Build 91 IPA
+on:
+  push:
+    branches:
+      - "publish/build-91-47b7fa66"
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download and verify Build 91 IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh run download 52428365255 --repo "$GITHUB_REPOSITORY" --name "Demo-Studio-ipa" --dir dist
+          test -f dist/Demo-Studio.ipa
+          test "$(find dist -type f | wc -l | tr -d ' ')" = "1"
+          SIZE="$(stat -c %s dist/Demo-Studio.ipa)"
+          SHA="$(sha256sum dist/Demo-Studio.ipa | awk '{print $1}')"
+          echo "SIZE=$SIZE" >> "$GITHUB_ENV"
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+          echo "IPA size: $SIZE bytes"
+          echo "IPA sha256: $SHA"
+          python3 - <<'PY'
+          import plistlib, zipfile
+          path = "dist/Demo-Studio.ipa"
+          with zipfile.ZipFile(path) as z:
+              names = z.namelist()
+              assert not any((i.external_attr >> 16) & 0o170000 == 0o120000 for i in z.infolist()), "symlink found"
+              apps = sorted({n.split("/")[1] for n in names if n.startswith("Payload/") and len(n.split("/")) > 2 and n.split("/")[1].endswith(".app")})
+              assert apps == ["DemoStudio.app"], apps
+              def bid(p):
+                  return plistlib.loads(z.read(p))["CFBundleIdentifier"]
+              info=plistlib.loads(z.read("Payload/DemoStudio.app/Info.plist")); assert info["CFBundleIdentifier"]=="com.demo.studio"; assert info["CFBundleVersion"]=="307", info; assert info["CFBundleShortVersionString"]=="1.2.5"
+              exts = {
+                  "Payload/DemoStudio.app/PlugIns/DemoStudioLiveActivity.appex/Info.plist": "com.demo.studio.activity",
+                  "Payload/DemoStudio.app/PlugIns/DemoStudioShare.appex/Info.plist": "com.demo.studio.share",
+              }
+              for p, expected in exts.items():
+                  assert bid(p) == expected, (p, bid(p))
+              low = [n.lower() for n in names]
+              assert any("toolchainkit" in n for n in low), "ToolchainKit missing"
+              assert not any("/macro/" in n or n.endswith("swiftuimacros") or "macroplugin" in n for n in low), "Apple macro plugin found"
+              assert not any("libclang_rt" in n for n in low), "libclang_rt found"
+              assert not any(n.endswith(".sdk") or "/plugins/" in n and n.endswith(".dylib") and "toolchain" not in n for n in low), "sdk/plugin found"
+              assert not any("dart" in n for n in low), "Dart remnant found"
+              assert "Payload/DemoStudio.app/DemoEditor.dylib" in names, "DemoEditor.dylib missing"
+              assert info["CFBundleDisplayName"]=="Demo Studio", info
+              assert info.get("ZSFirebaseProjectID")=="zenith-studio-519006", info
+              assert info.get("ZSFirebaseAPIKey"), "Firebase API key missing"
+              assert info.get("ZSFirebaseAppID","").startswith("1:763030917538:ios:"), info
+              assert not any("zenith" in n.lower() for n in names), "Zenith-named file in IPA"
+              for fw in ("libLLVM", "clang", "lld"):
+                  blob = z.read(f"Payload/DemoStudio.app/Frameworks/{fw}.framework/{fw}")
+                  assert b"_ZN4llvn" in blob, fw + " not isolated"
+                  assert b"_ZN4llvm" not in blob, fw + " still exports llvm symbols"
+          print("Verified IPA structure, bundle identifiers, ToolchainKit present, no Macro/libclang_rt/plugins/.sdk/Dart")
+          PY
+      - name: Create verified GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "build-91-47b7fa66" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release build-91-47b7fa66 already exists"
+            exit 1
+          fi
+          cat > release-notes.md <<EOF
+          Demo Studio Build 91
+
+          - Source commit: 47b7fa66e6d6519cd1c9776bb3de77f380fe89e2
+          - Build run: https://github.com/redalredglloicl-blip/Demo-Studio/actions/runs/52428365255
+          - Asset: Demo-Studio.ipa (direct IPA, unsigned)
+          - Size: $SIZE bytes
+          - SHA-256: $SHA
+          - App bundle ID: com.demo.studio
+          - LiveActivity bundle ID: com.demo.studio.activity
+          - ShareExtension bundle ID: com.demo.studio.share
+          - Build 91 (v1.2.5 (307)): Demo Editor floating-icon retry fix, Swift SDK ZIP import, language-switch restart, fixed icon colors except tab bar with larger uniform icon backgrounds, Firebase accounts/sync/versioned backups/announcements/admin/maintenance/forced update with owner-set update URL/reports/stats and Firestore security rules
+          - Rollback deletions stand: no in-Studio sign/install, certificate section, preview, or Dart
+          - Unsigned IPA out; signing/installing stays outside Studio as usual
+          EOF
+          gh release create "build-91-47b7fa66" "dist/Demo-Studio.ipa" --repo "$GITHUB_REPOSITORY" --target "47b7fa66e6d6519cd1c9776bb3de77f380fe89e2" --title "Demo Studio Build 91 (47b7fa66)" --notes-file release-notes.md --latest
+          gh release view "build-91-47b7fa66" --repo "$GITHUB_REPOSITORY" --json tagName,name,isDraft,isPrerelease,url,assets
