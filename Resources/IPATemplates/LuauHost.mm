@@ -241,30 +241,33 @@ static SCNMaterial *LGMaterial(UIColor *color) {
         lua_pushnumber(L, n.position.x); lua_pushnumber(L, n.position.y); lua_pushnumber(L, n.position.z); return 3;
     }, "getPosition"); lua_setfield(L, -2, "getPosition");
     lua_pushcfunction(L, [](lua_State *L) -> int {
+        LuauGameViewController *host = gHost;
         LGNodeRef *ud = (LGNodeRef *)luaL_checkudata(L, 1, "DemoNode");
         SCNNode *n = *ud;
         [n removeFromParentNode];
-        [gHost.luaNodes removeObject:n];
+        [host.luaNodes removeObject:n];
         *ud = nil; return 0;
     }, "destroy"); lua_setfield(L, -2, "destroy");
     lua_setfield(L, -2, "__index"); lua_pop(L, 1);
 
     // print -> log
     lua_pushcfunction(L, [](lua_State *L) -> int {
+        LuauGameViewController *host = gHost;
         NSMutableString *s = [NSMutableString string];
         for (int i = 1; i <= lua_gettop(L); i++) {
             const char *t = luaL_tolstring(L, i, nullptr);
             if (i > 1) [s appendString:@"\t"];
             [s appendString:[NSString stringWithUTF8String:t ?: "nil"]]; lua_pop(L, 1);
         }
-        [gHost log:s]; return 0;
+        [host log:s]; return 0;
     }, "print"); lua_setglobal(L, "print");
     // require("Game.Player") -> Game/Player.luau
     lua_pushcfunction(L, [](lua_State *L) -> int {
+        LuauGameViewController *host = gHost;
         NSString *name = [NSString stringWithUTF8String:luaL_checkstring(L, 1)];
         NSString *rel = [[name stringByReplacingOccurrencesOfString:@"." withString:@"/"] stringByAppendingPathExtension:@"luau"];
-        NSString *path = [gHost.projectPath stringByAppendingPathComponent:rel];
-        if (![gHost runScriptAtPath:path chunkName:rel]) { lua_pushnil(L); return 1; }
+        NSString *path = [host.projectPath stringByAppendingPathComponent:rel];
+        if (![host runScriptAtPath:path chunkName:rel]) { lua_pushnil(L); return 1; }
         return 1;
     }, "require"); lua_setglobal(L, "require");
 
@@ -273,46 +276,54 @@ static SCNMaterial *LGMaterial(UIColor *color) {
         lua_pushcfunction(L, fn, name); lua_setfield(L, -2, name);
     };
     addFn("box", [](lua_State *L) -> int {
+        LuauGameViewController *host = gHost;
         SCNBox *g = [SCNBox boxWithWidth:luaL_optnumber(L, 4, 1) height:luaL_optnumber(L, 5, 1) length:luaL_optnumber(L, 6, 1) chamferRadius:0.02];
-        SCNNode *n = [gHost addNode:g color:LGColor(L, 7) x:lua_tonumber(L, 1) y:lua_tonumber(L, 2) z:lua_tonumber(L, 3)];
-        [gHost pushNode:L node:n]; return 1;
+        SCNNode *n = [host addNode:g color:LGColor(L, 7) x:lua_tonumber(L, 1) y:lua_tonumber(L, 2) z:lua_tonumber(L, 3)];
+        [host pushNode:L node:n]; return 1;
     });
     addFn("sphere", [](lua_State *L) -> int {
+        LuauGameViewController *host = gHost;
         SCNSphere *g = [SCNSphere sphereWithRadius:luaL_optnumber(L, 4, 0.5)]; g.segmentCount = 48;
-        SCNNode *n = [gHost addNode:g color:LGColor(L, 5) x:lua_tonumber(L, 1) y:lua_tonumber(L, 2) z:lua_tonumber(L, 3)];
-        [gHost pushNode:L node:n]; return 1;
+        SCNNode *n = [host addNode:g color:LGColor(L, 5) x:lua_tonumber(L, 1) y:lua_tonumber(L, 2) z:lua_tonumber(L, 3)];
+        [host pushNode:L node:n]; return 1;
     });
     addFn("ground", [](lua_State *L) -> int {
+        LuauGameViewController *host = gHost;
         SCNPlane *g = [SCNPlane planeWithWidth:luaL_optnumber(L, 1, 100) height:luaL_optnumber(L, 2, 100)];
-        SCNNode *n = [gHost addNode:g color:LGColor(L, 3) x:0 y:0 z:0];
+        SCNNode *n = [host addNode:g color:LGColor(L, 3) x:0 y:0 z:0];
         n.eulerAngles = SCNVector3Make(-M_PI_2, 0, 0); n.castsShadow = NO;
-        [gHost pushNode:L node:n]; return 1;
+        [host pushNode:L node:n]; return 1;
     });
     addFn("model", [](lua_State *L) -> int {
+        LuauGameViewController *host = gHost;
         NSString *rel = [NSString stringWithUTF8String:luaL_checkstring(L, 1)];
-        NSString *path = [gHost.projectPath stringByAppendingPathComponent:rel];
+        NSString *path = [host.projectPath stringByAppendingPathComponent:rel];
         MDLAsset *asset = [[MDLAsset alloc] initWithURL:[NSURL fileURLWithPath:path]];
         SCNScene *modelScene = asset ? [SCNScene sceneWithMDLAsset:asset] : nil;
         SCNNode *n = [SCNNode node];
         if (modelScene) for (SCNNode *child in [modelScene.rootNode.childNodes copy]) [n addChildNode:child];
-        else [gHost log:[NSString stringWithFormat:@"تعذر تحميل المجسم: %@", rel]];
+        else [host log:[NSString stringWithFormat:@"تعذر تحميل المجسم: %@", rel]];
         n.position = SCNVector3Make(lua_tonumber(L, 2), lua_tonumber(L, 3), lua_tonumber(L, 4));
-        [gHost.scene.rootNode addChildNode:n];
-        [gHost pushNode:L node:n]; return 1;
+        [host.scene.rootNode addChildNode:n];
+        [host pushNode:L node:n]; return 1;
     });
     addFn("camera", [](lua_State *L) -> int {
-        gHost.cameraNode.position = SCNVector3Make(lua_tonumber(L, 1), lua_tonumber(L, 2), lua_tonumber(L, 3));
-        [gHost.cameraNode lookAt:SCNVector3Make(luaL_optnumber(L, 4, 0), luaL_optnumber(L, 5, 1), luaL_optnumber(L, 6, 0))];
+        LuauGameViewController *host = gHost;
+        host.cameraNode.position = SCNVector3Make(lua_tonumber(L, 1), lua_tonumber(L, 2), lua_tonumber(L, 3));
+        [host.cameraNode lookAt:SCNVector3Make(luaL_optnumber(L, 4, 0), luaL_optnumber(L, 5, 1), luaL_optnumber(L, 6, 0))];
         return 0;
     });
     addFn("sky", [](lua_State *L) -> int {
-        gHost.scene.background.contents = LGColor(L, 1);
-        gHost.scene.fogColor = LGColor(L, 1); return 0;
+        LuauGameViewController *host = gHost;
+        host.scene.background.contents = LGColor(L, 1);
+        host.scene.fogColor = LGColor(L, 1); return 0;
     });
     addFn("label", [](lua_State *L) -> int {
-        gHost.hudLabel.text = [NSString stringWithUTF8String:luaL_checkstring(L, 1)]; return 0;
+        LuauGameViewController *host = gHost;
+        host.hudLabel.text = [NSString stringWithUTF8String:luaL_checkstring(L, 1)]; return 0;
     });
     addFn("button", [](lua_State *L) -> int {
+        LuauGameViewController *host = gHost;
         NSString *title = [NSString stringWithUTF8String:luaL_checkstring(L, 1)];
         lua_pushvalue(L, 2); int ref = lua_ref(L, -1); lua_pop(L, 1);
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -322,23 +333,26 @@ static SCNMaterial *LGMaterial(UIColor *color) {
         [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         b.layer.cornerRadius = 14;
         CGFloat w = MAX(84, title.length * 13.0);
-        CGFloat y = gHost.view.bounds.size.height - 96 - gHost.buttonRefs.count * 62;
-        b.frame = CGRectMake(gHost.view.bounds.size.width - w - 20, y, w, 52);
+        CGFloat y = host.view.bounds.size.height - 96 - host.buttonRefs.count * 62;
+        b.frame = CGRectMake(host.view.bounds.size.width - w - 20, y, w, 52);
         b.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
         b.tag = ref;
-        [b addTarget:gHost action:@selector(gameButton:) forControlEvents:UIControlEventTouchUpInside];
-        [gHost.view addSubview:b];
-        gHost.buttonRefs[@(ref)] = @YES;
+        [b addTarget:host action:@selector(gameButton:) forControlEvents:UIControlEventTouchUpInside];
+        [host.view addSubview:b];
+        host.buttonRefs[@(ref)] = @YES;
         return 0;
     });
     addFn("joystick", [](lua_State *L) -> int {
-        lua_pushnumber(L, gHost.joystickValue.x); lua_pushnumber(L, gHost.joystickValue.y); return 2;
+        LuauGameViewController *host = gHost;
+        lua_pushnumber(L, host.joystickValue.x); lua_pushnumber(L, host.joystickValue.y); return 2;
     });
     addFn("onUpdate", [](lua_State *L) -> int {
-        lua_pushvalue(L, 1); gHost->_updateRef = lua_ref(L, -1); lua_pop(L, 1); return 0;
+        LuauGameViewController *host = gHost;
+        lua_pushvalue(L, 1); host->_updateRef = lua_ref(L, -1); lua_pop(L, 1); return 0;
     });
     addFn("onTouch", [](lua_State *L) -> int {
-        lua_pushvalue(L, 1); gHost->_touchRef = lua_ref(L, -1); lua_pop(L, 1); return 0;
+        LuauGameViewController *host = gHost;
+        lua_pushvalue(L, 1); host->_touchRef = lua_ref(L, -1); lua_pop(L, 1); return 0;
     });
     lua_setglobal(L, "Game");
 
