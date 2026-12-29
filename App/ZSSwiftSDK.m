@@ -1,6 +1,8 @@
 #import "ZSSwiftSDK.h"
 #import "ZSTheme.h"
 #import "StudioLanguage.h"
+#import "ArchiveImport.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 #import <CommonCrypto/CommonDigest.h>
 // The vendored SDK sysroot has no Compression framework headers, so the
@@ -46,6 +48,13 @@ static NSString *const ZSIndexSHA256 = @"11e16481cca783c8f4aee114dc3d6cd9714cc0b
 static NSString *const ZSSDKVersion = @"27.3";
 static NSString *const ZSDownloadHost = @"download.developer.apple.com";
 static NSString *const ZSCookieName = @"ADCDownloadAuth";
+
+// Caps sized from the pinned index: 6,621 files, ~163 MB installed,
+// largest file ~7 MB. Generous headroom, far below a zip bomb.
+static const unsigned long long ZSImportMaxZipBytes = 384ULL << 20;
+static const unsigned long long ZSImportMaxExpandedBytes = 320ULL << 20;
+static const unsigned long long ZSImportMaxFileBytes = 64ULL << 20;
+static const NSUInteger ZSImportMaxEntries = 20000;
 
 static NSString *ZSL(NSString *arabic, NSString *english) {
     return ZSStudioLanguageIsEnglish() ? english : arabic;
@@ -608,7 +617,10 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
     ZSSDKStateFailed, ZSSDKStateInstalled
 };
 
-@class ZSSwiftSDKViewController;
+@interface ZSSwiftSDKViewController : UIViewController <UIDocumentPickerDelegate>
+/// Settings «import» row: open the Files picker once on appear.
+@property (nonatomic) BOOL opensImportPicker;
+@end
 @class ZSAcknowledgementsViewController;
 @interface ZSSwiftSDKManager () <NSURLSessionDataDelegate>
 - (BOOL)hasCookie;
@@ -616,6 +628,8 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
 - (void)startOrResume;
 - (void)pause;
 - (void)deleteInstalled;
+- (void)importSDKZipAtURL:(NSURL *)url;
+- (void)cancelImport;
 @end
 
 @implementation ZSSwiftSDKManager {
@@ -642,6 +656,9 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
     NSInteger _retries;
     UIBackgroundTaskIdentifier _backgroundTask;
     NSTimeInterval _journalStamp;
+    BOOL _importing;
+    NSString *_importStatusText;
+    NSProgress *_importCancellation;
 }
 
 + (instancetype)sharedManager {
@@ -657,6 +674,7 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
     _completedFiles = [NSMutableSet set];
     _completedChunks = [NSMutableSet set];
     _backgroundTask = UIBackgroundTaskInvalid;
+    [self cleanupOrphanedSDKDirs];
     _state = [self installedSDKPath] ? ZSSDKStateInstalled : ZSSDKStateMissing;
     [self loadJournal];
     if (_state == ZSSDKStateMissing && _completedFiles.count) _state = ZSSDKStatePaused;
@@ -686,6 +704,26 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
 - (NSString *)journalPath {
     return [[self stagingPath] stringByAppendingPathComponent:@".zs-journal.json"];
 }
+// A force-quit mid-import or mid-swap can orphan staging trees. At
+// launch (no operation running in this process yet) drop import
+// leftovers; a .trash tree is the previous SDK, so restore it when the
+// install slot is empty instead of deleting the only copy.
+- (void)cleanupOrphanedSDKDirs {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *root = [self sdkRoot];
+    NSString *install = [self installPath];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:root error:nil]) {
+        NSString *path = [root stringByAppendingPathComponent:name];
+        if ([name hasPrefix:@".import-"] || [name hasPrefix:@".import-staging-"]) {
+            [fm removeItemAtPath:path error:nil];
+        } else if ([name hasPrefix:@".trash-"]) {
+            if (![fm fileExistsAtPath:install])
+                [fm moveItemAtPath:path toPath:install error:nil];
+            else
+                [fm removeItemAtPath:path error:nil];
+        }
+    }
+}
 - (NSString *)installedSDKPath {
     NSString *path = [self installPath];
     NSString *manifest = [path stringByAppendingPathComponent:@".zs-sdk-manifest.json"];
@@ -703,6 +741,8 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
 - (BOOL)isInstalled { return [self installedSDKPath] != nil; }
 - (BOOL)isDownloading { return _state == ZSSDKStateDownloading; }
 - (BOOL)isPaused { return _state == ZSSDKStatePaused; }
+- (BOOL)isImporting { return _importing; }
+- (NSString *)importStatusText { return _importStatusText; }
 - (NSString *)lastErrorText { return _lastErrorText; }
 - (long long)totalDownloadBytes {
     // Pinned index totals: sum of chunk clen plus one 16-byte pbzx
@@ -722,6 +762,8 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
 }
 - (double)bytesPerSecond { return _state == ZSSDKStateDownloading ? _rate : 0; }
 - (NSString *)statusText {
+    if (_importing)
+        return _importStatusText ?: ZSL(@"جارٍ استيراد SDK…", @"Importing SDK…");
     switch (_state) {
         case ZSSDKStateInstalled:
             return [NSString stringWithFormat:ZSL(@"مثبّت — iOS %@ SDK", @"Installed — iOS %@ SDK"),
@@ -746,8 +788,8 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
         stringByAppendingPathComponent:@"SwiftSDK/iphoneos-27.3.json"];
     NSData *data = [NSData dataWithContentsOfFile:path];
     if (!data || ![ZSSHA256Hex(data) isEqual:ZSIndexSHA256]) {
-        _lastErrorText = ZSL(@"فهرس SDK المضمّن لا يطابق بصمته المثبّتة؛ توقف التنزيل.",
-                             @"The bundled SDK index does not match its pinned SHA-256; download stopped.");
+        _lastErrorText = ZSL(@"فهرس SDK المضمّن لا يطابق بصمته المثبّتة؛ توقفت العملية.",
+                             @"The bundled SDK index does not match its pinned SHA-256; operation stopped.");
         return NO;
     }
     id parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
@@ -757,8 +799,8 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
     if ([index[@"format"] integerValue] != 1 ||
         ![index[@"sdkVersion"] isEqual:ZSSDKVersion] ||
         ![url.scheme isEqual:@"https"] || ![url.host isEqual:ZSDownloadHost]) {
-        _lastErrorText = ZSL(@"فهرس SDK غير صالح؛ توقف التنزيل.",
-                             @"The SDK index is not valid; download stopped.");
+        _lastErrorText = ZSL(@"فهرس SDK غير صالح؛ توقفت العملية.",
+                             @"The SDK index is not valid; operation stopped.");
         return NO;
     }
     _index = index;
@@ -821,7 +863,7 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
 // manager (a singleton) owns it, so leaving the screen never cancels.
 - (void)startOrResume {
     dispatch_async(_queue, ^{
-        if (_state == ZSSDKStateDownloading || _state == ZSSDKStateInstalled) return;
+        if (_importing || _state == ZSSDKStateDownloading || _state == ZSSDKStateInstalled) return;
         if (![self loadIndex]) { _state = ZSSDKStateFailed; [self notify]; return; }
         if (![self hasCookie]) { [self notify]; return; } // UI presents sign-in
         _state = ZSSDKStateDownloading;
@@ -849,7 +891,7 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
 }
 - (void)deleteInstalled {
     dispatch_async(_queue, ^{
-        if (_state == ZSSDKStateDownloading) return;
+        if (_importing || _state == ZSSDKStateDownloading) return;
         [NSFileManager.defaultManager removeItemAtPath:[self installPath] error:nil];
         _state = _completedFiles.count ? ZSSDKStatePaused : ZSSDKStateMissing;
         [self notify];
@@ -1146,32 +1188,9 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
 }
 
 - (void)commitInstall {
-    NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *staging = [self stagingPath];
-    NSString *install = [self installPath];
-    NSDictionary *manifest = @{@"sdkName": @"iphoneos", @"sdkVersion": ZSSDKVersion,
-                               @"indexSHA256": ZSIndexSHA256,
-                               @"files": @(_completedFiles.count)};
-    NSData *manifestData = [NSJSONSerialization dataWithJSONObject:manifest options:0 error:nil];
-    [manifestData writeToFile:[staging stringByAppendingPathComponent:@".zs-sdk-manifest.json"]
-                      options:NSDataWritingAtomic error:nil];
-    [fm removeItemAtPath:[self journalPath] error:nil];
-    NSError *error = nil;
-    NSString *trash = nil;
-    if ([fm fileExistsAtPath:install]) {
-        trash = [[self sdkRoot] stringByAppendingPathComponent:
-            [NSString stringWithFormat:@".trash-%@", NSUUID.UUID.UUIDString]];
-        if (![fm moveItemAtPath:install toPath:trash error:&error]) {
-            [self failWithText:error.localizedDescription];
-            return;
-        }
-    }
-    if (![fm moveItemAtPath:staging toPath:install error:&error]) {
-        if (trash) [fm moveItemAtPath:trash toPath:install error:nil]; // old SDK stays
-        [self failWithText:error.localizedDescription];
-        return;
-    }
-    if (trash) [fm removeItemAtPath:trash error:nil];
+    NSString *errorText = [self commitStagingAtPath:[self stagingPath]
+                                          fileCount:_completedFiles.count];
+    if (errorText) { [self failWithText:errorText]; return; }
     _committedBytes = [self totalDownloadBytes];
     _inFlightBytes = 0;
     _state = ZSSDKStateInstalled;
@@ -1180,8 +1199,334 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
     [self notify];
 }
 
+// Atomic swap shared by download and ZIP import: the verified staging
+// tree replaces the installed SDK only here, after every check passed.
+// The old SDK is moved aside first and moved back if the swap fails, so
+// a failed commit never leaves the device without the previous SDK.
+// Returns a localized error text, or nil on success. On failure the
+// staging tree is left in place; the caller decides whether to keep it
+// (download resume) or delete it (import).
+- (NSString *)commitStagingAtPath:(NSString *)staging fileCount:(NSUInteger)fileCount {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *install = [self installPath];
+    NSDictionary *manifest = @{@"sdkName": @"iphoneos", @"sdkVersion": ZSSDKVersion,
+                               @"indexSHA256": ZSIndexSHA256,
+                               @"files": @(fileCount)};
+    NSData *manifestData = [NSJSONSerialization dataWithJSONObject:manifest options:0 error:nil];
+    if (!manifestData ||
+        ![manifestData writeToFile:[staging stringByAppendingPathComponent:@".zs-sdk-manifest.json"]
+                           options:NSDataWritingAtomic error:nil])
+        return ZSL(@"تعذّرت كتابة ملف تحقق SDK داخل الحزمة المستوردة؛ لم يتغير SDK الحالي.",
+                   @"Could not write the SDK manifest into the staged package; the current SDK was not changed.");
+    [fm removeItemAtPath:[staging stringByAppendingPathComponent:@".zs-journal.json"] error:nil];
+    NSError *error = nil;
+    NSString *trash = nil;
+    if ([fm fileExistsAtPath:install]) {
+        trash = [[self sdkRoot] stringByAppendingPathComponent:
+            [NSString stringWithFormat:@".trash-%@", NSUUID.UUID.UUIDString]];
+        if (![fm moveItemAtPath:install toPath:trash error:&error])
+            return error.localizedDescription;
+    }
+    if (![fm moveItemAtPath:staging toPath:install error:&error]) {
+        if (trash) [fm moveItemAtPath:trash toPath:install error:nil]; // old SDK stays
+        return error.localizedDescription;
+    }
+    if (trash) [fm removeItemAtPath:trash error:nil];
+    return nil;
+}
+
+// MARK: - SDK ZIP import (Files)
+//
+// The user picks a ZIP of the installed `iphoneos-27.3` folder exported
+// from Demo Studio / Zenith Studio on another install. Nothing here
+// trusts the archive: extraction reuses ArchiveImport (traversal,
+// symlink, duplicate and size caps, tightened for the known SDK size),
+// then every file is checked against the pinned index (exact path set,
+// size and SHA-256) and any shipped manifest must name this index and
+// SDK version. The current SDK is touched only by the final atomic
+// swap, after all verification passed.
+
+- (void)cancelImport {
+    // NSProgress cancellation is thread-safe; extraction and the
+    // verification loop poll it.
+    [_importCancellation cancel];
+}
+
+- (void)importSDKZipAtURL:(NSURL *)url {
+    dispatch_async(_queue, ^{
+        NSFileManager *fm = NSFileManager.defaultManager;
+        if (_importing || _state == ZSSDKStateDownloading) {
+            [fm removeItemAtURL:url error:nil];
+            _lastErrorText = ZSL(@"توجد عملية SDK جارية بالفعل؛ انتظر انتهاءها ثم أعد الاستيراد.",
+                                 @"An SDK operation is already running; wait for it to finish, then import again.");
+            [self notify];
+            return;
+        }
+        _importing = YES;
+        _lastErrorText = nil;
+        _importCancellation = [NSProgress progressWithTotalUnitCount:1];
+        _importStatusText = ZSL(@"جارٍ فحص ملف ZIP…", @"Checking the ZIP file…");
+        [self beginBackgroundTask];
+        [self notify];
+        NSString *errorText = [self performImportZipAtURL:url];
+        [fm removeItemAtURL:url error:nil]; // our sandbox copy from Files
+        _importing = NO;
+        _importStatusText = nil;
+        _importCancellation = nil;
+        if (errorText) {
+            _lastErrorText = errorText;
+            // The swap is atomic, so whatever is installed now is the
+            // truth: a failed import keeps the previous SDK installed.
+            if ([self installedSDKPath]) _state = ZSSDKStateInstalled;
+            else if (_state == ZSSDKStateInstalled)
+                _state = _completedFiles.count ? ZSSDKStatePaused : ZSSDKStateMissing;
+        } else {
+            _committedBytes = [self totalDownloadBytes];
+            _inFlightBytes = 0;
+            _state = ZSSDKStateInstalled;
+            _lastErrorText = nil;
+        }
+        if (_state != ZSSDKStateDownloading) [self endBackgroundTask];
+        [self notify];
+    });
+}
+
+- (BOOL)isSDKRootCandidate:(NSString *)path {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    BOOL isDir = NO;
+    if (![fm fileExistsAtPath:path isDirectory:&isDir] || !isDir) return NO;
+    if ([fm fileExistsAtPath:[path stringByAppendingPathComponent:@".zs-sdk-manifest.json"]])
+        return YES;
+    BOOL systemDir = NO, usrDir = NO;
+    [fm fileExistsAtPath:[path stringByAppendingPathComponent:@"System"] isDirectory:&systemDir];
+    [fm fileExistsAtPath:[path stringByAppendingPathComponent:@"usr"] isDirectory:&usrDir];
+    return systemDir && usrDir &&
+        [fm fileExistsAtPath:[path stringByAppendingPathComponent:@"SDKSettings.json"]];
+}
+
+// Accepts: SDK files at the ZIP root, an `iphoneos-27.3` folder, one
+// wrapper folder holding the SDK, or one wrapper holding
+// `iphoneos-27.3`. __MACOSX/.DS_Store/._* never reach here (the
+// extractor drops them); siblings beside the SDK folder are ignored.
+- (NSString *)locateSDKRootInExtracted:(NSString *)extracted {
+    NSString *named = [extracted stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"iphoneos-%@", ZSSDKVersion]];
+    if ([self isSDKRootCandidate:named]) return named;
+    if ([self isSDKRootCandidate:extracted]) return extracted;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:extracted error:nil]) {
+        if ([name isEqual:@"__MACOSX"] || [name isEqual:@".DS_Store"] ||
+            [name hasPrefix:@"._"]) continue;
+        NSString *child = [extracted stringByAppendingPathComponent:name];
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:child isDirectory:&isDir] && isDir) [dirs addObject:child];
+    }
+    if (dirs.count != 1) return nil;
+    NSString *wrapper = dirs.firstObject;
+    NSString *nested = [wrapper stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"iphoneos-%@", ZSSDKVersion]];
+    if ([self isSDKRootCandidate:nested]) return nested;
+    if ([self isSDKRootCandidate:wrapper]) return wrapper;
+    return nil;
+}
+
+// Full verification against the pinned index. Returns a localized error
+// text, or nil when the tree is exactly the pinned SDK. Missing empty
+// index directories (a ZIP may omit them) are recreated; a shipped
+// journal is dropped. Nothing outside `root` is touched.
+- (NSString *)verifyImportedSDKRoot:(NSString *)root {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableDictionary<NSString *, NSDictionary *> *expectedFiles = [NSMutableDictionary dictionary];
+    NSMutableSet<NSString *> *expectedDirs = [NSMutableSet set];
+    for (NSDictionary *entry in _index[@"entries"]) {
+        if ([entry[@"kind"] isEqual:@"file"]) expectedFiles[entry[@"path"]] = entry;
+        else if ([entry[@"kind"] isEqual:@"dir"]) [expectedDirs addObject:entry[@"path"]];
+    }
+    // A shipped manifest must name this exact index and SDK version.
+    NSString *manifestPath = [root stringByAppendingPathComponent:@".zs-sdk-manifest.json"];
+    if ([fm fileExistsAtPath:manifestPath]) {
+        NSData *data = [NSData dataWithContentsOfFile:manifestPath];
+        id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        if (![parsed isKindOfClass:NSDictionary.class] ||
+            ![parsed[@"indexSHA256"] isEqual:ZSIndexSHA256] ||
+            ![parsed[@"sdkVersion"] isEqual:ZSSDKVersion] ||
+            (parsed[@"sdkName"] && ![parsed[@"sdkName"] isEqual:@"iphoneos"]) ||
+            (parsed[@"files"] &&
+             [parsed[@"files"] unsignedIntegerValue] != expectedFiles.count))
+            return ZSL(@"ملف تحقق SDK داخل ZIP لا يطابق iOS 27.3 SDK المطلوب؛ لم يتغير SDK الحالي.",
+                       @"The SDK manifest inside the ZIP does not match the required iOS 27.3 SDK; the current SDK was not changed.");
+    }
+    NSMutableSet<NSString *> *foundFiles = [NSMutableSet set];
+    NSDirectoryEnumerator *enumerator = [fm enumeratorAtPath:root];
+    for (NSString *relative in enumerator) {
+        if (_importCancellation.cancelled)
+            return ZSL(@"أُلغي الاستيراد؛ لم يتغير SDK الحالي.",
+                       @"Import cancelled; the current SDK was not changed.");
+        NSDictionary *attributes = [enumerator fileAttributes];
+        NSString *type = attributes[NSFileType];
+        if ([type isEqual:NSFileTypeDirectory]) continue;
+        if (![type isEqual:NSFileTypeRegular])
+            return [NSString stringWithFormat:
+                ZSL(@"يحتوي ZIP على رابط أو ملف خاص غير مسموح: %@؛ لم يتغير SDK الحالي.",
+                    @"The ZIP contains a link or special file that is not allowed: %@; the current SDK was not changed."),
+                relative];
+        [foundFiles addObject:relative];
+    }
+    NSSet<NSString *> *allowedExtra = [NSSet setWithObjects:
+        @".zs-sdk-manifest.json", @".zs-journal.json", nil];
+    NSMutableSet<NSString *> *extra = [foundFiles mutableCopy];
+    [extra minusSet:[NSSet setWithArray:expectedFiles.allKeys]];
+    [extra minusSet:allowedExtra];
+    if (extra.count)
+        return [NSString stringWithFormat:
+            ZSL(@"يحتوي ZIP على ملفات ليست من iOS 27.3 SDK (مثال: %@)؛ لم يتغير SDK الحالي.",
+                @"The ZIP contains files that are not part of the iOS 27.3 SDK (for example: %@); the current SDK was not changed."),
+            [extra.allObjects sortedArrayUsingSelector:@selector(compare:)].firstObject];
+    NSMutableSet<NSString *> *missing = [NSMutableSet setWithArray:expectedFiles.allKeys];
+    [missing minusSet:foundFiles];
+    if (missing.count)
+        return [NSString stringWithFormat:
+            ZSL(@"ZIP ناقص: لا يحتوي على %@؛ لم يتغير SDK الحالي.",
+                @"The ZIP is incomplete: it does not contain %@; the current SDK was not changed."),
+            [missing.allObjects sortedArrayUsingSelector:@selector(compare:)].firstObject];
+    NSArray<NSString *> *paths = [expectedFiles.allKeys
+        sortedArrayUsingSelector:@selector(compare:)];
+    NSUInteger checked = 0;
+    NSTimeInterval lastNotify = 0;
+    for (NSString *relative in paths) {
+        if (_importCancellation.cancelled)
+            return ZSL(@"أُلغي الاستيراد؛ لم يتغير SDK الحالي.",
+                       @"Import cancelled; the current SDK was not changed.");
+        NSDictionary *entry = expectedFiles[relative];
+        NSString *path = ZSContainedPath(root, relative);
+        NSDictionary *attributes = path ? [fm attributesOfItemAtPath:path error:nil] : nil;
+        if (!path || [attributes fileSize] != [entry[@"size"] unsignedLongLongValue] ||
+            ![ZSFileSHA256Hex(path) isEqual:entry[@"sha256"]])
+            return [NSString stringWithFormat:
+                ZSL(@"ملف داخل ZIP لا يطابق بصمة iOS 27.3 SDK: %@؛ لم يتغير SDK الحالي.",
+                    @"A file inside the ZIP does not match the iOS 27.3 SDK checksum: %@; the current SDK was not changed."),
+                relative];
+        checked++;
+        NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+        if (now - lastNotify > 0.25) {
+            lastNotify = now;
+            _importStatusText = [NSString stringWithFormat:
+                ZSL(@"جارٍ التحقق من ملفات SDK… %lu من %lu",
+                    @"Verifying SDK files… %lu of %lu"),
+                (unsigned long)checked, (unsigned long)paths.count];
+            [self notify];
+        }
+    }
+    for (NSString *relative in expectedDirs) {
+        NSString *path = ZSContainedPath(root, relative);
+        if (path) [fm createDirectoryAtPath:path withIntermediateDirectories:YES
+                                 attributes:nil error:nil];
+    }
+    [fm removeItemAtPath:[root stringByAppendingPathComponent:@".zs-journal.json"] error:nil];
+    return nil;
+}
+
+// Runs on _queue. Returns a localized error text, or nil once the
+// imported SDK is installed.
+- (NSString *)performImportZipAtURL:(NSURL *)url {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (![self loadIndex]) return _lastErrorText;
+    NSDictionary *attributes = [fm attributesOfItemAtPath:url.path error:nil];
+    unsigned long long zipBytes = [attributes fileSize];
+    if (!zipBytes || zipBytes > ZSImportMaxZipBytes)
+        return ZSL(@"حجم ملف ZIP غير مقبول لاستيراد SDK؛ اختر ZIP لمجلد iphoneos-27.3 فقط.",
+                   @"The ZIP size is not acceptable for an SDK import; choose a ZIP of the iphoneos-27.3 folder only.");
+    NSFileHandle *handle = [NSFileHandle fileHandleForReadingAtPath:url.path];
+    NSData *magic = [handle readDataOfLength:4];
+    [handle closeFile];
+    const uint8_t *bytes = magic.bytes;
+    if (magic.length < 4 || bytes[0] != 'P' || bytes[1] != 'K' ||
+        !((bytes[2] == 3 && bytes[3] == 4) || (bytes[2] == 5 && bytes[3] == 6) ||
+          (bytes[2] == 7 && bytes[3] == 8)))
+        return ZSL(@"الملف المختار ليس ZIP صالحاً.",
+                   @"The selected file is not a valid ZIP.");
+    // Peak extra space: the extracted tree beside the current SDK and
+    // the sandbox ZIP copy. Fail clearly instead of filling the disk.
+    NSNumber *freeBytes = nil;
+    [[NSURL fileURLWithPath:[self sdkRoot]]
+        getResourceValue:&freeBytes
+                  forKey:NSURLVolumeAvailableCapacityForImportantUsageKey error:nil];
+    unsigned long long needed = zipBytes + (256ULL << 20);
+    if (freeBytes && freeBytes.unsignedLongLongValue < needed)
+        return [NSString stringWithFormat:
+            ZSL(@"المساحة الحرة غير كافية للاستيراد (يلزم تقريباً %llu ميغابايت حرة)؛ لم يتغير SDK الحالي.",
+                @"Not enough free space to import (about %llu MB free needed); the current SDK was not changed."),
+            needed >> 20];
+    NSString *uuid = NSUUID.UUID.UUIDString;
+    NSString *extracted = [[self sdkRoot] stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".import-%@", uuid]];
+    NSString *staging = [[self sdkRoot] stringByAppendingPathComponent:
+        [NSString stringWithFormat:@".import-staging-%@", uuid]];
+    __block NSTimeInterval lastNotify = 0;
+    NSError *error = nil;
+    BOOL extractedOK = TMCExtractArchiveWithLimits(
+        url, [NSURL fileURLWithPath:extracted], nil, _importCancellation,
+        ^(NSUInteger files, unsigned long long bytesDone) {
+            NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+            if (now - lastNotify < 0.25) return;
+            lastNotify = now;
+            self->_importStatusText = [NSString stringWithFormat:
+                ZSL(@"جارٍ فك ضغط SDK… %lu ملف · %.0f ميغابايت",
+                    @"Extracting SDK… %lu files · %.0f MB"),
+                (unsigned long)files, bytesDone / 1000000.0];
+            [self notify];
+        },
+        ZSImportMaxExpandedBytes, ZSImportMaxFileBytes, ZSImportMaxEntries, &error);
+    if (!extractedOK) {
+        [fm removeItemAtPath:extracted error:nil];
+        if (_importCancellation.cancelled || error.code == TMCArchiveCancelled)
+            return ZSL(@"أُلغي الاستيراد؛ لم يتغير SDK الحالي.",
+                       @"Import cancelled; the current SDK was not changed.");
+        if (error.code == TMCArchiveLimit)
+            return ZSL(@"ZIP أكبر من حدود iOS 27.3 SDK المسموحة؛ لم يتغير SDK الحالي.",
+                       @"The ZIP exceeds the allowed iOS 27.3 SDK limits; the current SDK was not changed.");
+        return [NSString stringWithFormat:
+            ZSL(@"تعذّر فك ضغط ZIP: %@؛ لم يتغير SDK الحالي.",
+                @"Could not extract the ZIP: %@; the current SDK was not changed."),
+            error.localizedDescription ?: @""];
+    }
+    NSString *root = [self locateSDKRootInExtracted:extracted];
+    if (!root) {
+        [fm removeItemAtPath:extracted error:nil];
+        return ZSL(@"لم يُعثر على مجلد iphoneos-27.3 داخل ZIP؛ ضع ملفات SDK مباشرة أو داخل مجلد واحد. لم يتغير SDK الحالي.",
+                   @"No iphoneos-27.3 folder was found inside the ZIP; put the SDK files at the root or inside one folder. The current SDK was not changed.");
+    }
+    _importStatusText = ZSL(@"جارٍ التحقق من ملفات SDK…", @"Verifying SDK files…");
+    [self notify];
+    NSString *verifyError = [self verifyImportedSDKRoot:root];
+    if (verifyError) {
+        [fm removeItemAtPath:extracted error:nil];
+        return verifyError;
+    }
+    NSError *moveError = nil;
+    if (![fm moveItemAtPath:root toPath:staging error:&moveError]) {
+        [fm removeItemAtPath:extracted error:nil];
+        return moveError.localizedDescription;
+    }
+    [fm removeItemAtPath:extracted error:nil]; // wrapper/siblings, if any
+    NSUInteger fileCount = 0;
+    for (NSDictionary *entry in _index[@"entries"])
+        if ([entry[@"kind"] isEqual:@"file"]) fileCount++;
+    _importStatusText = ZSL(@"جارٍ تثبيت SDK…", @"Installing SDK…");
+    [self notify];
+    NSString *commitError = [self commitStagingAtPath:staging fileCount:fileCount];
+    if (commitError) [fm removeItemAtPath:staging error:nil];
+    return commitError;
+}
+
 - (UIViewController *)downloadViewController {
-    return [NSClassFromString(@"ZSSwiftSDKViewController") new];
+    return [ZSSwiftSDKViewController new];
+}
+- (UIViewController *)importViewController {
+    ZSSwiftSDKViewController *vc = [ZSSwiftSDKViewController new];
+    vc.opensImportPicker = YES;
+    return vc;
 }
 - (UIViewController *)acknowledgementsViewController {
     return [[NSClassFromString(@"ZSAcknowledgementsViewController") alloc]
@@ -1269,9 +1614,6 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
 
 // MARK: - Download screen
 
-@interface ZSSwiftSDKViewController : UIViewController
-@end
-
 @implementation ZSSwiftSDKViewController {
     UILabel *_statusLabel;
     UILabel *_bytesLabel;
@@ -1281,7 +1623,11 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
     UIView *_fill;
     NSLayoutConstraint *_fillWidth;
     UIButton *_primaryButton; // download / pause / resume
+    UIButton *_importButton;  // import ZIP / cancel import
+    UILabel *_importLabel;    // import hint, or live import stage
     UIButton *_deleteButton;
+    BOOL _didOpenImportPicker;
+    BOOL _wasImporting;
     NSTimer *_timer;
 }
 - (UILabel *)labelWithFont:(UIFont *)font color:(UIColor *)color {
@@ -1370,6 +1716,13 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
     [_primaryButton addTarget:self action:@selector(primaryTapped)
              forControlEvents:UIControlEventTouchUpInside];
     [stack addArrangedSubview:_primaryButton];
+    _importButton = [self calmButton];
+    [_importButton addTarget:self action:@selector(importTapped)
+            forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:_importButton];
+    _importLabel = [self labelWithFont:[UIFont systemFontOfSize:13]
+                                 color:UIColor.secondaryLabelColor];
+    [stack addArrangedSubview:_importLabel];
     _deleteButton = [self calmButton];
     [_deleteButton setTitle:ZSL(@"حذف SDK من الجهاز", @"Delete SDK from device")
                    forState:UIControlStateNormal];
@@ -1410,6 +1763,32 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
     _timer = [NSTimer scheduledTimerWithTimeInterval:1 target:self
         selector:@selector(refresh) userInfo:nil repeats:YES];
     [self refresh];
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    if (self.opensImportPicker && !_didOpenImportPicker) {
+        _didOpenImportPicker = YES;
+        ZSSwiftSDKManager *manager = ZSSwiftSDKManager.sharedManager;
+        if (!manager.isImporting && !manager.isDownloading) [self presentImportPicker];
+    }
+}
+- (void)presentImportPicker {
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTTypeZIP] asCopy:YES];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = NO;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+- (void)importTapped {
+    ZSSwiftSDKManager *manager = ZSSwiftSDKManager.sharedManager;
+    if (manager.isImporting) { [manager cancelImport]; return; }
+    if (manager.isDownloading) return;
+    [self presentImportPicker];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)picker
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (url) [ZSSwiftSDKManager.sharedManager importSDKZipAtURL:url];
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
@@ -1468,7 +1847,44 @@ typedef NS_ENUM(NSInteger, ZSSDKState) {
                         forState:UIControlStateNormal];
         _primaryButton.enabled = YES;
     }
-    _deleteButton.hidden = !manager.isInstalled;
+    if (manager.isImporting) {
+        [_importButton setTitle:ZSL(@"إلغاء الاستيراد", @"Cancel import")
+                       forState:UIControlStateNormal];
+        _importButton.enabled = YES;
+        _primaryButton.enabled = NO;
+        _importLabel.text = manager.importStatusText ?:
+            ZSL(@"جارٍ استيراد SDK…", @"Importing SDK…");
+    } else {
+        [_importButton setTitle:manager.isInstalled
+            ? ZSL(@"استيراد SDK من ملف ZIP (استبدال المثبّت)",
+                  @"Import SDK from ZIP (replace installed)")
+            : ZSL(@"استيراد SDK من ملف ZIP", @"Import SDK from ZIP")
+                       forState:UIControlStateNormal];
+        _importButton.enabled = !manager.isDownloading;
+        _importLabel.text = ZSL(
+            @"اختر ملف ZIP لمجلد iphoneos-27.3 المصدَّر من Demo Studio أو Zenith Studio. "
+            @"يُتحقق من كل ملف وبصمته قبل أي استبدال، ولا يُحذف SDK الحالي إلا بعد نجاح التحقق.",
+            @"Choose a ZIP of the iphoneos-27.3 folder exported from Demo Studio or Zenith Studio. "
+            @"Every file and checksum is verified before any replacement, and the current SDK is "
+            @"removed only after verification succeeds.");
+    }
+    _deleteButton.hidden = !manager.isInstalled || manager.isImporting;
+    if (_wasImporting && !manager.isImporting && self.view.window) {
+        BOOL ok = manager.isInstalled && !manager.lastErrorText.length;
+        UIAlertController *alert = [UIAlertController
+            alertControllerWithTitle:ok
+                ? ZSL(@"اكتمل استيراد SDK", @"SDK import complete")
+                : ZSL(@"لم يكتمل استيراد SDK", @"SDK import did not complete")
+            message:ok
+                ? [NSString stringWithFormat:
+                    ZSL(@"SDK مثبّت — iOS %@ SDK", @"Installed — iOS %@ SDK"), ZSSDKVersion]
+                : manager.lastErrorText
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:ZSL(@"حسناً", @"OK")
+            style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
+    }
+    _wasImporting = manager.isImporting;
 }
 - (void)primaryTapped {
     ZSSwiftSDKManager *manager = ZSSwiftSDKManager.sharedManager;

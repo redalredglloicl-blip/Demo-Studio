@@ -1,0 +1,225 @@
+rules_version = '2';
+// Demo Studio — Firestore Security Rules (Build 91 foundation)
+// No account banning in this build: there is no ban UI and no rule that
+// flips or enforces a ban. The profile keeps `banned: false` on create
+// only so a future build can add the feature without a data migration.
+// Deny-by-default. No Cloud Storage (requires Blaze). No service-account
+// material ever ships in the app; admin power comes only from an
+// admins/{uid} document (created in Firebase console) or an `admin`
+// custom claim (set only from a privileged Admin SDK environment).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- helpers ----------
+    function signedIn() { return request.auth != null; }
+    function isOwner(uid) { return signedIn() && request.auth.uid == uid; }
+    function isAdmin() {
+      return signedIn() && (
+        request.auth.token.get('admin', false) == true ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+    function maintenanceOff() {
+      return !exists(/databases/$(database)/documents/config/app) ||
+        get(/databases/$(database)/documents/config/app).data.get('maintenance', false) != true;
+    }
+    // Normal user-data writes: owner, blocked server-side during
+    // maintenance (admins exempt). Reports are exempt on purpose.
+    function canWrite(uid) {
+      return isOwner(uid) && (maintenanceOff() || isAdmin());
+    }
+    function str(v, max) { return v is string && v.size() <= max; }
+    function optStr(d, k, max) { return !(k in d) || d[k] == null || str(d[k], max); }
+
+    // ---------- public remote config ----------
+    // Readable before sign-in (guest / maintenance / forced-update gate).
+    // Contains no secrets. Writable by admins only.
+    match /config/{docId} {
+      allow read: if true;
+      allow create, update: if isAdmin() && docId == 'app'
+        && request.resource.data.keys().hasOnly([
+             'maintenance','maintenanceMessageAr','maintenanceMessageEn',
+             'minBuild','latestBuild','latestVersion','updateUrl',
+             'updateMessageAr','updateMessageEn','flags',
+             'updatedAt','updatedBy'])
+        && request.resource.data.maintenance is bool
+        && request.resource.data.minBuild is int
+        && request.resource.data.minBuild >= 0
+        && request.resource.data.latestBuild is int
+        && request.resource.data.latestBuild >= request.resource.data.minBuild
+        && optStr(request.resource.data, 'maintenanceMessageAr', 500)
+        && optStr(request.resource.data, 'maintenanceMessageEn', 500)
+        && optStr(request.resource.data, 'latestVersion', 32)
+        && optStr(request.resource.data, 'updateUrl', 500)
+        && optStr(request.resource.data, 'updateMessageAr', 500)
+        && optStr(request.resource.data, 'updateMessageEn', 500)
+        && request.resource.data.flags is map
+        && request.resource.data.flags.size() <= 50
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.updatedBy == request.auth.uid;
+      allow delete: if false;
+    }
+
+    // ---------- announcements ----------
+    match /announcements/{id} {
+      allow read: if resource.data.active == true || isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly([
+             'titleAr','titleEn','bodyAr','bodyEn','active','priority',
+             'startsAt','endsAt','createdAt','createdBy','updatedAt'])
+        && str(request.resource.data.titleAr, 200)
+        && optStr(request.resource.data, 'titleEn', 200)
+        && str(request.resource.data.bodyAr, 2000)
+        && optStr(request.resource.data, 'bodyEn', 2000)
+        && request.resource.data.active is bool
+        && request.resource.data.priority is int
+        && request.resource.data.priority >= 0
+        && request.resource.data.priority <= 100;
+      allow delete: if isAdmin();
+    }
+
+    // ---------- admins (console / Admin SDK managed only) ----------
+    // A user may read only their own admin doc (to show the admin UI).
+    // Nobody can grant/revoke admin from the client in v1.
+    match /admins/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow write: if false;
+    }
+
+    // ---------- user profile ----------
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create: if isOwner(uid) && maintenanceOff()
+        && request.resource.data.keys().hasOnly([
+             'uid','email','displayName','photoURL','provider','banned',
+             'createdAt','lastSeenAt','lastBuild','lastVersion','platform'])
+        && request.resource.data.uid == uid
+        && optStr(request.resource.data, 'email', 254)
+        && optStr(request.resource.data, 'displayName', 120)
+        && optStr(request.resource.data, 'photoURL', 500)
+        && request.resource.data.provider in ['google', 'anonymous']
+        && request.resource.data.banned == false
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.lastSeenAt == request.time
+        && request.resource.data.lastBuild is int
+        && str(request.resource.data.lastVersion, 32)
+        && request.resource.data.platform == 'ios';
+      // Owner updates presence/profile only; `banned`, `uid`, `createdAt`,
+      // `provider` are immutable from the client (no ban feature yet).
+      allow update: if canWrite(uid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+             'email','displayName','photoURL','lastSeenAt','lastBuild','lastVersion'])
+        && request.resource.data.lastSeenAt == request.time
+        && optStr(request.resource.data, 'email', 254)
+        && optStr(request.resource.data, 'displayName', 120)
+        && optStr(request.resource.data, 'photoURL', 500);
+      allow delete: if isOwner(uid) || isAdmin();
+
+      // Private synced settings (theme/accent/language/build prefs…).
+      match /private/{docId} {
+        allow read: if isOwner(uid);
+        allow create, update: if canWrite(uid) && docId == 'settings'
+          && request.resource.data.keys().hasOnly(['values','updatedAt','updatedByBuild'])
+          && request.resource.data.values is map
+          && request.resource.data.values.size() <= 100
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid);
+      }
+
+      match /devices/{deviceId} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow create, update: if canWrite(uid)
+          && request.resource.data.keys().hasOnly([
+               'model','iosVersion','appBuild','appVersion','firstSeenAt','lastSeenAt'])
+          && str(request.resource.data.model, 64)
+          && str(request.resource.data.iosVersion, 32)
+          && request.resource.data.appBuild is int
+          && str(request.resource.data.appVersion, 32)
+          && request.resource.data.lastSeenAt == request.time;
+        allow delete: if isOwner(uid);
+      }
+
+      // Project *metadata* only. Project bytes live in Drive appDataFolder
+      // (Cloud Storage for Firebase requires the Blaze plan).
+      match /projects/{projectId} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow create, update: if canWrite(uid)
+          && request.resource.data.keys().hasOnly([
+               'name','bundleId','language','sizeBytes','fileCount','revision',
+               'sha256','driveFileId','driveName','deleted','updatedAt','updatedByBuild'])
+          && str(request.resource.data.name, 200)
+          && optStr(request.resource.data, 'bundleId', 200)
+          && optStr(request.resource.data, 'language', 64)
+          && request.resource.data.sizeBytes is int
+          && request.resource.data.sizeBytes >= 0
+          && request.resource.data.fileCount is int
+          && request.resource.data.fileCount >= 0
+          && request.resource.data.revision is int
+          && request.resource.data.revision >= 1
+          && str(request.resource.data.sha256, 64)
+          && optStr(request.resource.data, 'driveFileId', 128)
+          && optStr(request.resource.data, 'driveName', 200)
+          && request.resource.data.deleted is bool
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner(uid);
+      }
+
+      // Versioned full-backup index; each entry points at one Drive file.
+      match /backups/{backupId} {
+        allow read: if isOwner(uid) || isAdmin();
+        allow create: if canWrite(uid)
+          && request.resource.data.keys().hasOnly([
+               'kind','projectId','driveFileId','driveName','sizeBytes',
+               'sha256','projectCount','appBuild','createdAt'])
+          && request.resource.data.kind in ['full', 'project']
+          && optStr(request.resource.data, 'projectId', 128)
+          && str(request.resource.data.driveFileId, 128)
+          && str(request.resource.data.driveName, 200)
+          && request.resource.data.sizeBytes is int
+          && request.resource.data.sizeBytes >= 0
+          && str(request.resource.data.sha256, 64)
+          && request.resource.data.appBuild is int
+          && request.resource.data.createdAt == request.time;
+        allow update: if false; // backup records are immutable
+        allow delete: if isOwner(uid);
+      }
+    }
+
+    // ---------- problem reports ----------
+    // Creatable during maintenance (that is when users need it), by any
+    // signed-in account including anonymous guests. Rate limiting beyond
+    // size/field validation needs App Check / a server — see plan limits.
+    match /reports/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+             'uid','email','category','title','body','appBuild','appVersion',
+             'iosVersion','deviceModel','status','createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && optStr(request.resource.data, 'email', 254)
+        && request.resource.data.category in ['bug','build','account','sync','other']
+        && str(request.resource.data.title, 200)
+        && request.resource.data.title.size() > 0
+        && str(request.resource.data.body, 5000)
+        && request.resource.data.body.size() > 0
+        && request.resource.data.appBuild is int
+        && str(request.resource.data.appVersion, 32)
+        && str(request.resource.data.iosVersion, 32)
+        && str(request.resource.data.deviceModel, 64)
+        && request.resource.data.status == 'new'
+        && request.resource.data.createdAt == request.time;
+      // Admin triage only; report content is immutable.
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status','adminNote','updatedAt'])
+        && request.resource.data.status in ['new','read','resolved','rejected']
+        && optStr(request.resource.data, 'adminNote', 1000);
+      allow delete: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    // ---------- everything else: denied ----------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

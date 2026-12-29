@@ -1,6 +1,7 @@
 #import "DocumentPresentation.h"
 #import "ZSTheme.h"
 #import "ZSAccount.h"
+#import "ZSFirebase.h"
 #import "Build/TFScreenAwake.h"
 #import "Build/TMCBuildCheckpoint.h"
 #import "RuntimeDiagnostics.h"
@@ -259,7 +260,7 @@ static NSArray<NSString *> *sourcePaths(NSString *root) {
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section{return @"أدخل ملف المشروع ونقر \"افتح\" في الزاوية اليمنى";}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section{return self.entries.count;}
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)index{NSDictionary *item=self.entries[index.row];BOOL directory=[item[@"directory"] boolValue];UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];cell.textLabel.text=item[@"name"];cell.textLabel.lineBreakMode=NSLineBreakByTruncatingMiddle;cell.imageView.image=[UIImage systemImageNamed:directory?@"folder":@"doc.text"];cell.imageView.tintColor=directory?UIColor.secondaryLabelColor:UIColor.secondaryLabelColor;cell.accessoryType=directory?UITableViewCellAccessoryDisclosureIndicator:UITableViewCellAccessoryNone;cell.selectionStyle=directory?UITableViewCellSelectionStyleDefault:UITableViewCellSelectionStyleNone;cell.detailTextLabel.text=directory?@"إلعقْ إلى Enter":@"Project Files";return cell;}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)index{NSDictionary *item=self.entries[index.row];BOOL directory=[item[@"directory"] boolValue];UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];cell.textLabel.text=item[@"name"];cell.textLabel.lineBreakMode=NSLineBreakByTruncatingMiddle;cell.imageView.image=[UIImage systemImageNamed:directory?@"folder":@"doc.text"];[ZSTheme styleIconView:cell.imageView color:directory?UIColor.systemYellowColor:[ZSTheme colorForFileExtension:[item[@"name"] pathExtension]] size:[ZSTheme fileIconTileSize]];cell.accessoryType=directory?UITableViewCellAccessoryDisclosureIndicator:UITableViewCellAccessoryNone;cell.selectionStyle=directory?UITableViewCellSelectionStyleDefault:UITableViewCellSelectionStyleNone;cell.detailTextLabel.text=directory?@"إلعقْ إلى Enter":@"Project Files";return cell;}
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)index{[tableView deselectRowAtIndexPath:index animated:YES];NSDictionary *item=self.entries[index.row];if(![item[@"directory"] boolValue])return;TMCLocalFolders *next=[TMCLocalFolders new];next.directory=[self.directory stringByAppendingPathComponent:item[@"name"]];next.boundary=self.boundary;next.selected=self.selected;[self.navigationController pushViewController:next animated:YES];}
 - (void)choose{if([self.directory isEqual:self.boundary])return;if(self.selected)self.selected(self.directory);}
 - (void)cancel{[self dismissViewControllerAnimated:YES completion:nil];}
@@ -281,7 +282,7 @@ static NSArray<NSString *> *sourcePaths(NSString *root) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)index {
     NSDictionary *project=self.projects[index.row];UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.text=project[@"name"];cell.detailTextLabel.text=[NSString stringWithFormat:@"%@ %@",project[@"relative"],project[@"sources"]];cell.detailTextLabel.numberOfLines=2;
-    cell.imageView.image=[UIImage systemImageNamed:@"folder"];cell.imageView.tintColor=UIColor.secondaryLabelColor;cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return cell;
+    cell.imageView.image=[UIImage systemImageNamed:@"folder"];[ZSTheme styleIconView:cell.imageView color:[ZSTheme colorForKey:cell.textLabel.text]];cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)index {
     [tableView deselectRowAtIndexPath:index animated:YES];if(self.completed)return;self.completed=YES;
@@ -1024,7 +1025,12 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
 @end
 @implementation AppDelegate
 - (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey,id> *)options {if(url.isFileURL){TFIncomingReceive(self.window.rootViewController,url);return YES;}if(([url.scheme isEqual:@"demostudio"]||[url.scheme isEqual:@"tweakforge"])&&[url.host isEqual:@"incoming"]){TFIncomingDrain(self.window.rootViewController);return YES;}return NO;}
-- (void)applicationDidBecomeActive:(UIApplication *)application {TFIncomingDrain(self.window.rootViewController);}
+- (void)applicationDidBecomeActive:(UIApplication *)application {
+    TFIncomingDrain(self.window.rootViewController);
+    // Build 91: throttled remote-config refresh; maintenance/forced-update
+    // gate re-checks over the topmost screen (fail-open, admin bypass).
+    ZSFBRefreshGates(self.window.rootViewController);
+}
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     return YES;
 }
@@ -1046,16 +1052,33 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
     self.window.overrideUserInterfaceStyle=ZSTheme.interfaceStyle;self.window.backgroundColor=ZSTheme.backgroundColor;
     BOOL testing = [NSProcessInfo.processInfo.arguments containsObject:@"--self-test"] || [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-project"];
     self.window.rootViewController = testing ? [[TMCNavigationController alloc] initWithRootViewController:[CompilerController new]] : TMCStudioRoot();
-    if (!testing && !ZSAccountHasAccess()) {
-        // Account choice on first launch only; a persisted Google session
-        // or guest choice means it never shows again.
+    if (!testing) {
+        // Build 91: maintenance/forced-update gate sits ABOVE the account
+        // gate. With empty Firebase config this proceeds immediately and
+        // launch is exactly build 90. Config failures fail open; a valid
+        // existing session is never re-gated by a transient error.
         dispatch_async(dispatch_get_main_queue(), ^{
             UIViewController *root=self.window.rootViewController;
             __weak UIViewController *weakRoot=root;
-            UIViewController *gate=ZSAccountGateController(^{
-                [weakRoot dismissViewControllerAnimated:YES completion:nil];
+            ZSFBHandleLaunchGates(root, ^{
+                if (!ZSAccountHasAccess()) {
+                    // Account choice on first launch only; a persisted
+                    // Google session or guest choice means it never
+                    // shows again.
+                    UIViewController *gate=ZSAccountGateController(^{
+                        [weakRoot dismissViewControllerAnimated:YES completion:^{
+                            ZSAccountFirebaseBootstrap(^(BOOL ok) {
+                                ZSFBPresentAnnouncementsAndUpdateNotice(weakRoot);
+                            });
+                        }];
+                    });
+                    [root presentViewController:gate animated:NO completion:nil];
+                } else {
+                    ZSAccountFirebaseBootstrap(^(BOOL ok) {
+                        ZSFBPresentAnnouncementsAndUpdateNotice(weakRoot);
+                    });
+                }
             });
-            [root presentViewController:gate animated:NO completion:nil];
         });
     }
 #if TARGET_OS_SIMULATOR

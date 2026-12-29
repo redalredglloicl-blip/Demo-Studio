@@ -14,6 +14,8 @@ extern NSString * const ZSThemeChangedNotification;
 + (UIColor *)colorForKey:(NSString *)key;
 + (UIColor *)colorForFileExtension:(NSString *)ext;
 + (NSString *)symbolForFileName:(NSString *)name isDirectory:(BOOL)isDirectory;
++ (CGFloat)iconTileSize;      // standard icon tile, every screen
++ (CGFloat)fileIconTileSize;  // file-list tile, slightly smaller
 + (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color;
 + (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color size:(CGFloat)size;
 + (void)solidFillView:(UIView *)view colors:(NSArray<UIColor *> *)colors;

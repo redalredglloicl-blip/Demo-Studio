@@ -17,6 +17,21 @@ static NSString * const kMode = @"ZSAppearanceMode";
     else if (lum < 0.12) { CGFloat f = (0.12-lum); r+=f; g+=f; b+=f; }
     return [UIColor colorWithRed:MIN(r,1) green:MIN(g,1) blue:MIN(b,1) alpha:1];
 }
+// Build 91: the app color recolors ONLY the tab bar icons. Every other
+// icon keeps its original color, so nothing outside the tab bar may
+// inherit the accent tint. This is the original window tint from
+// main.m, restored wherever the accent used to be pushed.
++ (UIColor *)neutralTintColor {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *trait) {
+        return trait.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithRed:0.789 green:0.789 blue:0.789 alpha:1]
+            : [UIColor colorWithRed:0.322 green:0.322 blue:0.322 alpha:1];
+    }];
+}
+// One icon geometry everywhere: standard tile 52 (was 44), file tile
+// 44 (was 36, still slightly smaller than standard, as before).
++ (CGFloat)iconTileSize { return 52; }
++ (CGFloat)fileIconTileSize { return 44; }
 + (UIColor *)backgroundColor {
     return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
         return traits.userInterfaceStyle == UIUserInterfaceStyleDark
@@ -63,11 +78,13 @@ static NSString * const kMode = @"ZSAppearanceMode";
     vc.navigationController.overrideUserInterfaceStyle = style;
     if (vc.isViewLoaded) {
         vc.view.window.overrideUserInterfaceStyle = style;
-        vc.view.tintColor = [self accentColor];
+        vc.view.tintColor = [self neutralTintColor];
         if ([vc isKindOfClass:UITableViewController.class])
             ((UITableViewController *)vc).tableView.backgroundColor = [self backgroundColor];
     }
-    vc.navigationController.navigationBar.tintColor = [self accentColor];
+    // Navigation-bar icons keep their original label color; only the
+    // tab bar icons follow the app color.
+    vc.navigationController.navigationBar.tintColor = UIColor.labelColor;
     vc.tabBarController.tabBar.tintColor = [self accentColor];
 }
 + (void)applyToHierarchy:(UIViewController *)vc visited:(NSMutableSet *)visited {
@@ -75,15 +92,15 @@ static NSString * const kMode = @"ZSAppearanceMode";
     [visited addObject:vc];
     vc.overrideUserInterfaceStyle = [self interfaceStyle];
     if (vc.isViewLoaded) {
-        vc.view.tintColor = [self accentColor];
+        vc.view.tintColor = [self neutralTintColor];
         if ([vc isKindOfClass:UITableViewController.class])
             ((UITableViewController *)vc).tableView.backgroundColor = [self backgroundColor];
         [self tintSubviews:vc.view];
     }
     if ([vc isKindOfClass:UINavigationController.class]) {
         UINavigationController *nav = (id)vc;
-        nav.navigationBar.tintColor = [self accentColor];
-        nav.toolbar.tintColor = [self accentColor];
+        nav.navigationBar.tintColor = UIColor.labelColor;
+        nav.toolbar.tintColor = UIColor.labelColor;
         for (UIViewController *child in nav.viewControllers) [self applyToHierarchy:child visited:visited];
     }
     if ([vc isKindOfClass:UITabBarController.class]) {
@@ -97,7 +114,10 @@ static NSString * const kMode = @"ZSAppearanceMode";
 }
 + (void)tintSubviews:(UIView *)view {
     for (UIView *sub in view.subviews) {
-        sub.tintColor = [self accentColor];
+        // Build 91: never push the accent tint into subviews. Doing so
+        // recolored every icon (white tile glyphs included); icons keep
+        // the original color they were created with. Only accent text
+        // (tag 8201) and card backgrounds are refreshed here.
         if ([sub isKindOfClass:UILabel.class] && sub.tag == 8201)
             ((UILabel *)sub).textColor = [self accentColor];
         if ([sub isKindOfClass:UITableViewCell.class])
@@ -118,7 +138,7 @@ static NSString * const kMode = @"ZSAppearanceMode";
             for (UIWindow *window in scene.windows) {
                 window.overrideUserInterfaceStyle = [self interfaceStyle];
                 window.backgroundColor = [self backgroundColor];
-                window.tintColor = [self accentColor];
+                window.tintColor = [self neutralTintColor];
                 [self applyToHierarchy:window.rootViewController visited:[NSMutableSet set]];
             }
         }
@@ -147,7 +167,7 @@ static NSString * const kMode = @"ZSAppearanceMode";
     if ([@[@"md",@"txt"] containsObject:ext]) return UIColor.systemTealColor;
     if ([@[@"html",@"css"] containsObject:ext]) return UIColor.systemRedColor;
     if ([@[@"sh",@"py",@"rb",@"pl"] containsObject:ext]) return UIColor.systemGreenColor;
-    return [self accentColor];
+    return UIColor.systemGrayColor;
 }
 + (NSString *)symbolForFileName:(NSString *)name isDirectory:(BOOL)isDirectory {
     if (isDirectory) return @"folder.fill";
@@ -182,7 +202,7 @@ static NSString * const kMode = @"ZSAppearanceMode";
     return map[ext] ?: @"doc.fill";
 }
 + (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color {
-    [self styleIconView:imageView color:color size:44];
+    [self styleIconView:imageView color:color size:[self iconTileSize]];
 }
 + (void)styleIconView:(UIImageView *)imageView color:(UIColor *)color size:(CGFloat)size {
     // iOS Settings style: white glyph in solid colored rounded square,
@@ -194,7 +214,7 @@ static NSString * const kMode = @"ZSAppearanceMode";
     imageView.clipsToBounds = YES;
     imageView.contentMode = UIViewContentModeCenter;
     if (imageView.image && imageView.image.isSymbolImage) {
-        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:size*0.52 weight:UIImageSymbolWeightSemibold];
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:size*0.50 weight:UIImageSymbolWeightSemibold];
         UIImage *configured = [imageView.image imageByApplyingSymbolConfiguration:config];
         if (configured) imageView.image = [configured imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     }
@@ -210,7 +230,7 @@ static NSString * const kMode = @"ZSAppearanceMode";
     // No gradients (user order): solid accent-tinted fill only.
     for (CALayer *layer in [view.layer.sublayers copy])
         if ([layer.name isEqual:@"ZSSolidFill"]) [layer removeFromSuperlayer];
-    view.backgroundColor = colors.firstObject ?: [self accentColor];
+    view.backgroundColor = colors.firstObject ?: UIColor.systemBlueColor;
 }
 + (UIImage *)avatarImageForName:(NSString *)name size:(CGFloat)size {
     UIColor *color = [self colorForKey:name ?: @""];
@@ -277,7 +297,7 @@ static NSString *ZSAppearanceLoc(NSString *arabic, NSString *english) {
     } else if (i.section == 1) {
         c.textLabel.text = ZSAppearanceLoc(@"اختر أي لون", @"Pick Any Color");
         c.imageView.image = [UIImage systemImageNamed:@"paintpalette.fill"];
-        [ZSTheme styleIconView:c.imageView color:[ZSTheme accentColor]];
+        [ZSTheme styleIconView:c.imageView color:[ZSTheme colorForKey:@"paintpalette"]];
         UIColorWell *well = [[UIColorWell alloc] initWithFrame:CGRectMake(0,0,44,32)];
         well.selectedColor = [ZSTheme accentColor]; well.supportsAlpha = NO;
         [well addTarget:self action:@selector(colorWellChanged:) forControlEvents:UIControlEventValueChanged];
@@ -286,7 +306,7 @@ static NSString *ZSAppearanceLoc(NSString *arabic, NSString *english) {
         c.textLabel.text = @"Demo Studio";
         c.textLabel.textColor = [ZSTheme accentColor];
         c.textLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
-        c.imageView.image = [ZSTheme avatarImageForName:@"Demo Studio" size:44];
+        c.imageView.image = [ZSTheme avatarImageForName:@"Demo Studio" size:[ZSTheme iconTileSize]];
         c.selectionStyle = UITableViewCellSelectionStyleNone;
     }
     return c;

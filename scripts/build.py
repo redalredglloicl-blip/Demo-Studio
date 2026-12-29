@@ -22,6 +22,14 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 # together when the new client is created in Google Cloud.
 GOOGLE_OAUTH_CLIENT_ID = '763030917538-viqnitgcdjpklsj6ouqfupbecoomt24v.apps.googleusercontent.com'
 GOOGLE_OAUTH_REVERSED_ID = 'com.googleusercontent.apps.763030917538-viqnitgcdjpklsj6ouqfupbecoomt24v'
+# Firebase (Build 91, REST only, no SDK). Fill all three from the Firebase
+# console iOS app registration (GoogleService-Info.plist: API_KEY,
+# PROJECT_ID, GOOGLE_APP_ID) after the console steps in docs/FIREBASE.md.
+# Empty = Firebase off: rows hidden, app behaves as build 90. Never invent
+# values here; a partial set also leaves Firebase off.
+FIREBASE_API_KEY = ''
+FIREBASE_PROJECT_ID = ''
+FIREBASE_APP_ID = ''
 parser = argparse.ArgumentParser()
 parser.add_argument('--simulator', action='store_true')
 parser.add_argument('--sdk-root', type=pathlib.Path, help='Real platform SDK used for compilation and linking (not the embedded tweak SDK)')
@@ -171,6 +179,9 @@ info = {
     'CFBundleDocumentTypes': [{'CFBundleTypeName':'Demo Studio Files','CFBundleTypeRole':'Editor','LSHandlerRank':'Alternate','LSItemContentTypes':['public.data','public.archive','public.source-code']}],
     'CFBundleURLTypes': [{'CFBundleURLName':'Demo Studio Incoming','CFBundleURLSchemes':['demostudio',GOOGLE_OAUTH_REVERSED_ID]}],
     'ZSGoogleOAuthClientID': GOOGLE_OAUTH_CLIENT_ID,
+    'ZSFirebaseAPIKey': FIREBASE_API_KEY,
+    'ZSFirebaseProjectID': FIREBASE_PROJECT_ID,
+    'ZSFirebaseAppID': FIREBASE_APP_ID,
     'UIApplicationSceneManifest': {
         'UIApplicationSupportsMultipleScenes': False,
         'UISceneConfigurations': {
@@ -345,7 +356,7 @@ cmd = ['xcrun', '--sdk', sdk, 'clang', '-arch', arch, '-isysroot', sysroot,
        '-Wl,-needed_framework,libLLVM',
        # /usr/lib/swift: the Swift manager object links @rpath/libswift*.dylib;
        # without this rpath dyld kills the app before main() on launch.
-       '-Wl,-rpath,@executable_path/Frameworks', '-Wl,-rpath,/usr/lib/swift', str(ROOT / 'App/main.m'), str(ROOT / 'App/Build/TMCBuildCheckpoint.m'), str(ROOT / 'App/Build/TFScreenAwake.m'), str(ROOT / 'App/Build/ZSBuildBackground.m'), str(ROOT / 'App/RuntimeDiagnostics.m'), str(ROOT / 'App/ArchiveImport.m'), str(ROOT / 'App/TheosMakefile.m'), str(ROOT / 'App/DebPackage.m'), str(ROOT / 'App/OutputNaming.m'), str(ROOT / 'App/CompatibilityRepair.m'), str(ROOT / 'App/ZSTheme.m'), str(ROOT / 'App/ZSAccount.m'), str(ROOT / 'App/Studio.m'), str(ROOT / 'App/StudioLanguage.m'), str(ROOT / 'App/IPAStudio.m'), str(ROOT / 'App/ZSSwiftSDK.m'), str(ROOT / 'App/IPATools.m'), str(ROOT / 'App/IPAProEditor.m'), str(ROOT / 'App/ProjectSafety.m'), str(ROOT / 'App/ProjectTrash.m'), str(ROOT / 'App/GlassSupport.m'), str(ROOT / 'App/GitService.m'), str(ROOT / 'App/GitUI.m'), str(ROOT / 'App/GitHubRepositories.m'), str(ROOT / 'App/GitPATGuide.m'), str(ROOT / 'App/LinkSupport.m'), str(ROOT / 'App/GitAutomation.m'), str(ROOT / 'App/GitDiffView.m'), str(gitlib), str(ROOT / 'Vendor/MBProgressHUD/MBProgressHUD.m'), str(activity_object), '-o', str(app / 'DemoStudio')]
+       '-Wl,-rpath,@executable_path/Frameworks', '-Wl,-rpath,/usr/lib/swift', str(ROOT / 'App/main.m'), str(ROOT / 'App/Build/TMCBuildCheckpoint.m'), str(ROOT / 'App/Build/TFScreenAwake.m'), str(ROOT / 'App/Build/ZSBuildBackground.m'), str(ROOT / 'App/RuntimeDiagnostics.m'), str(ROOT / 'App/ArchiveImport.m'), str(ROOT / 'App/TheosMakefile.m'), str(ROOT / 'App/DebPackage.m'), str(ROOT / 'App/OutputNaming.m'), str(ROOT / 'App/CompatibilityRepair.m'), str(ROOT / 'App/ZSTheme.m'), str(ROOT / 'App/ZSAccount.m'), str(ROOT / 'App/ZSFirebase.m'), str(ROOT / 'App/ZSAdmin.m'), str(ROOT / 'App/Studio.m'), str(ROOT / 'App/StudioLanguage.m'), str(ROOT / 'App/IPAStudio.m'), str(ROOT / 'App/ZSSwiftSDK.m'), str(ROOT / 'App/IPATools.m'), str(ROOT / 'App/IPAProEditor.m'), str(ROOT / 'App/ProjectSafety.m'), str(ROOT / 'App/ProjectTrash.m'), str(ROOT / 'App/GlassSupport.m'), str(ROOT / 'App/GitService.m'), str(ROOT / 'App/GitUI.m'), str(ROOT / 'App/GitHubRepositories.m'), str(ROOT / 'App/GitPATGuide.m'), str(ROOT / 'App/LinkSupport.m'), str(ROOT / 'App/GitAutomation.m'), str(ROOT / 'App/GitDiffView.m'), str(gitlib), str(ROOT / 'Vendor/MBProgressHUD/MBProgressHUD.m'), str(activity_object), '-o', str(app / 'DemoStudio')]
 for swift_lib_path in swift_lib_paths:
     # Search path only: these are build-machine toolchain/SDK directories.
     # The Swift runtime itself ships in /usr/lib/swift on device, so no

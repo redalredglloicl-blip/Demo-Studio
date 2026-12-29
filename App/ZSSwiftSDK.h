@@ -30,6 +30,10 @@ extern NSNotificationName const ZSSwiftSDKStateDidChangeNotification;
 /// the download screen never cancels it.
 @property (nonatomic, readonly) BOOL isDownloading;
 @property (nonatomic, readonly) BOOL isPaused;
+/// YES while a user-picked SDK ZIP is being extracted/verified/installed.
+@property (nonatomic, readonly) BOOL isImporting;
+/// Localized stage text while importing (extracting/verifying counts).
+@property (nonatomic, readonly, nullable) NSString *importStatusText;
 /// Exact byte counters for the pinned download (compressed ranges,
 /// including the 16-byte pbzx headers between chunks of one run).
 @property (nonatomic, readonly) long long totalDownloadBytes;
@@ -44,6 +48,9 @@ extern NSNotificationName const ZSSwiftSDKStateDidChangeNotification;
 /// The «Swift SDK» download screen (status, MB counters, remaining,
 /// ETA, pause/resume, safety text).
 - (UIViewController *)downloadViewController;
+/// The same Swift SDK screen, opening the Files picker for an SDK ZIP
+/// import as soon as it appears (Settings row under «Swift SDK»).
+- (UIViewController *)importViewController;
 /// Acknowledgements screen: AGPL text, Appwright NOTICE and the
 /// third-party licenses bundled in Resources/ThirdPartyNotices.
 - (UIViewController *)acknowledgementsViewController;

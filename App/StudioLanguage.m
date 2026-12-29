@@ -2,6 +2,7 @@
 #import "ZSTheme.h"
 #import "StudioLanguage.h"
 #import <objc/runtime.h>
+#import <stdlib.h>
 BOOL ZSStudioLanguageIsEnglish(void){return [[NSUserDefaults.standardUserDefaults stringForKey:@"StudioLanguage"] isEqual:@"en"];}
 
 static NSArray *ZSSplitFormat(NSString *s){
@@ -64,6 +65,7 @@ static NSDictionary *ZSMap(void){static NSDictionary *m;static dispatch_once_t o
 @"حول":@"About",
 @"الإقرارات والتراخيص":@"Acknowledgements",
 @"Swift SDK":@"Swift SDK",
+@"استيراد Swift SDK من ZIP":@"Import Swift SDK from ZIP",
 @"استيراد صورة":@"Import Image",
 @"وُجدت شيفرة لوحة مفاتيح في مجلد Keyboard: %@.keyboard — تنبيه: يستهلك معرّف تطبيق إضافياً (App ID) عند التوقيع.":@"Keyboard code found in the Keyboard folder: %@.keyboard — Note: it uses an extra App ID when signing.",
 @"امتداد لوحة المفاتيح":@"Keyboard Extension",
@@ -2688,7 +2690,6 @@ static void ZSSwizzleClass(Class c,SEL orig,SEL repl){
 @implementation UINavigationItem (ZSBack)
 - (void)zs_navItemSetBackButtonTitle:(NSString *)t{[self zs_navItemSetBackButtonTitle:ZSStudioLocalized(t)];}
 @end
-static void ZSRefreshView(UIView *v);
 @interface ZSStudioLanguageInstaller : NSObject @end
 @implementation ZSStudioLanguageInstaller
 + (void)load{
@@ -2723,34 +2724,6 @@ static void ZSRefreshView(UIView *v);
  [UIView appearance].semanticContentAttribute=ZSStudioLanguageIsEnglish()?UISemanticContentAttributeForceLeftToRight:UISemanticContentAttributeForceRightToLeft;
 }
 @end
-static void ZSRefreshView(UIView *v){
- if([v isKindOfClass:UILabel.class]){UILabel *l=(id)v;l.text=l.text;}
- if([v isKindOfClass:UIButton.class]){UIButton *b=(id)v;if(b.configuration)b.configuration=b.configuration;else [b setTitle:[b titleForState:UIControlStateNormal] forState:UIControlStateNormal];}
- if([v isKindOfClass:UITextField.class]){UITextField *f=(id)v;f.placeholder=f.placeholder;}
- if([v isKindOfClass:UISearchBar.class]){UISearchBar *b=(id)v;b.placeholder=b.placeholder;}
- if([v isKindOfClass:UITextView.class]&&!((UITextView *)v).editable){UITextView *t=(id)v;t.text=t.text;}
- if([v isKindOfClass:UISegmentedControl.class]){UISegmentedControl *c=(id)v;for(NSUInteger i=0;i<c.numberOfSegments;i++)[c setTitle:[c titleForSegmentAtIndex:i] forSegmentAtIndex:i];}
- for(UIView *s in v.subviews)ZSRefreshView(s);
-}
-static void ZSRefreshController(UIViewController *vc){
- if(!vc)return;
- if(vc.title.length)vc.title=vc.title;
- UINavigationItem *item=vc.navigationItem;
- if(item.title.length)item.title=item.title;
- if(item.backButtonTitle.length)item.backButtonTitle=item.backButtonTitle;
- if(item.prompt.length)item.prompt=item.prompt;
- NSMutableArray<UIBarButtonItem *> *bars=[NSMutableArray new];
- if(item.leftBarButtonItem)[bars addObject:item.leftBarButtonItem];
- if(item.rightBarButtonItem)[bars addObject:item.rightBarButtonItem];
- [bars addObjectsFromArray:item.leftBarButtonItems?:@[]];
- [bars addObjectsFromArray:item.rightBarButtonItems?:@[]];
- [bars addObjectsFromArray:vc.toolbarItems?:@[]];
- for(UIBarButtonItem *bar in bars)if(bar.title.length)bar.title=bar.title;
- if(vc.tabBarItem.title.length)vc.tabBarItem.title=vc.tabBarItem.title;
- if([vc isKindOfClass:UITableViewController.class])[((UITableViewController *)vc).tableView reloadData];
- for(UIViewController *child in vc.childViewControllers)ZSRefreshController(child);
- if(vc.presentedViewController)ZSRefreshController(vc.presentedViewController);
-}
 @interface ZSStudioLanguagePicker : UITableViewController @end
 @implementation ZSStudioLanguagePicker
 - (void)viewDidLoad{[super viewDidLoad];self.title=@"اللغة";}
@@ -2761,11 +2734,33 @@ static void ZSRefreshController(UIViewController *vc){
  c.accessoryType=(ZSStudioLanguageIsEnglish()==en)?UITableViewCellAccessoryCheckmark:UITableViewCellAccessoryNone;return c;}
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i{
  [t deselectRowAtIndexPath:i animated:YES];
- [NSUserDefaults.standardUserDefaults setObject:i.row==1?@"en":@"ar" forKey:@"StudioLanguage"];
- [UIView appearance].semanticContentAttribute=i.row==1?UISemanticContentAttributeForceLeftToRight:UISemanticContentAttributeForceRightToLeft;
- for(UIWindow *w in UIApplication.sharedApplication.windows){w.semanticContentAttribute=[UIView appearance].semanticContentAttribute;ZSRefreshView(w);ZSRefreshController(w.rootViewController);}
- self.title=@"اللغة";[t reloadData];
- if(self.navigationController.viewControllers.count>1){UIViewController *prev=self.navigationController.viewControllers[self.navigationController.viewControllers.count-2];prev.title=prev.title;if([prev isKindOfClass:UITableViewController.class])[((UITableViewController *)prev).tableView reloadData];}
+ BOOL english=i.row==1;
+ if(ZSStudioLanguageIsEnglish()==english)return;
+ // Same contract as appearance/color: nothing is saved until the user
+ // confirms the restart; cancelling reloads the picker from the still
+ // current language, so the checkmark visibly stays/reverts.
+ BOOL currentEnglish=ZSStudioLanguageIsEnglish();
+ UIAlertController *alert=[UIAlertController
+  alertControllerWithTitle:currentEnglish?@"Restart Required to Apply the Change":@"يلزم إعادة تشغيل التطبيق لتطبيق التغيير"
+  message:nil preferredStyle:UIAlertControllerStyleAlert];
+ __weak typeof(self) weak=self;
+ [alert addAction:[UIAlertAction
+  actionWithTitle:currentEnglish?@"Cancel":@"إلغاء"
+  style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){
+   [weak.tableView reloadData];
+  }]];
+ [alert addAction:[UIAlertAction
+  actionWithTitle:currentEnglish?@"Restart":@"إعادة التشغيل"
+  style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+   [NSUserDefaults.standardUserDefaults setObject:english?@"en":@"ar" forKey:@"StudioLanguage"];
+   [NSUserDefaults.standardUserDefaults synchronize];
+   // iOS has no public self-restart API; closing is the reliable way
+   // to rebuild every screen (and layout direction) in the saved
+   // language on the next launch.
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),
+                  dispatch_get_main_queue(),^{exit(0);});
+  }]];
+ [self presentViewController:alert animated:YES completion:nil];
 }
 @end
 UIViewController *ZSStudioLanguageController(void){return [[ZSStudioLanguagePicker alloc]initWithStyle:UITableViewStyleInsetGrouped];}

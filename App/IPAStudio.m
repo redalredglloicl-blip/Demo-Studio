@@ -4664,6 +4664,7 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
     cell.textLabel.text = folder.length ? folder : @"جذر المشروع";
     cell.textLabel.semanticContentAttribute = folder.length ? UISemanticContentAttributeForceLeftToRight : UISemanticContentAttributeForceRightToLeft;
     cell.imageView.image = [UIImage systemImageNamed:@"folder"];
+    [ZSTheme styleIconView:cell.imageView color:UIColor.systemYellowColor size:[ZSTheme fileIconTileSize]];
     cell.accessoryType = UITableViewCellAccessoryNone;
     return cell;
 }
@@ -5139,7 +5140,7 @@ static NSDictionary *IPAPendingMove;
     cell.textLabel.font = [UIFont systemFontOfSize:17];
     BOOL isDir = NO; [NSFileManager.defaultManager fileExistsAtPath:[self pathForEntry:_files[indexPath.row]] isDirectory:&isDir];
     cell.imageView.image = [UIImage systemImageNamed:[ZSTheme symbolForFileName:_files[indexPath.row] isDirectory:isDir]];
-    [ZSTheme styleIconView:cell.imageView color:isDir ? UIColor.systemYellowColor : [ZSTheme colorForFileExtension:_files[indexPath.row].pathExtension] size:36];
+    [ZSTheme styleIconView:cell.imageView color:isDir ? UIColor.systemYellowColor : [ZSTheme colorForFileExtension:_files[indexPath.row].pathExtension] size:[ZSTheme fileIconTileSize]];
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -5896,7 +5897,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     [_headerView addSubview:_headerCard];
 
     UIImageView *logo = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"app.badge.fill"]];
-    [ZSTheme styleIconView:logo color:UIColor.systemBlueColor size:68];
+    [ZSTheme styleIconView:logo color:UIColor.systemBlueColor size:76];
     _headerTitle = [UILabel new];
     _headerTitle.text = @"بناء IPA";
     _headerTitle.font = [UIFont systemFontOfSize:24 weight:UIFontWeightBold];
@@ -5966,7 +5967,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     _openLatestButton.configuration = open;
     _openLatestButton.enabled = _latestProjectPath != nil;
     _openLatestButton.alpha = _openLatestButton.enabled ? 1.0 : 0.45;
-    self.navigationItem.rightBarButtonItem.tintColor = ZSTheme.accentColor;
+    self.navigationItem.rightBarButtonItem.tintColor = UIColor.labelColor;
     [self layoutHeader];
 }
 - (void)viewDidLoad {
@@ -5976,7 +5977,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     self.tableView.separatorColor = UIColor.separatorColor;
     self.tableView.rowHeight = 76;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemAdd target:self action:@selector(createProject)];
-    self.navigationItem.rightBarButtonItem.tintColor = ZSTheme.accentColor;
+    self.navigationItem.rightBarButtonItem.tintColor = UIColor.labelColor;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshHeader)
                                                name:ZSThemeChangedNotification object:nil];
     [self buildHeader];
@@ -6024,7 +6025,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
         cell.textLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
         cell.textLabel.textColor = UIColor.secondaryLabelColor;
         cell.imageView.image = [UIImage systemImageNamed:@"folder.badge.plus"];
-        [ZSTheme styleIconView:cell.imageView color:ZSTheme.accentColor];
+        [ZSTheme styleIconView:cell.imageView color:UIColor.systemBlueColor];
         cell.accessoryType = UITableViewCellAccessoryNone;
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         return cell;
@@ -6045,13 +6046,13 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
         }
     }
     if (projectIcon) {
-        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(49, 49)];
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(56, 56)];
         cell.imageView.image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0,0,49,49) cornerRadius:13] addClip];
-            [projectIcon drawInRect:CGRectMake(0,0,49,49)];
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0,0,56,56) cornerRadius:15] addClip];
+            [projectIcon drawInRect:CGRectMake(0,0,56,56)];
         }];
     } else {
-        cell.imageView.image = [ZSTheme avatarImageForName:cell.textLabel.text size:49];
+        cell.imageView.image = [ZSTheme avatarImageForName:cell.textLabel.text size:56];
     }
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator; return cell;
 }

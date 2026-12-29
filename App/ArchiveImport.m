@@ -46,8 +46,14 @@ static BOOL IgnoreMetadata(NSString *path) {
     return NO;
 }
 
-BOOL TMCExtractArchive(NSURL *input, NSURL *destination, NSString *password,
-                       NSProgress *cancellation, TMCArchiveProgress progress, NSError **outError) {
+BOOL TMCExtractArchiveWithLimits(NSURL *input, NSURL *destination, NSString *password,
+                                 NSProgress *cancellation, TMCArchiveProgress progress,
+                                 unsigned long long maxExpandedBytes,
+                                 unsigned long long maxFileBytes,
+                                 NSUInteger maxEntries, NSError **outError) {
+    const unsigned long long limitExpanded = maxExpandedBytes ? maxExpandedBytes : TMCMaxExpanded;
+    const unsigned long long limitFile = maxFileBytes ? maxFileBytes : TMCMaxFile;
+    const NSUInteger limitEntries = maxEntries ? maxEntries : TMCMaxEntries;
     NSError *failure=nil;
     NSFileManager *fm=NSFileManager.defaultManager;
     if([fm fileExistsAtPath:destination.path])return Fail(outError,TMCArchiveInvalid,@"فك الضغط destination directory موجود بالفعل");
@@ -80,7 +86,7 @@ BOOL TMCExtractArchive(NSURL *input, NSURL *destination, NSString *password,
                 NSString *message=ArchiveFailure(reader);
                 ok=Fail(&failure,([message.lowercaseString containsString:@"passphrase"]||[message.lowercaseString containsString:@"password"])?TMCArchivePassword:TMCArchiveInvalid,message);break;
             }
-            if(++count>TMCMaxEntries){ok=Fail(&failure,TMCArchiveLimit,@"الأرشيف entries exceeding 100,000");break;}
+            if(++count>limitEntries){ok=Fail(&failure,TMCArchiveLimit,[NSString stringWithFormat:@"الأرشيف entries exceeding %lu", (unsigned long)limitEntries]);break;}
             NSString *name=EntryName(entry);NSString *relative=CleanRelativePath(name);
             if(!relative){ok=Fail(&failure,TMCArchiveInvalid,@"الأرشيف contains cross-border paths or invalid documents First Name");break;}
             if(IgnoreMetadata(relative)){if(archive_read_data_skip(reader)<ARCHIVE_WARN){ok=Fail(&failure,TMCArchiveInvalid,ArchiveFailure(reader));break;}continue;}
@@ -103,8 +109,8 @@ BOOL TMCExtractArchive(NSURL *input, NSURL *destination, NSString *password,
             if([seen containsObject:collision]){ok=Fail(&failure,TMCArchiveInvalid,[NSString stringWithFormat:@"الأرشيف has a renamed file: %@",relative]);break;}
             [seen addObject:collision];
             la_int64_t declared=archive_entry_size(entry);
-            if(declared>(la_int64_t)TMCMaxFile||(declared>0&&(unsigned long long)declared>TMCMaxExpanded-total)){
-                ok=Fail(&failure,TMCArchiveLimit,@"فك الضغط Limit: ملف واحد 1 زاي باء، المجموع 4 ح");break;
+            if(declared>(la_int64_t)limitFile||(declared>0&&(unsigned long long)declared>limitExpanded-total)){
+                ok=Fail(&failure,TMCArchiveLimit,[NSString stringWithFormat:@"تجاوز الأرشيف حد الحجم المسموح (ملف واحد %llu ميغابايت، المجموع %llu ميغابايت)", limitFile >> 20, limitExpanded >> 20]);break;
             }
             if(![fm createDirectoryAtPath:target.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:&failure]){ok=NO;break;}
             int fd=open(target.fileSystemRepresentation,O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW,0600);
@@ -112,7 +118,7 @@ BOOL TMCExtractArchive(NSURL *input, NSURL *destination, NSString *password,
             unsigned long long fileBytes=0;char buffer[65536];la_ssize_t length;
             while((length=archive_read_data(reader,buffer,sizeof(buffer)))>0){
                 if(cancellation.cancelled){ok=Fail(&failure,TMCArchiveCancelled,@"طراز فك الضغط");break;}
-                if((unsigned long long)length>TMCMaxFile-fileBytes||(unsigned long long)length>TMCMaxExpanded-total){ok=Fail(&failure,TMCArchiveLimit,@"فك الضغط Limit: ملف واحد 1 زاي باء، المجموع 4 ح");break;}
+                if((unsigned long long)length>limitFile-fileBytes||(unsigned long long)length>limitExpanded-total){ok=Fail(&failure,TMCArchiveLimit,[NSString stringWithFormat:@"تجاوز الأرشيف حد الحجم المسموح (ملف واحد %llu ميغابايت، المجموع %llu ميغابايت)", limitFile >> 20, limitExpanded >> 20]);break;}
                 size_t written=0;
                 while(written<(size_t)length){ssize_t n=write(fd,buffer+written,(size_t)length-written);if(n<0&&errno==EINTR)continue;if(n<=0){ok=Fail(&failure,TMCArchiveInvalid,@"لم يكتب إلى ملف فك الضغط، وتحقق من المتبقي من مساحة التخزين");break;}written+=(size_t)n;}
                 if(!ok)break;
@@ -139,6 +145,12 @@ BOOL TMCExtractArchive(NSURL *input, NSURL *destination, NSString *password,
     if(!ok)[fm removeItemAtURL:destination error:nil];
     if(outError)*outError=failure;
     return ok;
+}
+
+BOOL TMCExtractArchive(NSURL *input, NSURL *destination, NSString *password,
+                       NSProgress *cancellation, TMCArchiveProgress progress, NSError **error) {
+    return TMCExtractArchiveWithLimits(input, destination, password, cancellation,
+                                       progress, 0, 0, 0, error);
 }
 
 BOOL TMCExtractDebPackage(NSURL *input, NSURL *destination,
