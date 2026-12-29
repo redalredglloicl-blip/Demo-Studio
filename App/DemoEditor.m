@@ -4393,6 +4393,7 @@ __attribute__((used)) static const DemoEditorInterpose kDemoEditorInterposers[] 
 	DemoEditorArrowButton *_speedDownButton;
 	UILabel *_speedLabel;
 	BOOL _speedArrowsVisible;
+	NSUInteger _setupAttempts;
 	BOOL _longPressFired;
 	// v2.32 feature 7: the watched value, its label on screen,
 	// the 1s timer that refreshes it, and the last value shown
@@ -4429,6 +4430,19 @@ __attribute__((used)) static const DemoEditorInterpose kDemoEditorInterposers[] 
 
 - (void)setup {
 	if (_pillWindow != nil) {
+		return;
+	}
+	// The dylib constructor can run before SwiftUI connects its
+	// UIWindowScene. A window created then has no scene and never
+	// appears, so wait and retry until the foreground scene exists.
+	if ([self foregroundScene] == nil) {
+		if (_setupAttempts < 40) {
+			_setupAttempts += 1;
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+			               dispatch_get_main_queue(), ^{
+				[self setup];
+			});
+		}
 		return;
 	}
 

@@ -167,7 +167,7 @@ info = {
     'CFBundleExecutable': 'DemoStudio', 'CFBundleIdentifier': args.bundle_id,
     'CFBundleName': 'Demo Studio', 'CFBundleDisplayName': 'Demo Studio',
     'CFBundleDevelopmentRegion': 'ar', 'CFBundleLocalizations': ['ar', 'en'],
-    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.2.5', 'CFBundleVersion': '306',
+    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.2.5', 'CFBundleVersion': '307',
     'CFBundleDocumentTypes': [{'CFBundleTypeName':'Demo Studio Files','CFBundleTypeRole':'Editor','LSHandlerRank':'Alternate','LSItemContentTypes':['public.data','public.archive','public.source-code']}],
     'CFBundleURLTypes': [{'CFBundleURLName':'Demo Studio Incoming','CFBundleURLSchemes':['demostudio',GOOGLE_OAUTH_REVERSED_ID]}],
     'ZSGoogleOAuthClientID': GOOGLE_OAUTH_CLIENT_ID,
