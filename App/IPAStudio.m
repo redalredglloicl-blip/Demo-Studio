@@ -4735,7 +4735,7 @@ static BOOL IPALuauPreviewActive = NO;
     _code.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     _code.textContainerInset = UIEdgeInsetsMake(14, 12, 14, 12);
     NSString *src = [NSString stringWithContentsOfFile:[self.projectPath stringByAppendingPathComponent:@"main.luau"] encoding:NSUTF8StringEncoding error:nil] ?: @"";
-    _code.attributedText = [self highlightedCode:src];
+    _code.text = src; // highlight lazily when panel opens (faster preview)
     _code.translatesAutoresizingMaskIntoConstraints = NO;
     [_codePanel addSubview:_code];
     _console = [UITextView new];
@@ -4877,13 +4877,13 @@ static BOOL IPALuauPreviewActive = NO;
     if (_started) { [_game setPaused:NO]; return; }
     _started = YES;
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.65 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_async(dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return;
         [strongSelf->_game startGame];
         [strongSelf->_game setPaused:NO];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) s2 = weakSelf; if (!s2) return;
-            [UIView animateWithDuration:0.45 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+            [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
                 s2->_loading.alpha = 0;
             } completion:^(__unused BOOL done) { [s2->_loading removeFromSuperview]; [s2->_spinner stopAnimating]; }];
         });
@@ -4960,7 +4960,7 @@ static BOOL IPALuauPreviewActive = NO;
     if (_codeVisible) { _codePanel.hidden = NO; [self applyHighlight]; }
     else [self.view endEditing:YES];
     _codePanel.transform = CGAffineTransformMakeTranslation(0, _codeVisible ? 40 : 0);
-    [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.7 options:UIViewAnimationOptionCurveEaseOut animations:^{
+    [UIView animateWithDuration:0.2 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.7 options:UIViewAnimationOptionCurveEaseOut animations:^{
         self->_codePanel.alpha = self->_codeVisible ? 1 : 0;
         self->_codePanel.transform = self->_codeVisible ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0, 40);
     } completion:^(__unused BOOL done) { if (!self->_codeVisible) self->_codePanel.hidden = YES; }];
@@ -5881,7 +5881,15 @@ static NSDictionary *IPAPendingMove;
 - (void)openLuauPreview {
     if (TMCBuildIsRunning()) { IPAShowAlert(self, @"بناء قيد التشغيل", @"لا يمكن تشغيل المعاينة أثناء البناء. انتظر حتى ينتهي البناء."); return; }
     if (![self saveSettings]) return;
-    IPALuauPreviewViewController *preview = [IPALuauPreviewViewController new];
+    static IPALuauPreviewViewController *cachedPreview = nil;
+    static NSString *cachedPreviewPath = nil;
+    IPALuauPreviewViewController *preview;
+    if (cachedPreview && [cachedPreviewPath isEqual:self.projectPath]) {
+        preview = cachedPreview; // reuse scene/runtime: no rebuild on reopen
+    } else {
+        preview = [IPALuauPreviewViewController new];
+        cachedPreview = preview; cachedPreviewPath = [self.projectPath copy];
+    }
     preview.projectPath = self.projectPath;
     preview.modalPresentationStyle = UIModalPresentationFullScreen;
     [self presentViewController:preview animated:YES completion:nil];

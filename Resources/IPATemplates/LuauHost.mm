@@ -461,6 +461,25 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
     if (_gameStarted) return; // reloads exactly once
     if (!self.isViewLoaded) { _startRequested = YES; return; }
     _gameStarted = YES;
+    // Warm asset caches off the main thread while the script starts.
+    NSString *proj = self.projectPath;
+    NSMutableDictionary *cache = _preloadCache;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSDirectoryEnumerator *en = [fm enumeratorAtPath:proj];
+        NSString *rel; NSInteger warmed = 0;
+        while ((rel = [en nextObject]) && warmed < 80) {
+            NSString *ext = rel.pathExtension.lowercaseString;
+            NSString *full = [proj stringByAppendingPathComponent:rel];
+            if ([@[@"png",@"jpg",@"jpeg"] containsObject:ext]) {
+                UIImage *img = [UIImage imageWithContentsOfFile:full];
+                if (img) { @synchronized(cache) { cache[rel] = img; } warmed++; }
+            } else if ([@[@"mp3",@"wav",@"m4a",@"caf"] containsObject:ext]) {
+                AVAudioPlayer *p = [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:full] error:nil];
+                if (p) { [p prepareToPlay]; @synchronized(cache) { cache[rel] = p; } warmed++; }
+            }
+        }
+    });
     [self reloadGame];
 }
 - (void)joystickPan:(UIPanGestureRecognizer *)g {
@@ -2908,12 +2927,15 @@ end)
 print("[DemoCompat] Roblox-style Luau layer ready (local single-player)")
 
 )lua";
-        size_t psz = 0;
-        char *pcode = luau_compile(prelude, strlen(prelude), nullptr, &psz);
-        if (luau_load(L, "prelude", pcode, psz, 0) == 0) {
+        static NSData *cachedPrelude = nil;
+        if (!cachedPrelude) {
+            size_t psz = 0;
+            char *pcode = luau_compile(prelude, strlen(prelude), nullptr, &psz);
+            if (pcode) { cachedPrelude = [NSData dataWithBytes:pcode length:psz]; free(pcode); }
+        }
+        if (cachedPrelude && luau_load(L, "prelude", (const char *)cachedPrelude.bytes, cachedPrelude.length, 0) == 0) {
             if (lua_pcall(L, 0, 0, 0) != 0) { [self log:[NSString stringWithUTF8String:lua_tostring(L,-1) ?: "prelude error"]]; lua_pop(L, 1); }
         } else lua_pop(L, 1);
-        free(pcode);
     }
     NSString *entry = [self.projectPath stringByAppendingPathComponent:@"main.luau"];
     BOOL scriptOK = [self runScriptAtPath:entry chunkName:@"main.luau"];
