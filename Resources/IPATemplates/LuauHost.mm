@@ -7,13 +7,23 @@
 #import <QuartzCore/QuartzCore.h>
 #import <AVFoundation/AVFoundation.h>
 #import <UserNotifications/UserNotifications.h>
+#import <CoreMotion/CoreMotion.h>
+#import <CoreLocation/CoreLocation.h>
+#import <Contacts/Contacts.h>
+#import <EventKit/EventKit.h>
+#import <CoreBluetooth/CoreBluetooth.h>
+#import <MapKit/MapKit.h>
+#import <WebKit/WebKit.h>
+#import <LocalAuthentication/LocalAuthentication.h>
+#import <CoreImage/CoreImage.h>
+#import <Network/Network.h>
 #include "lua.h"
 #include "lualib.h"
 #include "luacode.h"
 #include <cstring>
 #include <cstdlib>
 
-@interface LuauGameViewController : UIViewController <SCNPhysicsContactDelegate, UITextFieldDelegate>
+@interface LuauGameViewController : UIViewController <SCNPhysicsContactDelegate, UITextFieldDelegate, CLLocationManagerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate, CBCentralManagerDelegate, AVCaptureMetadataOutputObjectsDelegate, MKMapViewDelegate>
 @property (nonatomic, copy) NSString *projectPath;
 @property (nonatomic, copy) void (^logHandler)(NSString *line);
 @property (nonatomic, readonly) double currentFPS;
@@ -161,6 +171,18 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
 @property (nonatomic) int generation;
 @property (nonatomic) double shakeIntensity;
 @property (nonatomic) CFTimeInterval shakeUntil;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *deviceRefs;
+@property (nonatomic, strong) CMMotionManager *motionManager;
+@property (nonatomic, strong) CLLocationManager *locationManager;
+@property (nonatomic, strong) CLLocation *lastLocation;
+@property (nonatomic) double lastHeading;
+@property (nonatomic, strong) CBCentralManager *bluetoothManager;
+@property (nonatomic, strong) AVAudioRecorder *audioRecorder;
+@property (nonatomic, strong) AVSpeechSynthesizer *speechSynth;
+@property (nonatomic, strong) AVCaptureSession *qrSession;
+@property (nonatomic, strong) UIView *qrOverlay;
+@property (nonatomic, copy) NSString *networkStatus;
+@property (nonatomic, strong) id networkMonitor;
 @end
 
 @implementation LuauGameViewController {
@@ -209,6 +231,25 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     [_sceneView addGestureRecognizer:lp];
     UIPinchGestureRecognizer *pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(pinchGesture:)];
     [_sceneView addGestureRecognizer:pinch];
+    UIDevice.currentDevice.batteryMonitoringEnabled = YES;
+    _networkStatus = @"unknown";
+    nw_path_monitor_t monitor = nw_path_monitor_create();
+    _networkMonitor = (__bridge_transfer id)monitor;
+    __weak LuauGameViewController *weakSelf = self;
+    nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
+        NSString *st = nw_path_get_status(path) == nw_path_status_satisfied ? @"online" : @"offline";
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LuauGameViewController *strong = weakSelf; if (!strong) return;
+            strong.networkStatus = st;
+            [strong callDeviceRef:@"network" push:^(lua_State *L){ lua_pushstring(L, [st UTF8String]); } count:1];
+        });
+    });
+    nw_path_monitor_set_queue(monitor, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
+    nw_path_monitor_start(monitor);
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardShown:) name:UIKeyboardWillShowNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardHidden:) name:UIKeyboardWillHideNotification object:nil];
+    [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(orientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
     [self reloadGame];
     _linkTarget = [LGWeakLinkTarget new]; _linkTarget.host = self;
     _displayLink = [CADisplayLink displayLinkWithTarget:_linkTarget selector:@selector(tick:)];
@@ -220,6 +261,7 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     _joystickBase.frame = CGRectMake(24, b.size.height - 150, 120, 120);
 }
 - (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
     [_displayLink invalidate];
     if (_L) { lua_close(_L); _L = nullptr; }
     [_luaNodes removeAllObjects];
@@ -248,6 +290,27 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     lua_rawgeti(_L, LUA_REGISTRYINDEX, ref);
     for (NSNumber *a in args) lua_pushnumber(_L, a.doubleValue);
     if (lua_pcall(_L, (int)args.count, 0, 0) != 0) { [self log:[NSString stringWithUTF8String:lua_tostring(_L, -1) ?: "error"]]; lua_pop(_L, 1); }
+}
+
+- (void)setDeviceRef:(NSString *)key lua:(lua_State *)L index:(int)idx {
+    if (!_deviceRefs) _deviceRefs = [NSMutableDictionary dictionary];
+    lua_pushvalue(L, idx); _deviceRefs[key] = @(lua_ref(L, -1)); lua_pop(L, 1);
+}
+- (void)callDeviceRef:(NSString *)key push:(void (^)(lua_State *L))pushBlock count:(int)count {
+    NSNumber *ref = _deviceRefs[key];
+    if (!_L || !ref) return;
+    lua_rawgeti(_L, LUA_REGISTRYINDEX, ref.intValue);
+    if (pushBlock) pushBlock(_L);
+    if (lua_pcall(_L, count, 0, 0) != 0) { [self log:[NSString stringWithUTF8String:lua_tostring(_L, -1) ?: "error"]]; lua_pop(_L, 1); }
+}
+- (void)keyboardShown:(NSNotification *)n {
+    double h = [n.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue].size.height;
+    [self callDeviceRef:@"keyboardShow" push:^(lua_State *L){ lua_pushnumber(L, h); } count:1];
+}
+- (void)keyboardHidden:(NSNotification *)n { [self callDeviceRef:@"keyboardHide" push:nil count:0]; }
+- (void)orientationChanged:(NSNotification *)n {
+    NSString *o = UIDeviceOrientationIsLandscape(UIDevice.currentDevice.orientation) ? @"landscape" : @"portrait";
+    [self callDeviceRef:@"orientation" push:^(lua_State *L){ lua_pushstring(L, [o UTF8String]); } count:1];
 }
 - (void)tapGesture:(UITapGestureRecognizer *)g { CGPoint p = [g locationInView:_sceneView]; [self callRef:_tapRef args:@[@(p.x), @(p.y)]]; }
 - (void)longPressGesture:(UILongPressGestureRecognizer *)g { if (g.state == UIGestureRecognizerStateBegan) { CGPoint p = [g locationInView:_sceneView]; [self callRef:_longPressRef args:@[@(p.x), @(p.y)]]; } }
@@ -326,6 +389,12 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     _tapRef = LUA_NOREF; _longPressRef = LUA_NOREF; _pinchRef = LUA_NOREF;
     _touchBeginRef = LUA_NOREF; _touchMoveRef = LUA_NOREF; _touchEndRef = LUA_NOREF;
     _generation++; _tweens = [NSMutableArray array]; _shakeIntensity = 0;
+    _deviceRefs = [NSMutableDictionary dictionary];
+    [_motionManager stopGyroUpdates]; [_motionManager stopAccelerometerUpdates]; [_motionManager stopDeviceMotionUpdates];
+    [_locationManager stopUpdatingLocation]; [_locationManager stopUpdatingHeading];
+    [_bluetoothManager stopScan];
+    [_qrSession stopRunning]; _qrSession = nil; [_qrOverlay removeFromSuperview]; _qrOverlay = nil;
+    [_speechSynth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
     _uiElements = [NSMutableDictionary dictionary]; _uiRefs = [NSMutableDictionary dictionary];
     for (NSTimer *t in _timers.allValues) [t invalidate];
     _timers = [NSMutableDictionary dictionary]; _timerRefs = [NSMutableDictionary dictionary]; _nextTimerID = 1;
@@ -1210,6 +1279,324 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
         if (lua_isstring(L,1)) { UIPasteboard.generalPasteboard.string = [NSString stringWithUTF8String:lua_tostring(L,1)]; return 0; }
         lua_pushstring(L, [UIPasteboard.generalPasteboard.string UTF8String] ?: "");
         return 1; });
+
+    // ---- device tools: sensors, location, camera, mic, speech, contacts,
+    // calendar, bluetooth, QR, maps, webview, biometrics, battery/network ----
+    addFn("onGyro", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host setDeviceRef:@"gyro" lua:L index:1];
+        if (!host.motionManager) host.motionManager = [CMMotionManager new];
+        if (!host.motionManager.gyroAvailable) { [host log:@"الجيروسكوب غير متوفر"]; lua_pushboolean(L,0); return 1; }
+        host.motionManager.gyroUpdateInterval = 1.0/30;
+        int gen = host.generation; __weak LuauGameViewController *weakHost = host;
+        [host.motionManager startGyroUpdatesToQueue:NSOperationQueue.mainQueue withHandler:^(CMGyroData *d, NSError *e){
+            LuauGameViewController *strong = weakHost; if (!strong || strong.generation != gen || !d) return;
+            [strong callDeviceRef:@"gyro" push:^(lua_State *L2){ lua_pushnumber(L2,d.rotationRate.x); lua_pushnumber(L2,d.rotationRate.y); lua_pushnumber(L2,d.rotationRate.z); } count:3];
+        }];
+        lua_pushboolean(L,1); return 1; });
+    addFn("onAccelerometer", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host setDeviceRef:@"accel" lua:L index:1];
+        if (!host.motionManager) host.motionManager = [CMMotionManager new];
+        if (!host.motionManager.accelerometerAvailable) { lua_pushboolean(L,0); return 1; }
+        host.motionManager.accelerometerUpdateInterval = 1.0/30;
+        int gen = host.generation; __weak LuauGameViewController *weakHost = host;
+        [host.motionManager startAccelerometerUpdatesToQueue:NSOperationQueue.mainQueue withHandler:^(CMAccelerometerData *d, NSError *e){
+            LuauGameViewController *strong = weakHost; if (!strong || strong.generation != gen || !d) return;
+            [strong callDeviceRef:@"accel" push:^(lua_State *L2){ lua_pushnumber(L2,d.acceleration.x); lua_pushnumber(L2,d.acceleration.y); lua_pushnumber(L2,d.acceleration.z); } count:3];
+        }];
+        lua_pushboolean(L,1); return 1; });
+    addFn("onDeviceMotion", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host setDeviceRef:@"motion" lua:L index:1];
+        if (!host.motionManager) host.motionManager = [CMMotionManager new];
+        if (!host.motionManager.deviceMotionAvailable) { lua_pushboolean(L,0); return 1; }
+        host.motionManager.deviceMotionUpdateInterval = 1.0/30;
+        int gen = host.generation; __weak LuauGameViewController *weakHost = host;
+        [host.motionManager startDeviceMotionUpdatesToQueue:NSOperationQueue.mainQueue withHandler:^(CMDeviceMotion *d, NSError *e){
+            LuauGameViewController *strong = weakHost; if (!strong || strong.generation != gen || !d) return;
+            [strong callDeviceRef:@"motion" push:^(lua_State *L2){
+                lua_newtable(L2);
+                lua_pushnumber(L2,d.attitude.pitch); lua_setfield(L2,-2,"pitch");
+                lua_pushnumber(L2,d.attitude.roll); lua_setfield(L2,-2,"roll");
+                lua_pushnumber(L2,d.attitude.yaw); lua_setfield(L2,-2,"yaw");
+                lua_pushnumber(L2,d.gravity.x); lua_setfield(L2,-2,"gravityX");
+                lua_pushnumber(L2,d.gravity.y); lua_setfield(L2,-2,"gravityY");
+                lua_pushnumber(L2,d.gravity.z); lua_setfield(L2,-2,"gravityZ");
+            } count:1];
+        }];
+        lua_pushboolean(L,1); return 1; });
+    addFn("stopSensors", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host.motionManager stopGyroUpdates]; [host.motionManager stopAccelerometerUpdates]; [host.motionManager stopDeviceMotionUpdates];
+        [host.locationManager stopUpdatingHeading]; return 0; });
+    addFn("requestLocation", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        if (lua_isfunction(L,1)) [host setDeviceRef:@"location" lua:L index:1];
+        if (!host.locationManager) { host.locationManager = [CLLocationManager new]; host.locationManager.delegate = host; }
+        [host.locationManager requestWhenInUseAuthorization];
+        [host.locationManager startUpdatingLocation];
+        return 0; });
+    addFn("getLocation", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        if (!host.lastLocation) { lua_pushnil(L); return 1; }
+        lua_newtable(L);
+        lua_pushnumber(L,host.lastLocation.coordinate.latitude); lua_setfield(L,-2,"latitude");
+        lua_pushnumber(L,host.lastLocation.coordinate.longitude); lua_setfield(L,-2,"longitude");
+        lua_pushnumber(L,host.lastLocation.altitude); lua_setfield(L,-2,"altitude");
+        lua_pushnumber(L,host.lastLocation.horizontalAccuracy); lua_setfield(L,-2,"accuracy");
+        lua_pushnumber(L,host.lastLocation.speed); lua_setfield(L,-2,"speed");
+        return 1; });
+    addFn("onCompass", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host setDeviceRef:@"compass" lua:L index:1];
+        if (!host.locationManager) { host.locationManager = [CLLocationManager new]; host.locationManager.delegate = host; }
+        [host.locationManager requestWhenInUseAuthorization];
+        if ([CLLocationManager headingAvailable]) [host.locationManager startUpdatingHeading];
+        else [host log:@"البوصلة غير متوفرة"];
+        return 0; });
+    addFn("compassHeading", [](lua_State *L) -> int { LuauGameViewController *host = gHost; lua_pushnumber(L, host.lastHeading); return 1; });
+    addFn("pickPhoto", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *source = [NSString stringWithUTF8String:luaL_optstring(L,1,"library")];
+        if (lua_isfunction(L,2)) [host setDeviceRef:@"photo" lua:L index:2];
+        UIImagePickerController *picker = [UIImagePickerController new];
+        picker.delegate = host;
+        picker.sourceType = [source isEqual:@"camera"] && [UIImagePickerController isSourceTypeAvailable:UIImagePickerControllerSourceTypeCamera]
+            ? UIImagePickerControllerSourceTypeCamera : UIImagePickerControllerSourceTypePhotoLibrary;
+        [host presentViewController:picker animated:YES completion:nil];
+        return 0; });
+    addFn("recordStart", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *rel = [NSString stringWithUTF8String:luaL_optstring(L,1,"recording.m4a")];
+        NSString *path = LGSafePath(LGDocumentsDir(), rel);
+        if (!path) { lua_pushboolean(L,0); return 1; }
+        AVAudioSession *session = AVAudioSession.sharedInstance;
+        [session setCategory:AVAudioSessionCategoryPlayAndRecord error:nil];
+        [session setActive:YES error:nil];
+        int gen = host.generation; __weak LuauGameViewController *weakHost = host;
+        [session requestRecordPermission:^(BOOL granted){
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LuauGameViewController *strong = weakHost; if (!strong || strong.generation != gen) return;
+                if (!granted) { [strong log:@"إذن الميكروفون مرفوض"]; return; }
+                NSDictionary *settings = @{AVFormatIDKey: @(kAudioFormatMPEG4AAC), AVSampleRateKey: @44100, AVNumberOfChannelsKey: @1, AVEncoderAudioQualityKey: @(AVAudioQualityHigh)};
+                strong.audioRecorder = [[AVAudioRecorder alloc] initWithURL:[NSURL fileURLWithPath:path] settings:settings error:nil];
+                [strong.audioRecorder record];
+            });
+        }];
+        lua_pushstring(L, [rel UTF8String]); return 1; });
+    addFn("recordStop", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *path = host.audioRecorder.url.path ?: @"";
+        [host.audioRecorder stop]; host.audioRecorder = nil;
+        lua_pushstring(L, [path.lastPathComponent UTF8String] ?: ""); return 1; });
+    addFn("playRecording", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *rel = [NSString stringWithUTF8String:luaL_optstring(L,1,"recording.m4a")];
+        NSString *path = LGSafePath(LGDocumentsDir(), rel);
+        AVAudioPlayer *player = path ? [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:path] error:nil] : nil;
+        if (!player) { lua_pushboolean(L,0); return 1; }
+        [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:nil];
+        host.players[rel] = player; [player play];
+        lua_pushboolean(L,1); return 1; });
+    addFn("speak", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *text = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        if (!host.speechSynth) host.speechSynth = [AVSpeechSynthesizer new];
+        AVSpeechUtterance *u = [AVSpeechUtterance speechUtteranceWithString:text];
+        u.voice = [AVSpeechSynthesisVoice voiceWithLanguage:[NSString stringWithUTF8String:luaL_optstring(L,2,"ar-SA")]];
+        u.rate = luaL_optnumber(L,3,AVSpeechUtteranceDefaultSpeechRate);
+        [host.speechSynth speakUtterance:u];
+        return 0; });
+    addFn("stopSpeak", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host.speechSynth stopSpeakingAtBoundary:AVSpeechBoundaryImmediate]; return 0; });
+    addFn("contacts", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        if (lua_isfunction(L,1)) [host setDeviceRef:@"contacts" lua:L index:1];
+        int gen = host.generation; __weak LuauGameViewController *weakHost = host;
+        CNContactStore *store = [CNContactStore new];
+        [store requestAccessForEntityType:CNEntityTypeContacts completionHandler:^(BOOL granted, NSError *err){
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LuauGameViewController *strong = weakHost; if (!strong || strong.generation != gen) return;
+                if (!granted) { [strong callDeviceRef:@"contacts" push:^(lua_State *L2){ lua_pushboolean(L2,0); lua_newtable(L2); } count:2]; return; }
+                NSArray *keys = @[CNContactGivenNameKey, CNContactFamilyNameKey, CNContactPhoneNumbersKey];
+                CNContactFetchRequest *req = [[CNContactFetchRequest alloc] initWithKeysToFetch:keys];
+                NSMutableArray *out = [NSMutableArray array];
+                [store enumerateContactsWithFetchRequest:req error:nil usingBlock:^(CNContact *c, BOOL *stop){
+                    NSString *phone = c.phoneNumbers.firstObject.value.stringValue ?: @"";
+                    [out addObject:@{@"name": [NSString stringWithFormat:@"%@ %@", c.givenName ?: @"", c.familyName ?: @""], @"phone": phone}];
+                    if (out.count >= 200) *stop = YES;
+                }];
+                [strong callDeviceRef:@"contacts" push:^(lua_State *L2){ lua_pushboolean(L2,1); LGPushObject(L2, out, 0); } count:2];
+            });
+        }];
+        return 0; });
+    addFn("calendarEvents", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        if (lua_isfunction(L,1)) [host setDeviceRef:@"calendar" lua:L index:1];
+        int gen = host.generation; __weak LuauGameViewController *weakHost = host;
+        EKEventStore *store = [EKEventStore new];
+        void (^fetch)(BOOL) = ^(BOOL granted){
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LuauGameViewController *strong = weakHost; if (!strong || strong.generation != gen) return;
+                if (!granted) { [strong callDeviceRef:@"calendar" push:^(lua_State *L2){ lua_pushboolean(L2,0); lua_newtable(L2); } count:2]; return; }
+                NSPredicate *pred = [store predicateForEventsWithStartDate:NSDate.date endDate:[NSDate dateWithTimeIntervalSinceNow:30*24*3600] calendars:nil];
+                NSMutableArray *out = [NSMutableArray array];
+                for (EKEvent *e in [store eventsMatchingPredicate:pred])
+                    [out addObject:@{@"title": e.title ?: @"", @"start": @(e.startDate.timeIntervalSince1970), @"end": @(e.endDate.timeIntervalSince1970)}];
+                [strong callDeviceRef:@"calendar" push:^(lua_State *L2){ lua_pushboolean(L2,1); LGPushObject(L2, out, 0); } count:2];
+            });
+        };
+        [store requestAccessToEntityType:EKEntityTypeEvent completion:^(BOOL g, NSError *e){ fetch(g); }];
+        return 0; });
+    addFn("addCalendarEvent", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *title = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        double start = luaL_optnumber(L,2,NSDate.date.timeIntervalSince1970 + 3600);
+        double dur = luaL_optnumber(L,3,3600);
+        if (lua_isfunction(L,4)) [host setDeviceRef:@"calendarAdd" lua:L index:4];
+        int gen = host.generation; __weak LuauGameViewController *weakHost = host;
+        EKEventStore *store = [EKEventStore new];
+        void (^add)(BOOL) = ^(BOOL granted){
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LuauGameViewController *strong = weakHost; if (!strong || strong.generation != gen) return;
+                BOOL ok = NO;
+                if (granted) {
+                    EKEvent *e = [EKEvent eventWithEventStore:store];
+                    e.title = title; e.startDate = [NSDate dateWithTimeIntervalSince1970:start];
+                    e.endDate = [NSDate dateWithTimeIntervalSince1970:start + dur];
+                    e.calendar = store.defaultCalendarForNewEvents;
+                    ok = [store saveEvent:e span:EKSpanThisEvent error:nil];
+                }
+                [strong callDeviceRef:@"calendarAdd" push:^(lua_State *L2){ lua_pushboolean(L2,ok); } count:1];
+            });
+        };
+        [store requestAccessToEntityType:EKEntityTypeEvent completion:^(BOOL g, NSError *e){ add(g); }];
+        return 0; });
+    addFn("bluetoothScan", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        if (lua_isfunction(L,1)) [host setDeviceRef:@"bluetooth" lua:L index:1];
+        if (!host.bluetoothManager) host.bluetoothManager = [[CBCentralManager alloc] initWithDelegate:host queue:dispatch_get_main_queue()];
+        else if (host.bluetoothManager.state == CBManagerStatePoweredOn) [host.bluetoothManager scanForPeripheralsWithServices:nil options:@{CBCentralManagerScanOptionAllowDuplicatesKey: @NO}];
+        return 0; });
+    addFn("bluetoothStop", [](lua_State *L) -> int { LuauGameViewController *host = gHost; [host.bluetoothManager stopScan]; return 0; });
+    addFn("nfcAvailable", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host log:@"NFC يحتاج استحقاق خاص من Apple وغير مفعّل في التطبيقات المولّدة"];
+        lua_pushboolean(L,0); lua_pushstring(L,"NFC requires a special Apple entitlement"); return 2; });
+    addFn("qrGenerate", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *text = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSString *key = [NSString stringWithUTF8String:luaL_optstring(L,2,"qr")];
+        CIFilter *filter = [CIFilter filterWithName:@"CIQRCodeGenerator"];
+        [filter setValue:[text dataUsingEncoding:NSUTF8StringEncoding] forKey:@"inputMessage"];
+        [filter setValue:@"M" forKey:@"inputCorrectionLevel"];
+        CIImage *ci = filter.outputImage;
+        if (!ci) { lua_pushboolean(L,0); return 1; }
+        CIImage *scaled = [ci imageByApplyingTransform:CGAffineTransformMakeScale(10,10)];
+        CGImageRef cg = [[CIContext context] createCGImage:scaled fromRect:scaled.extent];
+        UIImage *img = [UIImage imageWithCGImage:cg]; CGImageRelease(cg);
+        [host.uiElements[key] removeFromSuperview];
+        UIImageView *iv = [[UIImageView alloc] initWithImage:img];
+        iv.contentMode = UIViewContentModeScaleAspectFit;
+        iv.backgroundColor = UIColor.whiteColor;
+        iv.frame = CGRectMake(luaL_optnumber(L,3,60), luaL_optnumber(L,4,160), luaL_optnumber(L,5,220), luaL_optnumber(L,5,220));
+        host.uiElements[key] = iv; [host.uiViews addObject:iv]; [host.view addSubview:iv];
+        NSString *path = [LGDocumentsDir() stringByAppendingPathComponent:@"qr.png"];
+        [UIImagePNGRepresentation(img) writeToFile:path atomically:YES];
+        lua_pushboolean(L,1); return 1; });
+    addFn("qrScan", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        if (lua_isfunction(L,1)) [host setDeviceRef:@"qr" lua:L index:1];
+        AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+        NSError *err = nil;
+        AVCaptureDeviceInput *input = device ? [AVCaptureDeviceInput deviceInputWithDevice:device error:&err] : nil;
+        if (!input) { [host log:@"الكاميرا غير متوفرة لمسح QR"]; lua_pushboolean(L,0); return 1; }
+        host.qrSession = [AVCaptureSession new];
+        [host.qrSession addInput:input];
+        AVCaptureMetadataOutput *output = [AVCaptureMetadataOutput new];
+        [host.qrSession addOutput:output];
+        [output setMetadataObjectsDelegate:host queue:dispatch_get_main_queue()];
+        output.metadataObjectTypes = @[AVMetadataObjectTypeQRCode];
+        AVCaptureVideoPreviewLayer *layer = [AVCaptureVideoPreviewLayer layerWithSession:host.qrSession];
+        layer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+        host.qrOverlay = [[UIView alloc] initWithFrame:host.view.bounds];
+        layer.frame = host.qrOverlay.bounds;
+        [host.qrOverlay.layer addSublayer:layer];
+        UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+        [close setTitle:@"إغلاق" forState:UIControlStateNormal];
+        close.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.6];
+        [close setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        close.layer.cornerRadius = 12;
+        close.frame = CGRectMake(host.view.bounds.size.width - 110, 60, 90, 44);
+        [close addTarget:host action:@selector(closeQR) forControlEvents:UIControlEventTouchUpInside];
+        [host.qrOverlay addSubview:close];
+        [host.view addSubview:host.qrOverlay];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{ [host.qrSession startRunning]; });
+        lua_pushboolean(L,1); return 1; });
+    addFn("map", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *key = [NSString stringWithUTF8String:luaL_optstring(L,5,"map")];
+        [host.uiElements[key] removeFromSuperview];
+        MKMapView *map = [MKMapView new];
+        map.delegate = host; map.showsUserLocation = YES;
+        double lat = luaL_optnumber(L,1,31.99), lon = luaL_optnumber(L,2,44.33), span = luaL_optnumber(L,3,0.05);
+        [map setRegion:MKCoordinateRegionMake(CLLocationCoordinate2DMake(lat,lon), MKCoordinateSpanMake(span,span)) animated:NO];
+        if (lua_isstring(L,4)) {
+            MKPointAnnotation *pin = [MKPointAnnotation new];
+            pin.coordinate = CLLocationCoordinate2DMake(lat,lon);
+            pin.title = [NSString stringWithUTF8String:lua_tostring(L,4)];
+            [map addAnnotation:pin];
+        }
+        map.frame = CGRectMake(16, 120, host.view.bounds.size.width - 32, 320);
+        map.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        map.layer.cornerRadius = 14; map.clipsToBounds = YES;
+        host.uiElements[key] = map; [host.uiViews addObject:map]; [host.view addSubview:map];
+        return 0; });
+    addFn("webview", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *urlText = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSString *key = [NSString stringWithUTF8String:luaL_optstring(L,2,"web")];
+        [host.uiElements[key] removeFromSuperview];
+        WKWebView *web = [[WKWebView alloc] initWithFrame:CGRectMake(0, 80, host.view.bounds.size.width, host.view.bounds.size.height - 80)];
+        web.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        NSURL *url = [NSURL URLWithString:urlText];
+        if (url) [web loadRequest:[NSURLRequest requestWithURL:url]];
+        else [web loadHTMLString:urlText baseURL:nil];
+        host.uiElements[key] = web; [host.uiViews addObject:web]; [host.view addSubview:web];
+        return 0; });
+    addFn("biometrics", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *reason = [NSString stringWithUTF8String:luaL_optstring(L,1,"تحقق من هويتك")];
+        if (lua_isfunction(L,2)) [host setDeviceRef:@"biometrics" lua:L index:2];
+        int gen = host.generation; __weak LuauGameViewController *weakHost = host;
+        LAContext *ctx = [LAContext new];
+        NSError *err = nil;
+        if (![ctx canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:&err]) {
+            [host callDeviceRef:@"biometrics" push:^(lua_State *L2){ lua_pushboolean(L2,0); lua_pushstring(L2,"unavailable"); } count:2];
+            return 0;
+        }
+        [ctx evaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics localizedReason:reason reply:^(BOOL success, NSError *e){
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LuauGameViewController *strong = weakHost; if (!strong || strong.generation != gen) return;
+                NSString *kind = ctx.biometryType == LABiometryTypeFaceID ? @"faceid" : ctx.biometryType == LABiometryTypeTouchID ? @"touchid" : @"none";
+                [strong callDeviceRef:@"biometrics" push:^(lua_State *L2){ lua_pushboolean(L2,success); lua_pushstring(L2,[kind UTF8String]); } count:2];
+            });
+        }];
+        return 0; });
+    addFn("battery", [](lua_State *L) -> int {
+        UIDevice *d = UIDevice.currentDevice; d.batteryMonitoringEnabled = YES;
+        lua_newtable(L);
+        lua_pushnumber(L, d.batteryLevel); lua_setfield(L,-2,"level");
+        lua_pushboolean(L, d.batteryState == UIDeviceBatteryStateCharging || d.batteryState == UIDeviceBatteryStateFull); lua_setfield(L,-2,"charging");
+        return 1; });
+    addFn("networkStatus", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        lua_pushstring(L, [host.networkStatus UTF8String] ?: "unknown"); return 1; });
+    addFn("onNetworkChange", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host setDeviceRef:@"network" lua:L index:1]; return 0; });
+    addFn("orientation", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        BOOL landscape = host.view.bounds.size.width > host.view.bounds.size.height;
+        lua_pushstring(L, landscape ? "landscape" : "portrait"); return 1; });
+    addFn("onOrientationChange", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host setDeviceRef:@"orientation" lua:L index:1]; return 0; });
+    addFn("safeArea", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        UIEdgeInsets i = host.view.safeAreaInsets;
+        lua_newtable(L);
+        lua_pushnumber(L,i.top); lua_setfield(L,-2,"top");
+        lua_pushnumber(L,i.bottom); lua_setfield(L,-2,"bottom");
+        lua_pushnumber(L,i.left); lua_setfield(L,-2,"left");
+        lua_pushnumber(L,i.right); lua_setfield(L,-2,"right");
+        return 1; });
+    addFn("onKeyboardShow", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host setDeviceRef:@"keyboardShow" lua:L index:1]; return 0; });
+    addFn("onKeyboardHide", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host setDeviceRef:@"keyboardHide" lua:L index:1]; return 0; });
+    addFn("shareFile", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *rel = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSString *path = LGSafePath(LGDocumentsDir(), rel) ?: LGSafePath(host.projectPath, rel);
+        if (!path || ![NSFileManager.defaultManager fileExistsAtPath:path]) { lua_pushboolean(L,0); return 1; }
+        UIActivityViewController *ac = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
+        ac.popoverPresentationController.sourceView = host.view;
+        [host presentViewController:ac animated:YES completion:nil];
+        lua_pushboolean(L,1); return 1; });
     lua_setglobal(L, "Game");
 
 
@@ -1319,6 +1706,62 @@ function Signal:clear() self.handlers = {} end
         lua_pushstring(self->_L, [contact.nodeB.name UTF8String] ?: "");
         if (lua_pcall(self->_L, 2, 0, 0) != 0) { [self log:[NSString stringWithUTF8String:lua_tostring(self->_L, -1) ?: "error"]]; lua_pop(self->_L, 1); }
     });
+}
+
+- (void)closeQR { [_qrSession stopRunning]; _qrSession = nil; [_qrOverlay removeFromSuperview]; _qrOverlay = nil; }
+- (void)locationManager:(CLLocationManager *)manager didUpdateLocations:(NSArray<CLLocation *> *)locations {
+    _lastLocation = locations.lastObject;
+    CLLocation *loc = _lastLocation;
+    [self callDeviceRef:@"location" push:^(lua_State *L){
+        lua_newtable(L);
+        lua_pushnumber(L,loc.coordinate.latitude); lua_setfield(L,-2,"latitude");
+        lua_pushnumber(L,loc.coordinate.longitude); lua_setfield(L,-2,"longitude");
+        lua_pushnumber(L,loc.altitude); lua_setfield(L,-2,"altitude");
+        lua_pushnumber(L,loc.horizontalAccuracy); lua_setfield(L,-2,"accuracy");
+        lua_pushnumber(L,loc.speed); lua_setfield(L,-2,"speed");
+    } count:1];
+}
+- (void)locationManager:(CLLocationManager *)manager didUpdateHeading:(CLHeading *)newHeading {
+    _lastHeading = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading;
+    double h = _lastHeading;
+    [self callDeviceRef:@"compass" push:^(lua_State *L){ lua_pushnumber(L, h); } count:1];
+}
+- (void)locationManager:(CLLocationManager *)manager didFailWithError:(NSError *)error { [self log:[NSString stringWithFormat:@"الموقع: %@", error.localizedDescription]]; }
+- (void)imagePickerController:(UIImagePickerController *)picker didFinishPickingMediaWithInfo:(NSDictionary<UIImagePickerControllerInfoKey,id> *)info {
+    UIImage *img = info[UIImagePickerControllerOriginalImage];
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    NSString *path = [LGDocumentsDir() stringByAppendingPathComponent:@"photo.jpg"];
+    BOOL ok = img && [UIImageJPEGRepresentation(img, 0.9) writeToFile:path atomically:YES];
+    [self callDeviceRef:@"photo" push:^(lua_State *L){ lua_pushboolean(L, ok); lua_pushstring(L, ok ? "photo.jpg" : ""); } count:2];
+}
+- (void)imagePickerControllerDidCancel:(UIImagePickerController *)picker {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    [self callDeviceRef:@"photo" push:^(lua_State *L){ lua_pushboolean(L, 0); lua_pushstring(L, ""); } count:2];
+}
+- (void)centralManagerDidUpdateState:(CBCentralManager *)central {
+    if (central.state == CBManagerStatePoweredOn) [central scanForPeripheralsWithServices:nil options:@{CBCentralManagerScanOptionAllowDuplicatesKey: @NO}];
+    else [self log:@"البلوتوث غير مفعّل"];
+}
+- (void)centralManager:(CBCentralManager *)central didDiscoverPeripheral:(CBPeripheral *)peripheral advertisementData:(NSDictionary<NSString *,id> *)advertisementData RSSI:(NSNumber *)RSSI {
+    NSString *name = peripheral.name ?: advertisementData[CBAdvertisementDataLocalNameKey] ?: @"";
+    NSString *ident = peripheral.identifier.UUIDString ?: @"";
+    double rssi = RSSI.doubleValue;
+    [self callDeviceRef:@"bluetooth" push:^(lua_State *L){
+        lua_newtable(L);
+        lua_pushstring(L,[name UTF8String]); lua_setfield(L,-2,"name");
+        lua_pushstring(L,[ident UTF8String]); lua_setfield(L,-2,"id");
+        lua_pushnumber(L,rssi); lua_setfield(L,-2,"rssi");
+    } count:1];
+}
+- (void)captureOutput:(AVCaptureOutput *)output didOutputMetadataObjects:(NSArray<__kindof AVMetadataObject *> *)metadataObjects fromConnection:(AVCaptureConnection *)connection {
+    for (AVMetadataObject *obj in metadataObjects) {
+        if ([obj isKindOfClass:AVMetadataMachineReadableCodeObject.class]) {
+            NSString *value = [(AVMetadataMachineReadableCodeObject *)obj stringValue] ?: @"";
+            [self closeQR];
+            [self callDeviceRef:@"qr" push:^(lua_State *L){ lua_pushstring(L, [value UTF8String]); } count:1];
+            return;
+        }
+    }
 }
 - (void)gameButton:(UIButton *)sender {
     if (!_L) return;
