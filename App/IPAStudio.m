@@ -3610,7 +3610,7 @@ files[@"Game/Player.luau"] = @"local Player = {}\nPlayer.__index = Player\nfunct
 files[@"Models/README.txt"] = @"ضع المجسمات هنا (.obj أو .usdz) واستدعها بـ Game.model(\"Models/name.obj\", x, y, z)\n";
 files[@"Textures/README.txt"] = @"ضع الخامات هنا.\n";
 files[@"Sounds/README.txt"] = @"ضع الأصوات هنا.\n";
-files[@"README.md"] = @"# Luau — Demo Studio\n\n- `main.luau` بداية اللعبة، و`Game/*.luau` وحدات تستدعى بـ require.\n- المعاينة الحية من زر «معاينة اللعبة» داخل المشروع.\n- واجهة Game: box/sphere/ground/model/camera/sky/label/button/joystick/onUpdate/onTouch.\n";
+files[@"README.md"] = @"# Luau — Demo Studio\n\n- `main.luau` بداية اللعبة، و`Game/*.luau` وحدات تستدعى بـ require.\n- المعاينة الحية من زر «معاينة اللعبة» داخل المشروع.\n- واجهة Game: box/sphere/ground/model/camera/cameraFollow/sky/sun/ambient/fog/particles/gravity/onCollision/sound/stopSound/save/load/after/every/stopTimer/label/uiLabel/button/textInput/list/joystick/onUpdate/onTouch، وطرق المجسم: setPosition/move/setRotation/rotate/setScale/setColor/getPosition/setName/setPhysics/applyForce/setVelocity/getVelocity/jump/destroy.\n";
 }
 return files;}
 
@@ -4357,7 +4357,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
     // "library not found for -lc++").
     if (!isSwiftProject) [linkArguments addObject:@"-lc++"];
     if (usesJavaScriptCoreHost) [linkArguments addObjectsFromArray:@[@"-framework", @"JavaScriptCore"]];
-    if (usesLuauHost) [linkArguments addObjectsFromArray:@[@"-framework", @"SceneKit", @"-framework", @"ModelIO"]];
+    if (usesLuauHost) [linkArguments addObjectsFromArray:@[@"-framework", @"SceneKit", @"-framework", @"ModelIO", @"-framework", @"AVFoundation"]];
     if (isSwiftProject || hasHostSwift) {
         // Selected Swift runtime libraries from the downloaded SDK;
         // at run time they resolve from /usr/lib/swift on the device.
