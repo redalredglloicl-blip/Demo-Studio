@@ -1,0 +1,102 @@
+name: Publish verified Demo Studio Build 95 IPA
+on:
+  push:
+    branches:
+      - "publish/build-95-05fc95df"
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Download and verify Build 95 IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          RUN_ID=""
+          for i in $(seq 1 100); do
+            RUN_ID=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ios-unsigned-ipa.yml --commit 05fc95dfd4fc75c3cdfb9cbeae1761f566e63b23 --limit 1 --json databaseId,status,conclusion --jq '.[0] | select(.status=="completed" and .conclusion=="success") | .databaseId')
+            [ -n "$RUN_ID" ] && break
+            FAILED=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ios-unsigned-ipa.yml --commit 05fc95dfd4fc75c3cdfb9cbeae1761f566e63b23 --limit 1 --json status,conclusion --jq '.[0] | select(.status=="completed" and .conclusion!="success") | .conclusion')
+            if [ -n "$FAILED" ]; then echo "Build run failed: $FAILED"; exit 1; fi
+            sleep 30
+          done
+          test -n "$RUN_ID"
+          echo "RUN_ID=$RUN_ID" >> "$GITHUB_ENV"
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --name "Demo-Studio-ipa" --dir dist
+          test -f dist/Demo-Studio.ipa
+          test "$(find dist -type f | wc -l | tr -d ' ')" = "1"
+          SIZE="$(stat -c %s dist/Demo-Studio.ipa)"
+          SHA="$(sha256sum dist/Demo-Studio.ipa | awk '{print $1}')"
+          echo "SIZE=$SIZE" >> "$GITHUB_ENV"
+          echo "SHA=$SHA" >> "$GITHUB_ENV"
+          echo "IPA size: $SIZE bytes"
+          echo "IPA sha256: $SHA"
+          python3 - <<'PY'
+          import plistlib, zipfile
+          path = "dist/Demo-Studio.ipa"
+          with zipfile.ZipFile(path) as z:
+              names = z.namelist()
+              assert not any((i.external_attr >> 16) & 0o170000 == 0o120000 for i in z.infolist()), "symlink found"
+              apps = sorted({n.split("/")[1] for n in names if n.startswith("Payload/") and len(n.split("/")) > 2 and n.split("/")[1].endswith(".app")})
+              assert apps == ["DemoStudio.app"], apps
+              def bid(p):
+                  return plistlib.loads(z.read(p))["CFBundleIdentifier"]
+              info=plistlib.loads(z.read("Payload/DemoStudio.app/Info.plist")); assert info["CFBundleIdentifier"]=="com.demo.studio"; assert info["CFBundleVersion"]=="311", info; assert info["CFBundleShortVersionString"]=="1.2.9"
+              exts = {
+                  "Payload/DemoStudio.app/PlugIns/DemoStudioLiveActivity.appex/Info.plist": "com.demo.studio.activity",
+                  "Payload/DemoStudio.app/PlugIns/DemoStudioShare.appex/Info.plist": "com.demo.studio.share",
+              }
+              for p, expected in exts.items():
+                  assert bid(p) == expected, (p, bid(p))
+              low = [n.lower() for n in names]
+              assert any("toolchainkit" in n for n in low), "ToolchainKit missing"
+              assert any("luauruntime" in n for n in low), "LuauRuntime missing"
+              assert any(n.endswith("ipatemplates/luauhost.mm") or n.endswith("ipatemplates/luauhost.mm".lower()) for n in low), "LuauHost missing"
+              assert not any("/macro/" in n or n.endswith("swiftuimacros") or "macroplugin" in n for n in low), "Apple macro plugin found"
+              assert not any("libclang_rt" in n for n in low), "libclang_rt found"
+              assert not any(n.endswith(".sdk") or "/plugins/" in n and n.endswith(".dylib") and "toolchain" not in n for n in low), "sdk/plugin found"
+              assert not any("dart" in n for n in low), "Dart remnant found"
+              assert "Payload/DemoStudio.app/DemoEditor.dylib" in names, "DemoEditor.dylib missing"
+              assert info["CFBundleDisplayName"]=="Demo Studio", info
+              assert info.get("ZSFirebaseProjectID")=="zenith-studio-519006", info
+              assert info.get("ZSFirebaseAPIKey"), "Firebase API key missing"
+              assert info.get("ZSFirebaseAppID","").startswith("1:763030917538:ios:"), info
+              assert not any("zenith" in n.lower() for n in names), "Zenith-named file in IPA"
+              # Build 95 isolation: old LLVM frameworks must export the
+              # renamed llvn namespace, never llvm (weak-def coalescing).
+              for fw in ("libLLVM", "clang", "lld"):
+                  blob = z.read(f"Payload/DemoStudio.app/Frameworks/{fw}.framework/{fw}")
+                  assert b"_ZN4llvn" in blob, fw + " not isolated"
+                  assert b"_ZN4llvm" not in blob, fw + " still exports llvm symbols"
+          print("Verified IPA structure, bundle identifiers, ToolchainKit present, no Macro/libclang_rt/plugins/.sdk/Dart")
+          PY
+      - name: Create verified GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "build-95-05fc95df" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release build-95-05fc95df already exists"
+            exit 1
+          fi
+          cat > release-notes.md <<EOF
+          Demo Studio Build 95
+
+          - Source commit: 05fc95dfd4fc75c3cdfb9cbeae1761f566e63b23
+          - Build run: https://github.com/redalredglloicl-blip/Demo-Studio/actions/runs/$RUN_ID
+          - Asset: Demo-Studio.ipa (direct IPA, unsigned)
+          - Size: $SIZE bytes
+          - SHA-256: $SHA
+          - App bundle ID: com.demo.studio
+          - LiveActivity bundle ID: com.demo.studio.activity
+          - ShareExtension bundle ID: com.demo.studio.share
+          - Build 95 (v1.2.9 (311)): Luau language, live game preview with portrait/landscape toggle, hot reload, console/FPS, Luau templates and generated Luau game IPA host
+          - Rollback deletions stand: no in-Studio sign/install, certificate section, preview, or Dart
+          - Unsigned IPA out; signing/installing stays outside Studio as usual
+          EOF
+          gh release create "build-95-05fc95df" "dist/Demo-Studio.ipa" --repo "$GITHUB_REPOSITORY" --target "05fc95dfd4fc75c3cdfb9cbeae1761f566e63b23" --title "Demo Studio Build 95 (95c846c4)" --notes-file release-notes.md --latest
+          gh release view "build-95-05fc95df" --repo "$GITHUB_REPOSITORY" --json tagName,name,isDraft,isPrerelease,url,assets
