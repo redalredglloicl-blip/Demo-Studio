@@ -46,7 +46,7 @@ jobs:
               assert apps == ["DemoStudio.app"], apps
               def bid(p):
                   return plistlib.loads(z.read(p))["CFBundleIdentifier"]
-              info=plistlib.loads(z.read("Payload/DemoStudio.app/Info.plist")); assert info["CFBundleIdentifier"]=="com.demo.studio"; assert info["CFBundleVersion"]=="308", info; assert info["CFBundleShortVersionString"]=="1.2.6"
+              info=plistlib.loads(z.read("Payload/DemoStudio.app/Info.plist")); assert info["CFBundleIdentifier"]=="com.demo.studio"; assert info["CFBundleVersion"]=="309", info; assert info["CFBundleShortVersionString"]=="1.2.7"
               exts = {
                   "Payload/DemoStudio.app/PlugIns/DemoStudioLiveActivity.appex/Info.plist": "com.demo.studio.activity",
                   "Payload/DemoStudio.app/PlugIns/DemoStudioShare.appex/Info.plist": "com.demo.studio.share",
