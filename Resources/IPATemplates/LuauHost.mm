@@ -17,6 +17,8 @@
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <CoreImage/CoreImage.h>
 #import <Network/Network.h>
+#import <CommonCrypto/CommonDigest.h>
+#import <simd/simd.h>
 #include "lua.h"
 #include "lualib.h"
 #include "luacode.h"
@@ -43,7 +45,12 @@ static inline void lua_pushcfunction(lua_State *L, lua_CFunction fn, const char 
 @property (nonatomic, copy) NSString *projectPath;
 @property (nonatomic, copy) void (^logHandler)(NSString *line);
 @property (nonatomic, readonly) double currentFPS;
+// When YES (set before the view loads, e.g. by the Studio live preview),
+// viewDidLoad does NOT start the game: no script runs and no sound plays
+// until startGame is called. Default NO = generated apps start as before.
+@property (nonatomic) BOOL deferStart;
 - (void)reloadGame;
+- (void)startGame;
 - (void)setPaused:(BOOL)paused;
 @end
 
@@ -58,6 +65,29 @@ static __weak LuauGameViewController *gHost = nil;
 typedef __unsafe_unretained SCNNode *LGNodeRef;
 static LGNodeRef LGNodeFromLua(lua_State *L, int idx) {
     return *(LGNodeRef *)luaL_checkudata(L, idx, "DemoNode");
+}
+
+
+// Stable yaw/pitch orientation with world up = +Y and zero roll.
+// SCNNode lookAt: can roll/flip when the target passes near the vertical
+// axis during drags; composing yaw(Y) * pitch(X) as a quaternion cannot.
+static void LGSetYawPitch(SCNNode *node, double yaw, double pitch) {
+    if (!node || !isfinite(yaw) || !isfinite(pitch)) return;
+    const double maxPitch = 1.45; // ~83 degrees, never crosses vertical
+    pitch = fmax(-maxPitch, fmin(maxPitch, pitch));
+    simd_quatf qYaw = simd_quaternion((float)yaw, simd_make_float3(0, 1, 0));
+    simd_quatf qPitch = simd_quaternion((float)pitch, simd_make_float3(1, 0, 0));
+    node.simdOrientation = simd_mul(qYaw, qPitch); // roll (Z) is identically 0
+}
+static void LGLookAtWorldUp(SCNNode *node, SCNVector3 target) {
+    if (!node) return;
+    SCNVector3 p = node.presentationNode.worldPosition;
+    double dx = target.x - p.x, dy = target.y - p.y, dz = target.z - p.z;
+    double len = sqrt(dx*dx + dy*dy + dz*dz);
+    if (!isfinite(len) || len < 1e-6) return;
+    double yaw = atan2(-dx, -dz);              // camera forward is -Z
+    double pitch = asin(fmax(-1.0, fmin(1.0, dy / len)));
+    LGSetYawPitch(node, yaw, pitch);
 }
 
 static UIColor *LGColor(lua_State *L, int idx) {
@@ -151,6 +181,117 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     return [full hasPrefix:root] ? full : nil;
 }
 
+// ---- 3D model assets: resolve relative texture/material files ----
+// Model files (OBJ/MTL, DAE, USDZ...) reference textures by relative name;
+// those files live next to the model or elsewhere in the project. Search,
+// in order: the referenced relative path under the model folder, then under
+// the project root, then the bare file name in model folder / project root /
+// their textures/ subfolders (case-insensitive fallback for the bare name).
+static BOOL LGPathIsInside(NSString *path, NSString *root) {
+    if (!path.length || !root.length) return NO;
+    NSString *full = [path stringByStandardizingPath];
+    NSString *base = [root stringByStandardizingPath];
+    return [full isEqual:base] || [full hasPrefix:[base stringByAppendingString:@"/"]];
+}
+static NSString *LGResolveModelAsset(NSString *name, NSString *modelDir, NSString *projectDir) {
+    if (!name.length) return nil;
+    NSString *rel = [name stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+    rel = [rel stringByRemovingPercentEncoding] ?: rel;
+    if ([rel hasPrefix:@"file://"]) {
+        NSURL *u = [NSURL URLWithString:rel];
+        if (u.path.length) rel = u.path;
+    }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+    if ([rel hasPrefix:@"/"]) {
+        // Absolute references are only honoured inside the project/model dir.
+        if (LGPathIsInside(rel, projectDir) || LGPathIsInside(rel, modelDir)) [candidates addObject:rel];
+    } else {
+        if (modelDir.length) [candidates addObject:[modelDir stringByAppendingPathComponent:rel]];
+        if (projectDir.length) [candidates addObject:[projectDir stringByAppendingPathComponent:rel]];
+    }
+    NSString *base = rel.lastPathComponent;
+    if (base.length) {
+        for (NSString *dir in @[modelDir ?: @"", projectDir ?: @""]) {
+            if (!dir.length) continue;
+            [candidates addObject:[dir stringByAppendingPathComponent:base]];
+            [candidates addObject:[[dir stringByAppendingPathComponent:@"textures"] stringByAppendingPathComponent:base]];
+            [candidates addObject:[[dir stringByAppendingPathComponent:@"Textures"] stringByAppendingPathComponent:base]];
+        }
+    }
+    for (NSString *candidate in candidates) {
+        NSString *full = [candidate stringByStandardizingPath];
+        BOOL isDir = NO;
+        if ((LGPathIsInside(full, projectDir) || LGPathIsInside(full, modelDir)) &&
+            [fm fileExistsAtPath:full isDirectory:&isDir] && !isDir) return full;
+    }
+    // Case-insensitive bare-name match in the model folder / project root.
+    if (base.length) {
+        for (NSString *dir in @[modelDir ?: @"", projectDir ?: @""]) {
+            if (!dir.length) continue;
+            for (NSString *entry in [fm contentsOfDirectoryAtPath:dir error:nil] ?: @[]) {
+                if ([entry caseInsensitiveCompare:base] == NSOrderedSame) {
+                    NSString *full = [dir stringByAppendingPathComponent:entry];
+                    BOOL isDir = NO;
+                    if ([fm fileExistsAtPath:full isDirectory:&isDir] && !isDir) return full;
+                }
+            }
+        }
+    }
+    return nil;
+}
+// MDLAssetResolver used by the ModelIO fallback: ModelIO has no
+// MDLPathTextureResolver class; MDLPathAssetResolver only prepends one
+// folder, so this resolver searches the model folder AND the project.
+@interface LGModelAssetResolver : NSObject <MDLAssetResolver>
+@property (nonatomic, copy) NSString *modelDirectory;
+@property (nonatomic, copy) NSString *projectDirectory;
+@end
+@implementation LGModelAssetResolver
+- (BOOL)canResolveAssetNamed:(NSString *)name {
+    return LGResolveModelAsset(name, self.modelDirectory, self.projectDirectory) != nil;
+}
+- (NSURL *)resolveAssetNamed:(NSString *)name {
+    NSString *path = LGResolveModelAsset(name, self.modelDirectory, self.projectDirectory);
+    if (path) return [NSURL fileURLWithPath:path];
+    // Protocol return is nonnull: hand back the would-be path so ModelIO
+    // fails that one texture instead of the whole asset.
+    NSString *fallback = self.modelDirectory.length
+        ? [self.modelDirectory stringByAppendingPathComponent:name.lastPathComponent ?: @""]
+        : (name ?: @"");
+    return [NSURL fileURLWithPath:fallback];
+}
+@end
+// After import: force physically-based lighting and turn any material
+// contents still pointing at a relative file (string/URL) into the actual
+// image resolved from the model folder / project.
+static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *projectDir) {
+    if (!node) return;
+    for (SCNMaterial *material in node.geometry.materials ?: @[]) {
+        material.lightingModelName = SCNLightingModelPhysicallyBased;
+        NSArray<SCNMaterialProperty *> *props = @[
+            material.diffuse, material.normal, material.roughness, material.metalness,
+            material.emission, material.ambientOcclusion, material.selfIllumination,
+            material.specular, material.transparent, material.multiply,
+            material.displacement, material.clearCoat, material.clearCoatNormal];
+        for (SCNMaterialProperty *prop in props) {
+            id contents = prop.contents;
+            NSString *ref = nil;
+            if ([contents isKindOfClass:NSString.class]) ref = contents;
+            else if ([contents isKindOfClass:NSURL.class]) ref = [(NSURL *)contents path] ?: [(NSURL *)contents absoluteString];
+            if (!ref.length) continue;
+            NSString *path = LGResolveModelAsset(ref, modelDir, projectDir);
+            UIImage *img = path ? [UIImage imageWithContentsOfFile:path] : nil;
+            if (img) {
+                prop.contents = img;
+                prop.wrapS = SCNWrapModeRepeat;
+                prop.wrapT = SCNWrapModeRepeat;
+            }
+        }
+    }
+    for (SCNNode *child in node.childNodes) LGFixModelMaterials(child, modelDir, projectDir);
+}
+
 @interface LuauGameViewController ()
 - (void)frame:(CADisplayLink *)link;
 @property (nonatomic, strong) SCNView *sceneView;
@@ -199,6 +340,16 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
 @property (nonatomic, strong) UIView *qrOverlay;
 @property (nonatomic, copy) NSString *networkStatus;
 @property (nonatomic, strong) nw_path_monitor_t networkMonitor;
+@property (nonatomic) BOOL gameStarted;
+@property (nonatomic) BOOL startRequested;
+@property (nonatomic) double timeScale;
+@property (nonatomic) double elapsed;
+@property (nonatomic) long long frameCount;
+@property (nonatomic) BOOL physicsPausedFlag;
+@property (nonatomic) double physicsSpeedBeforePause;
+@property (nonatomic, strong) NSMutableSet<SCNNode *> *retiredNodes;
+@property (nonatomic, strong) AVAudioEngine *toneEngine;
+@property (nonatomic, strong) AVAudioPlayerNode *tonePlayer;
 @end
 
 @implementation LuauGameViewController {
@@ -266,7 +417,10 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardHidden:) name:UIKeyboardWillHideNotification object:nil];
     [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(orientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
-    [self reloadGame];
+    _timeScale = 1; _physicsSpeedBeforePause = 1;
+    // Deferred start (Studio preview): build the empty stage only; the
+    // script (and any sound it plays) runs when startGame is called.
+    if (!_deferStart || _startRequested) [self reloadGame];
     _linkTarget = [LGWeakLinkTarget new]; _linkTarget.host = self;
     _displayLink = [CADisplayLink displayLinkWithTarget:_linkTarget selector:@selector(tick:)];
     [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
@@ -284,6 +438,12 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     if (gHost == self) gHost = nil;
 }
 - (void)setPaused:(BOOL)paused { _pausedGame = paused; _displayLink.paused = paused; }
+- (void)startGame {
+    if (_gameStarted) return; // reloads exactly once
+    if (!self.isViewLoaded) { _startRequested = YES; return; }
+    _gameStarted = YES;
+    [self reloadGame];
+}
 - (void)joystickPan:(UIPanGestureRecognizer *)g {
     CGPoint t = [g translationInView:_joystickBase];
     CGFloat len = hypot(t.x, t.y), max = 42;
@@ -308,6 +468,12 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     if (lua_pcall(_L, (int)args.count, 0, 0) != 0) { [self log:[NSString stringWithUTF8String:lua_tostring(_L, -1) ?: "error"]]; lua_pop(_L, 1); }
 }
 
+- (void)callBoolRef:(int)ref value:(BOOL)value {
+    if (!_L || ref == LUA_NOREF) return;
+    lua_rawgeti(_L, LUA_REGISTRYINDEX, ref);
+    lua_pushboolean(_L, value);
+    if (lua_pcall(_L, 1, 0, 0) != 0) { [self log:[NSString stringWithUTF8String:lua_tostring(_L, -1) ?: "error"]]; lua_pop(_L, 1); }
+}
 - (void)setDeviceRef:(NSString *)key lua:(lua_State *)L index:(int)idx {
     if (!_deviceRefs) _deviceRefs = [NSMutableDictionary dictionary];
     lua_pushvalue(L, idx); _deviceRefs[key] = @(lua_ref(L, -1)); lua_pop(L, 1);
@@ -339,12 +505,14 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     double dt = _lastTime ? now - _lastTime : 1.0 / 60;
     _lastTime = now;
     if (dt > 0) _fps = _fps * 0.92 + (1.0 / dt) * 0.08;
+    double scaledDt = dt * (_timeScale > 0 ? _timeScale : 1);
+    if (_L && !_pausedGame) { _elapsed += scaledDt; _frameCount++; }
     if (_followNode && _cameraNode) {
         SCNVector3 t = _followNode.presentationNode.position;
         SCNVector3 want = SCNVector3Make(t.x, t.y + _followHeight, t.z + _followDistance);
         SCNVector3 cur = _cameraNode.position;
         _cameraNode.position = SCNVector3Make(cur.x + (want.x - cur.x) * 0.12, cur.y + (want.y - cur.y) * 0.12, cur.z + (want.z - cur.z) * 0.12);
-        [_cameraNode lookAt:SCNVector3Make(t.x, t.y + 1, t.z)];
+        LGLookAtWorldUp(_cameraNode, SCNVector3Make(t.x, t.y + 1, t.z));
     }
     if (_shakeIntensity > 0 && now < _shakeUntil && _cameraNode) {
         double k = _shakeIntensity * 0.06;
@@ -366,7 +534,7 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     }
     if (!_L || _updateRef == LUA_NOREF || _pausedGame) return;
     lua_rawgeti(_L, LUA_REGISTRYINDEX, _updateRef);
-    lua_pushnumber(_L, MIN(dt, 0.05));
+    lua_pushnumber(_L, MIN(scaledDt, 0.1));
     if (lua_pcall(_L, 1, 0, 0) != 0) {
         [self log:[NSString stringWithUTF8String:lua_tostring(_L, -1) ?: "error"]];
         lua_pop(_L, 1); _updateRef = LUA_NOREF;
@@ -399,8 +567,13 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     return YES;
 }
 - (void)reloadGame {
+    _gameStarted = YES; _startRequested = NO;
+    _timeScale = 1; _elapsed = 0; _frameCount = 0;
+    _physicsPausedFlag = NO; _physicsSpeedBeforePause = 1;
+    [_tonePlayer stop]; [_toneEngine stop];
     if (_L) { lua_close(_L); _L = nullptr; }
     [_luaNodes removeAllObjects];
+    [_retiredNodes removeAllObjects];
     _updateRef = LUA_NOREF; _touchRef = LUA_NOREF; _collisionRef = LUA_NOREF; _collisionEndRef = LUA_NOREF;
     _tapRef = LUA_NOREF; _longPressRef = LUA_NOREF; _pinchRef = LUA_NOREF;
     _touchBeginRef = LUA_NOREF; _touchMoveRef = LUA_NOREF; _touchEndRef = LUA_NOREF;
@@ -434,7 +607,7 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     _cameraNode.camera.fieldOfView = 62;
     _cameraNode.camera.zFar = 400;
     _cameraNode.position = SCNVector3Make(0, 6, 14);
-    [_cameraNode lookAt:SCNVector3Make(0, 1, 0)];
+    LGLookAtWorldUp(_cameraNode, SCNVector3Make(0, 1, 0));
     [_scene.rootNode addChildNode:_cameraNode];
     SCNNode *sun = [SCNNode node]; _sunNode = sun;
     sun.light = [SCNLight light]; sun.light.type = SCNLightTypeDirectional;
@@ -542,7 +715,7 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     nodeFn("isVisible", [](lua_State *L) -> int { lua_pushboolean(L, !LGNodeFromLua(L, 1).hidden); return 1; });
     nodeFn("setOpacity", [](lua_State *L) -> int { LGNodeFromLua(L, 1).opacity = lua_tonumber(L, 2); return 0; });
     nodeFn("getName", [](lua_State *L) -> int { lua_pushstring(L, [LGNodeFromLua(L, 1).name UTF8String] ?: ""); return 1; });
-    nodeFn("lookAt", [](lua_State *L) -> int { [LGNodeFromLua(L, 1) lookAt:SCNVector3Make(lua_tonumber(L, 2), lua_tonumber(L, 3), lua_tonumber(L, 4))]; return 0; });
+    nodeFn("lookAt", [](lua_State *L) -> int { LGLookAtWorldUp(LGNodeFromLua(L, 1), SCNVector3Make(lua_tonumber(L, 2), lua_tonumber(L, 3), lua_tonumber(L, 4))); return 0; });
     nodeFn("distanceTo", [](lua_State *L) -> int {
         SCNVector3 a = LGNodeFromLua(L, 1).presentationNode.worldPosition, b = LGNodeFromLua(L, 2).presentationNode.worldPosition;
         lua_pushnumber(L, sqrt(pow(a.x-b.x,2) + pow(a.y-b.y,2) + pow(a.z-b.z,2))); return 1;
@@ -606,6 +779,88 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
         return 0;
     });
     nodeFn("setDamping", [](lua_State *L) -> int { SCNNode *n = LGNodeFromLua(L, 1); if (n.physicsBody) { n.physicsBody.damping = lua_tonumber(L, 2); n.physicsBody.angularDamping = luaL_optnumber(L, 3, lua_tonumber(L, 2)); } return 0; });
+
+    // ---- node tools: world transform, bounds, hierarchy, render, physics ----
+    nodeFn("getWorldPosition", [](lua_State *L) -> int { SCNVector3 p = LGNodeFromLua(L, 1).presentationNode.worldPosition; lua_pushnumber(L, p.x); lua_pushnumber(L, p.y); lua_pushnumber(L, p.z); return 3; });
+    nodeFn("setWorldPosition", [](lua_State *L) -> int {
+        SCNNode *n = LGNodeFromLua(L, 1);
+        SCNVector3 world = SCNVector3Make(lua_tonumber(L, 2), lua_tonumber(L, 3), lua_tonumber(L, 4));
+        n.position = n.parentNode ? [n.parentNode convertPosition:world fromNode:nil] : world;
+        return 0; });
+    nodeFn("getBounds", [](lua_State *L) -> int {
+        SCNVector3 mn = SCNVector3Zero, mx = SCNVector3Zero;
+        [LGNodeFromLua(L, 1) getBoundingBoxMin:&mn max:&mx];
+        lua_pushnumber(L, mn.x); lua_pushnumber(L, mn.y); lua_pushnumber(L, mn.z);
+        lua_pushnumber(L, mx.x); lua_pushnumber(L, mx.y); lua_pushnumber(L, mx.z); return 6; });
+    nodeFn("getWorldBounds", [](lua_State *L) -> int {
+        SCNNode *n = LGNodeFromLua(L, 1);
+        SCNVector3 mn = SCNVector3Zero, mx = SCNVector3Zero;
+        if (![n getBoundingBoxMin:&mn max:&mx]) {
+            SCNVector3 p = n.presentationNode.worldPosition;
+            lua_pushnumber(L, p.x); lua_pushnumber(L, p.y); lua_pushnumber(L, p.z);
+            lua_pushnumber(L, p.x); lua_pushnumber(L, p.y); lua_pushnumber(L, p.z); return 6;
+        }
+        double lo[3] = {1e30, 1e30, 1e30}, hi[3] = {-1e30, -1e30, -1e30};
+        for (int i = 0; i < 8; i++) {
+            SCNVector3 corner = SCNVector3Make((i & 1) ? mx.x : mn.x, (i & 2) ? mx.y : mn.y, (i & 4) ? mx.z : mn.z);
+            SCNVector3 w = [n convertPosition:corner toNode:nil];
+            double v[3] = {w.x, w.y, w.z};
+            for (int a = 0; a < 3; a++) { lo[a] = MIN(lo[a], v[a]); hi[a] = MAX(hi[a], v[a]); }
+        }
+        lua_pushnumber(L, lo[0]); lua_pushnumber(L, lo[1]); lua_pushnumber(L, lo[2]);
+        lua_pushnumber(L, hi[0]); lua_pushnumber(L, hi[1]); lua_pushnumber(L, hi[2]); return 6; });
+    nodeFn("childCount", [](lua_State *L) -> int { lua_pushnumber(L, LGNodeFromLua(L, 1).childNodes.count); return 1; });
+    nodeFn("getChildren", [](lua_State *L) -> int {
+        LuauGameViewController *host = gHost;
+        lua_newtable(L);
+        int i = 1;
+        for (SCNNode *child in LGNodeFromLua(L, 1).childNodes) { [host pushNode:L node:child]; lua_rawseti(L, -2, i++); }
+        return 1; });
+    nodeFn("getParent", [](lua_State *L) -> int {
+        LuauGameViewController *host = gHost;
+        SCNNode *parent = LGNodeFromLua(L, 1).parentNode;
+        if (!parent) { lua_pushnil(L); return 1; }
+        [host pushNode:L node:parent]; return 1; });
+    nodeFn("findChild", [](lua_State *L) -> int {
+        LuauGameViewController *host = gHost;
+        NSString *name = [NSString stringWithUTF8String:luaL_checkstring(L, 2)];
+        SCNNode *found = [LGNodeFromLua(L, 1) childNodeWithName:name recursively:lua_toboolean(L, 3)];
+        if (!found) { lua_pushnil(L); return 1; }
+        [host pushNode:L node:found]; return 1; });
+    nodeFn("setRenderOrder", [](lua_State *L) -> int { LGNodeFromLua(L, 1).renderingOrder = (NSInteger)lua_tonumber(L, 2); return 0; });
+    nodeFn("getRenderOrder", [](lua_State *L) -> int { lua_pushnumber(L, LGNodeFromLua(L, 1).renderingOrder); return 1; });
+    nodeFn("setDoubleSided", [](lua_State *L) -> int {
+        SCNNode *n = LGNodeFromLua(L, 1);
+        for (SCNMaterial *m in n.geometry.materials ?: @[]) m.doubleSided = lua_toboolean(L, 2);
+        for (SCNNode *child in n.childNodes)
+            for (SCNMaterial *m in child.geometry.materials ?: @[]) m.doubleSided = lua_toboolean(L, 2);
+        return 0; });
+    nodeFn("getDoubleSided", [](lua_State *L) -> int {
+        SCNMaterial *m = LGNodeFromLua(L, 1).geometry.firstMaterial;
+        lua_pushboolean(L, m ? m.isDoubleSided : NO); return 1; });
+    nodeFn("setCategoryMask", [](lua_State *L) -> int { LGNodeFromLua(L, 1).categoryBitMask = (NSUInteger)lua_tonumber(L, 2); return 0; });
+    nodeFn("getCategoryMask", [](lua_State *L) -> int { lua_pushnumber(L, LGNodeFromLua(L, 1).categoryBitMask); return 1; });
+    nodeFn("getOpacity", [](lua_State *L) -> int { lua_pushnumber(L, LGNodeFromLua(L, 1).opacity); return 1; });
+    nodeFn("setMass", [](lua_State *L) -> int { SCNNode *n = LGNodeFromLua(L, 1); if (n.physicsBody) n.physicsBody.mass = MAX(0.001, lua_tonumber(L, 2)); return 0; });
+    nodeFn("getMass", [](lua_State *L) -> int { SCNNode *n = LGNodeFromLua(L, 1); lua_pushnumber(L, n.physicsBody ? n.physicsBody.mass : 0); return 1; });
+    nodeFn("setRestitution", [](lua_State *L) -> int { SCNNode *n = LGNodeFromLua(L, 1); if (n.physicsBody) n.physicsBody.restitution = MAX(0, MIN(1, lua_tonumber(L, 2))); return 0; });
+    nodeFn("getRestitution", [](lua_State *L) -> int { SCNNode *n = LGNodeFromLua(L, 1); lua_pushnumber(L, n.physicsBody ? n.physicsBody.restitution : 0); return 1; });
+    nodeFn("setFriction", [](lua_State *L) -> int { SCNNode *n = LGNodeFromLua(L, 1); if (n.physicsBody) n.physicsBody.friction = MAX(0, lua_tonumber(L, 2)); return 0; });
+    nodeFn("getFriction", [](lua_State *L) -> int { SCNNode *n = LGNodeFromLua(L, 1); lua_pushnumber(L, n.physicsBody ? n.physicsBody.friction : 0); return 1; });
+    nodeFn("setRollingFriction", [](lua_State *L) -> int { SCNNode *n = LGNodeFromLua(L, 1); if (n.physicsBody) n.physicsBody.rollingFriction = MAX(0, lua_tonumber(L, 2)); return 0; });
+    nodeFn("setAllowsResting", [](lua_State *L) -> int { SCNNode *n = LGNodeFromLua(L, 1); if (n.physicsBody) n.physicsBody.allowsResting = lua_toboolean(L, 2); return 0; });
+    nodeFn("isResting", [](lua_State *L) -> int { SCNNode *n = LGNodeFromLua(L, 1); lua_pushboolean(L, n.physicsBody ? n.physicsBody.isResting : NO); return 1; });
+    nodeFn("wakeUp", [](lua_State *L) -> int { SCNNode *n = LGNodeFromLua(L, 1); if (n.physicsBody) [n.physicsBody setResting:NO]; return 0; });
+    nodeFn("getPhysicsType", [](lua_State *L) -> int {
+        SCNNode *n = LGNodeFromLua(L, 1);
+        const char *kind = "none";
+        if (n.physicsBody) kind = n.physicsBody.type == SCNPhysicsBodyTypeStatic ? "static"
+            : n.physicsBody.type == SCNPhysicsBodyTypeKinematic ? "kinematic" : "dynamic";
+        lua_pushstring(L, kind); return 1; });
+    nodeFn("animateMoveBy", [](lua_State *L) -> int { [LGNodeFromLua(L, 1) runAction:[SCNAction moveByX:lua_tonumber(L, 2) y:lua_tonumber(L, 3) z:lua_tonumber(L, 4) duration:luaL_optnumber(L, 5, 1)]]; return 0; });
+    nodeFn("animateRotateBy", [](lua_State *L) -> int { [LGNodeFromLua(L, 1) runAction:[SCNAction rotateByX:lua_tonumber(L, 2) y:lua_tonumber(L, 3) z:lua_tonumber(L, 4) duration:luaL_optnumber(L, 5, 1)]]; return 0; });
+    nodeFn("animateScaleBy", [](lua_State *L) -> int { [LGNodeFromLua(L, 1) runAction:[SCNAction scaleBy:lua_tonumber(L, 2) duration:luaL_optnumber(L, 3, 1)]]; return 0; });
+    nodeFn("stopAction", [](lua_State *L) -> int { [LGNodeFromLua(L, 1) removeActionForKey:[NSString stringWithUTF8String:luaL_checkstring(L, 2)]]; return 0; });
     lua_pushcfunction(L, [](lua_State *L) -> int {
         LuauGameViewController *host = gHost;
         LGNodeRef *ud = (LGNodeRef *)luaL_checkudata(L, 1, "DemoNode");
@@ -666,23 +921,67 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
         n.eulerAngles = SCNVector3Make(-M_PI_2, 0, 0); n.castsShadow = NO;
         [host pushNode:L node:n]; return 1;
     });
+    // Game.model(path, x, y, z, scale?) -> node, ok
+    // Safe project-relative path; SceneKit import first (usdz/scn/dae),
+    // ModelIO fallback with a resolver that finds relative textures in the
+    // model folder or the project root (obj/stl/ply...). Materials are
+    // switched to physically-based lighting either way.
     addFn("model", [](lua_State *L) -> int {
         LuauGameViewController *host = gHost;
         NSString *rel = [NSString stringWithUTF8String:luaL_checkstring(L, 1)];
-        NSString *path = [host.projectPath stringByAppendingPathComponent:rel];
-        MDLAsset *asset = [[MDLAsset alloc] initWithURL:[NSURL fileURLWithPath:path]];
-        SCNScene *modelScene = asset ? [SCNScene sceneWithMDLAsset:asset] : nil;
+        double scale = luaL_optnumber(L, 5, 1);
+        if (!(scale > 0) || !isfinite(scale)) scale = 1;
         SCNNode *n = [SCNNode node];
-        if (modelScene) for (SCNNode *child in [modelScene.rootNode.childNodes copy]) [n addChildNode:child];
-        else [host log:[NSString stringWithFormat:@"تعذر تحميل المجسم: %@", rel]];
+        n.name = rel.lastPathComponent.stringByDeletingPathExtension;
         n.position = SCNVector3Make(lua_tonumber(L, 2), lua_tonumber(L, 3), lua_tonumber(L, 4));
+        n.scale = SCNVector3Make(scale, scale, scale);
+        BOOL ok = NO;
+        NSString *failReason = nil;
+        NSString *path = LGSafePath(host.projectPath, rel);
+        if (!path) {
+            failReason = @"المسار خارج مجلد المشروع أو غير آمن";
+        } else if (![NSFileManager.defaultManager fileExistsAtPath:path]) {
+            failReason = @"الملف غير موجود داخل المشروع";
+        } else {
+            NSString *modelDir = path.stringByDeletingLastPathComponent;
+            NSURL *url = [NSURL fileURLWithPath:path];
+            NSError *err = nil;
+            NSDictionary<SCNSceneSourceLoadingOption, id> *options = @{
+                SCNSceneSourceAssetDirectoryURLsKey: @[[NSURL fileURLWithPath:modelDir isDirectory:YES],
+                                                       [NSURL fileURLWithPath:host.projectPath isDirectory:YES]],
+                SCNSceneSourceConvertToYUpKey: @YES,
+                SCNSceneSourceCreateNormalsIfAbsentKey: @YES,
+            };
+            SCNScene *modelScene = [SCNScene sceneWithURL:url options:options error:&err];
+            if (!modelScene || !modelScene.rootNode.childNodes.count) {
+                MDLAsset *asset = [[MDLAsset alloc] initWithURL:url];
+                if (asset) {
+                    LGModelAssetResolver *resolver = [LGModelAssetResolver new];
+                    resolver.modelDirectory = modelDir;
+                    resolver.projectDirectory = host.projectPath;
+                    asset.resolver = resolver;
+                    [asset loadTextures];
+                    modelScene = [SCNScene sceneWithMDLAsset:asset];
+                }
+                if ((!modelScene || !modelScene.rootNode.childNodes.count) && err)
+                    failReason = err.localizedDescription;
+            }
+            if (modelScene && modelScene.rootNode.childNodes.count) {
+                for (SCNNode *child in [modelScene.rootNode.childNodes copy]) [n addChildNode:child];
+                LGFixModelMaterials(n, modelDir, host.projectPath);
+                ok = YES;
+            }
+        }
+        if (!ok) [host log:[NSString stringWithFormat:@"تعذر تحميل المجسم '%@': %@ — تأكد أن الملف داخل المشروع وبصيغة مدعومة (usdz/scn/dae/obj/stl/ply) وأن ملفات الخامات بجانب المجسم أو في مجلد المشروع", rel, failReason ?: @"صيغة غير مدعومة أو ملف تالف"]];
         [host.scene.rootNode addChildNode:n];
-        [host pushNode:L node:n]; return 1;
+        [host pushNode:L node:n];
+        lua_pushboolean(L, ok);
+        return 2;
     });
     addFn("camera", [](lua_State *L) -> int {
         LuauGameViewController *host = gHost;
         host.cameraNode.position = SCNVector3Make(lua_tonumber(L, 1), lua_tonumber(L, 2), lua_tonumber(L, 3));
-        [host.cameraNode lookAt:SCNVector3Make(luaL_optnumber(L, 4, 0), luaL_optnumber(L, 5, 1), luaL_optnumber(L, 6, 0))];
+        LGLookAtWorldUp(host.cameraNode, SCNVector3Make(luaL_optnumber(L, 4, 0), luaL_optnumber(L, 5, 1), luaL_optnumber(L, 6, 0)));
         return 0;
     });
     addFn("sky", [](lua_State *L) -> int {
@@ -937,6 +1236,7 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
         return 4; });
     // camera
     addFn("cameraFOV", [](lua_State *L) -> int { LuauGameViewController *host = gHost; host.cameraNode.camera.fieldOfView = lua_tonumber(L,1); return 0; });
+    addFn("cameraRotation", [](lua_State *L) -> int { LuauGameViewController *host = gHost; LGSetYawPitch(host.cameraNode, lua_tonumber(L,1), lua_tonumber(L,2)); return 0; });
     addFn("cameraStopFollow", [](lua_State *L) -> int { LuauGameViewController *host = gHost; host.followNode = nil; return 0; });
     addFn("cameraShake", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
         host.shakeIntensity = luaL_optnumber(L,1,1);
@@ -957,7 +1257,7 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
         n.light.intensity = luaL_optnumber(L,5,1000); n.light.spotOuterAngle = 45; n.light.castsShadow = YES;
         if (lua_isstring(L,4) || lua_istable(L,4)) n.light.color = LGColor(L,4);
         n.position = SCNVector3Make(lua_tonumber(L,1), lua_tonumber(L,2), lua_tonumber(L,3));
-        [n lookAt:SCNVector3Make(lua_tonumber(L,1), 0, lua_tonumber(L,3))];
+        LGLookAtWorldUp(n, SCNVector3Make(lua_tonumber(L,1), 0, lua_tonumber(L,3)));
         [host.scene.rootNode addChildNode:n];
         [host pushNode:L node:n]; return 1; });
     addFn("shadows", [](lua_State *L) -> int { LuauGameViewController *host = gHost; host.sunNode.light.castsShadow = lua_toboolean(L,1); return 0; });
@@ -1613,6 +1913,365 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
         ac.popoverPresentationController.sourceView = host.view;
         [host presentViewController:ac animated:YES completion:nil];
         lua_pushboolean(L,1); return 1; });
+
+    // ---- clock / time scale ----
+    addFn("setTimeScale", [](lua_State *L) -> int { LuauGameViewController *host = gHost; host.timeScale = MAX(0, MIN(10, lua_tonumber(L,1))); return 0; });
+    addFn("getTimeScale", [](lua_State *L) -> int { LuauGameViewController *host = gHost; lua_pushnumber(L, host.timeScale); return 1; });
+    addFn("elapsedTime", [](lua_State *L) -> int { LuauGameViewController *host = gHost; lua_pushnumber(L, host.elapsed); return 1; });
+    addFn("frameCount", [](lua_State *L) -> int { LuauGameViewController *host = gHost; lua_pushnumber(L, (double)host.frameCount); return 1; });
+    addFn("resetClock", [](lua_State *L) -> int { LuauGameViewController *host = gHost; host.elapsed = 0; host.frameCount = 0; return 0; });
+    addFn("pauseGame", [](lua_State *L) -> int { LuauGameViewController *host = gHost; [host setPaused:YES]; return 0; });
+    addFn("resumeGame", [](lua_State *L) -> int { LuauGameViewController *host = gHost; [host setPaused:NO]; return 0; });
+    addFn("isPaused", [](lua_State *L) -> int { LuauGameViewController *host = gHost; lua_pushboolean(L, host.pausedGame); return 1; });
+    // ---- camera extras ----
+    addFn("cameraGetRotation", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        SCNVector3 e = host.cameraNode.eulerAngles;
+        lua_pushnumber(L, e.y); lua_pushnumber(L, e.x); return 2; });
+    addFn("cameraMove", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        SCNVector3 p = host.cameraNode.position;
+        host.cameraNode.position = SCNVector3Make(p.x + lua_tonumber(L,1), p.y + lua_tonumber(L,2), p.z + lua_tonumber(L,3));
+        return 0; });
+    addFn("cameraLookAt", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        LGLookAtWorldUp(host.cameraNode, SCNVector3Make(lua_tonumber(L,1), lua_tonumber(L,2), lua_tonumber(L,3)));
+        return 0; });
+    addFn("cameraNearFar", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        host.cameraNode.camera.zNear = MAX(0.001, lua_tonumber(L,1));
+        host.cameraNode.camera.zFar = MAX(host.cameraNode.camera.zNear + 0.1, lua_tonumber(L,2));
+        return 0; });
+    addFn("cameraClip", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        lua_pushnumber(L, host.cameraNode.camera.zNear); lua_pushnumber(L, host.cameraNode.camera.zFar); return 2; });
+    addFn("cameraForward", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        SCNMatrix4 m = host.cameraNode.presentationNode.worldTransform;
+        lua_pushnumber(L, -m.m31); lua_pushnumber(L, -m.m32); lua_pushnumber(L, -m.m33); return 3; });
+    addFn("worldToScreen", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        SCNVector3 p = [host.sceneView projectPoint:SCNVector3Make(lua_tonumber(L,1), lua_tonumber(L,2), lua_tonumber(L,3))];
+        lua_pushnumber(L, p.x); lua_pushnumber(L, p.y); lua_pushnumber(L, p.z); return 3; });
+    addFn("screenToWorld", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        SCNVector3 p = [host.sceneView unprojectPoint:SCNVector3Make(lua_tonumber(L,1), lua_tonumber(L,2), luaL_optnumber(L,3,0.5))];
+        lua_pushnumber(L, p.x); lua_pushnumber(L, p.y); lua_pushnumber(L, p.z); return 3; });
+    addFn("screenshot", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *rel = [NSString stringWithUTF8String:luaL_optstring(L,1,"screenshot.png")];
+        NSString *path = LGSafePath(LGDocumentsDir(), rel);
+        UIImage *img = [host.sceneView snapshot];
+        BOOL ok = path && img && [UIImagePNGRepresentation(img) writeToFile:path atomically:YES];
+        if (!ok) [host log:@"تعذر حفظ لقطة الشاشة"];
+        lua_pushboolean(L, ok); lua_pushstring(L, ok ? [rel UTF8String] : ""); return 2; });
+    // ---- scene management ----
+    addFn("clearScene", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        if (!host.retiredNodes) host.retiredNodes = [NSMutableSet set];
+        for (SCNNode *n in host.luaNodes) { [n removeFromParentNode]; [host.retiredNodes addObject:n]; }
+        [host.luaNodes removeAllObjects];
+        host.followNode = nil;
+        return 0; });
+    addFn("destroyAll", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        if (!host.retiredNodes) host.retiredNodes = [NSMutableSet set];
+        for (SCNNode *n in host.luaNodes) { [n removeAllActions]; [n removeAllParticleSystems]; [n removeFromParentNode]; [host.retiredNodes addObject:n]; }
+        [host.luaNodes removeAllObjects];
+        host.followNode = nil;
+        for (UIView *v in host.uiViews) [v removeFromSuperview];
+        [host.uiViews removeAllObjects]; [host.uiElements removeAllObjects]; [host.uiRefs removeAllObjects]; [host.uiLabels removeAllObjects];
+        for (AVAudioPlayer *pl in host.players.allValues) [pl stop];
+        [host.players removeAllObjects];
+        [host.tonePlayer stop];
+        return 0; });
+    addFn("listNodes", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        lua_newtable(L);
+        int i = 1;
+        for (SCNNode *n in host.luaNodes) { lua_pushstring(L, [n.name UTF8String] ?: ""); lua_rawseti(L, -2, i++); }
+        return 1; });
+    addFn("getAllNodes", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        lua_newtable(L);
+        int i = 1;
+        for (SCNNode *n in [host.luaNodes copy]) { [host pushNode:L node:n]; lua_rawseti(L, -2, i++); }
+        return 1; });
+    addFn("physicsPause", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        BOOL pause = lua_toboolean(L,1);
+        if (pause && !host.physicsPausedFlag) {
+            host.physicsSpeedBeforePause = host.scene.physicsWorld.speed;
+            host.scene.physicsWorld.speed = 0;
+        } else if (!pause && host.physicsPausedFlag) {
+            host.scene.physicsWorld.speed = host.physicsSpeedBeforePause;
+        }
+        host.physicsPausedFlag = pause;
+        return 0; });
+    addFn("physicsPaused", [](lua_State *L) -> int { LuauGameViewController *host = gHost; lua_pushboolean(L, host.physicsPausedFlag); return 1; });
+    // ---- files extras (Documents/LuauGame, safe paths) ----
+    addFn("copyFile", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *srcRel = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSString *src = LGSafePath(LGDocumentsDir(), srcRel) ?: LGSafePath(host.projectPath, srcRel);
+        NSString *dst = LGSafePath(LGDocumentsDir(), [NSString stringWithUTF8String:luaL_checkstring(L,2)]);
+        if (!src || !dst) { lua_pushboolean(L,0); return 1; }
+        [NSFileManager.defaultManager createDirectoryAtPath:dst.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:dst error:nil];
+        lua_pushboolean(L, [NSFileManager.defaultManager copyItemAtPath:src toPath:dst error:nil]);
+        return 1; });
+    addFn("moveFile", [](lua_State *L) -> int {
+        NSString *src = LGSafePath(LGDocumentsDir(), [NSString stringWithUTF8String:luaL_checkstring(L,1)]);
+        NSString *dst = LGSafePath(LGDocumentsDir(), [NSString stringWithUTF8String:luaL_checkstring(L,2)]);
+        if (!src || !dst) { lua_pushboolean(L,0); return 1; }
+        [NSFileManager.defaultManager createDirectoryAtPath:dst.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        [NSFileManager.defaultManager removeItemAtPath:dst error:nil];
+        lua_pushboolean(L, [NSFileManager.defaultManager moveItemAtPath:src toPath:dst error:nil]);
+        return 1; });
+    addFn("createFolder", [](lua_State *L) -> int {
+        NSString *path = LGSafePath(LGDocumentsDir(), [NSString stringWithUTF8String:luaL_checkstring(L,1)]);
+        lua_pushboolean(L, path && [NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:nil]);
+        return 1; });
+    addFn("fileSize", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *rel = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSString *path = LGSafePath(LGDocumentsDir(), rel) ?: LGSafePath(host.projectPath, rel);
+        NSDictionary *attrs = path ? [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil] : nil;
+        lua_pushnumber(L, attrs ? (double)[attrs fileSize] : -1);
+        return 1; });
+    addFn("folderExists", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *rel = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSString *path = LGSafePath(LGDocumentsDir(), rel) ?: LGSafePath(host.projectPath, rel);
+        BOOL isDir = NO;
+        lua_pushboolean(L, path && [NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&isDir] && isDir);
+        return 1; });
+    // ---- save extras ----
+    addFn("removeSave", [](lua_State *L) -> int {
+        NSString *key = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:[@"luau." stringByAppendingString:key]];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:[@"luau.json." stringByAppendingString:key]];
+        return 0; });
+    addFn("clearSaves", [](lua_State *L) -> int {
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        for (NSString *key in defaults.dictionaryRepresentation.allKeys)
+            if ([key hasPrefix:@"luau."]) [defaults removeObjectForKey:key];
+        return 0; });
+    addFn("hasSave", [](lua_State *L) -> int {
+        NSString *key = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        lua_pushboolean(L, [NSUserDefaults.standardUserDefaults objectForKey:[@"luau." stringByAppendingString:key]] != nil ||
+                           [NSUserDefaults.standardUserDefaults objectForKey:[@"luau.json." stringByAppendingString:key]] != nil);
+        return 1; });
+    // ---- text / encoding / ids ----
+    addFn("base64Encode", [](lua_State *L) -> int {
+        NSString *text = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        lua_pushstring(L, [[[text dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0] UTF8String] ?: "");
+        return 1; });
+    addFn("base64Decode", [](lua_State *L) -> int {
+        NSString *text = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSData *data = [[NSData alloc] initWithBase64EncodedString:text options:NSDataBase64DecodingIgnoreUnknownCharacters];
+        NSString *out = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+        if (out) lua_pushstring(L, [out UTF8String]); else lua_pushnil(L);
+        return 1; });
+    addFn("urlEncode", [](lua_State *L) -> int {
+        NSString *text = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        lua_pushstring(L, [[text stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] UTF8String] ?: "");
+        return 1; });
+    addFn("urlDecode", [](lua_State *L) -> int {
+        NSString *text = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        lua_pushstring(L, [[text stringByRemovingPercentEncoding] UTF8String] ?: "");
+        return 1; });
+    addFn("hashSHA256", [](lua_State *L) -> int {
+        NSString *text = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+        CC_SHA256(data.bytes, (CC_LONG)data.length, digest);
+        NSMutableString *hex = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+        for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", digest[i]];
+        lua_pushstring(L, [hex UTF8String]);
+        return 1; });
+    addFn("uuid", [](lua_State *L) -> int { lua_pushstring(L, [NSUUID.UUID.UUIDString UTF8String]); return 1; });
+    addFn("timestamp", [](lua_State *L) -> int { lua_pushnumber(L, floor(NSDate.date.timeIntervalSince1970 * 1000)); return 1; });
+    addFn("stringSplit", [](lua_State *L) -> int {
+        NSString *text = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSString *sep = [NSString stringWithUTF8String:luaL_optstring(L,2,",")];
+        NSArray<NSString *> *parts = sep.length ? [text componentsSeparatedByString:sep] : @[text];
+        lua_newtable(L);
+        int i = 1;
+        for (NSString *part in parts) { lua_pushstring(L, [part UTF8String]); lua_rawseti(L, -2, i++); }
+        return 1; });
+    // ---- device extras ----
+    addFn("setBrightness", [](lua_State *L) -> int { UIScreen.mainScreen.brightness = MAX(0, MIN(1, lua_tonumber(L,1))); return 0; });
+    addFn("getBrightness", [](lua_State *L) -> int { lua_pushnumber(L, UIScreen.mainScreen.brightness); return 1; });
+    addFn("flashlight", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        BOOL on = lua_toboolean(L,1);
+        AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+        if (!device || !device.hasTorch || !device.isTorchAvailable) {
+            [host log:@"الفلاش غير متوفر على هذا الجهاز"];
+            lua_pushboolean(L,0); return 1;
+        }
+        NSError *err = nil;
+        if (![device lockForConfiguration:&err]) { lua_pushboolean(L,0); return 1; }
+        BOOL ok = YES;
+        if (on) ok = [device setTorchModeOnWithLevel:MAX(0.01, MIN(1, luaL_optnumber(L,2,1))) error:&err];
+        else device.torchMode = AVCaptureTorchModeOff;
+        [device unlockForConfiguration];
+        lua_pushboolean(L, ok); return 1; });
+    addFn("keepScreenOn", [](lua_State *L) -> int { UIApplication.sharedApplication.idleTimerDisabled = lua_toboolean(L,1); return 0; });
+    addFn("deviceModel", [](lua_State *L) -> int { lua_pushstring(L, [UIDevice.currentDevice.model UTF8String] ?: ""); return 1; });
+    addFn("systemVersion", [](lua_State *L) -> int { lua_pushstring(L, [UIDevice.currentDevice.systemVersion UTF8String] ?: ""); return 1; });
+    addFn("batteryLevel", [](lua_State *L) -> int {
+        UIDevice.currentDevice.batteryMonitoringEnabled = YES;
+        lua_pushnumber(L, UIDevice.currentDevice.batteryLevel); return 1; });
+    addFn("isCharging", [](lua_State *L) -> int {
+        UIDevice.currentDevice.batteryMonitoringEnabled = YES;
+        UIDeviceBatteryState state = UIDevice.currentDevice.batteryState;
+        lua_pushboolean(L, state == UIDeviceBatteryStateCharging || state == UIDeviceBatteryStateFull); return 1; });
+    addFn("hapticImpact", [](lua_State *L) -> int {
+        UIImpactFeedbackGenerator *g = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        [g prepare];
+        [g impactOccurredWithIntensity:MAX(0, MIN(1, luaL_optnumber(L,1,0.7)))];
+        return 0; });
+    // ---- tone (synthesised, no file needed) ----
+    addFn("playTone", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        double freq = MAX(20, MIN(20000, luaL_optnumber(L,1,440)));
+        double dur = MAX(0.01, MIN(10, luaL_optnumber(L,2,0.5)));
+        double vol = MAX(0, MIN(1, luaL_optnumber(L,3,0.5)));
+        if (!host.toneEngine) {
+            host.toneEngine = [AVAudioEngine new];
+            host.tonePlayer = [AVAudioPlayerNode new];
+            [host.toneEngine attachNode:host.tonePlayer];
+            [host.toneEngine connect:host.tonePlayer to:host.toneEngine.mainMixerNode format:nil];
+        }
+        [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:nil];
+        [AVAudioSession.sharedInstance setActive:YES error:nil];
+        AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:44100 channels:1];
+        AVAudioFrameCount frames = (AVAudioFrameCount)(44100 * dur);
+        AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];
+        if (!buffer) { lua_pushboolean(L,0); return 1; }
+        buffer.frameLength = frames;
+        float *channel = buffer.floatChannelData[0];
+        for (AVAudioFrameCount i = 0; i < frames; i++) {
+            double t = i / 44100.0;
+            double env = MIN(1, MIN(t, dur - t) / 0.005); // 5ms fade, no click
+            channel[i] = (float)(vol * env * sin(2 * M_PI * freq * t));
+        }
+        NSError *err = nil;
+        if (!host.toneEngine.isRunning && ![host.toneEngine startAndReturnError:&err]) {
+            [host log:[NSString stringWithFormat:@"تعذر تشغيل النغمة: %@", err.localizedDescription ?: @""]];
+            lua_pushboolean(L,0); return 1;
+        }
+        [host.tonePlayer stop];
+        [host.tonePlayer scheduleBuffer:buffer atTime:nil options:AVAudioPlayerNodeBufferInterrupts completionHandler:nil];
+        [host.tonePlayer play];
+        lua_pushboolean(L,1); return 1; });
+    addFn("stopTone", [](lua_State *L) -> int { LuauGameViewController *host = gHost; [host.tonePlayer stop]; return 0; });
+    addFn("musicSeek", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        AVAudioPlayer *player = host.players[[NSString stringWithUTF8String:luaL_checkstring(L,1)]];
+        if (!player) { lua_pushboolean(L,0); return 1; }
+        player.currentTime = MAX(0, MIN(player.duration, lua_tonumber(L,2)));
+        lua_pushboolean(L,1); return 1; });
+    addFn("musicPosition", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        AVAudioPlayer *player = host.players[[NSString stringWithUTF8String:luaL_checkstring(L,1)]];
+        lua_pushnumber(L, player ? player.currentTime : 0);
+        lua_pushnumber(L, player ? player.duration : 0);
+        return 2; });
+    // ---- UI extras ----
+    addFn("uiSetText", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *key = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSString *text = [NSString stringWithUTF8String:luaL_checkstring(L,2)];
+        UIView *v = host.uiElements[key];
+        if ([v isKindOfClass:UILabel.class]) ((UILabel *)v).text = text;
+        else if ([v isKindOfClass:UIButton.class]) [(UIButton *)v setTitle:text forState:UIControlStateNormal];
+        else if ([v isKindOfClass:UITextField.class]) ((UITextField *)v).text = text;
+        else if (host.uiLabels[key]) host.uiLabels[key].text = text;
+        else { lua_pushboolean(L,0); return 1; }
+        lua_pushboolean(L,1); return 1; });
+    addFn("uiSetVisible", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *key = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        UIView *v = host.uiElements[key] ?: host.uiLabels[key];
+        if (!v) { lua_pushboolean(L,0); return 1; }
+        v.hidden = !lua_toboolean(L,2);
+        lua_pushboolean(L,1); return 1; });
+    addFn("uiSetAlpha", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *key = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        UIView *v = host.uiElements[key] ?: host.uiLabels[key];
+        if (!v) { lua_pushboolean(L,0); return 1; }
+        v.alpha = MAX(0, MIN(1, lua_tonumber(L,2)));
+        lua_pushboolean(L,1); return 1; });
+    addFn("uiMove", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *key = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        UIView *v = host.uiElements[key] ?: host.uiLabels[key];
+        if (!v) { lua_pushboolean(L,0); return 1; }
+        CGRect f = v.frame;
+        f.origin = CGPointMake(lua_tonumber(L,2), lua_tonumber(L,3));
+        v.frame = f;
+        lua_pushboolean(L,1); return 1; });
+    addFn("uiSpinner", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *key = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        UIActivityIndicatorView *spinner = (UIActivityIndicatorView *)host.uiElements[key];
+        if (![spinner isKindOfClass:UIActivityIndicatorView.class]) {
+            [host.uiElements[key] removeFromSuperview];
+            spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
+            spinner.color = UIColor.whiteColor;
+            spinner.hidesWhenStopped = YES;
+            host.uiElements[key] = spinner; [host.uiViews addObject:spinner]; [host.view addSubview:spinner];
+        }
+        spinner.center = CGPointMake(luaL_optnumber(L,2,host.view.bounds.size.width / 2), luaL_optnumber(L,3,host.view.bounds.size.height / 2));
+        if (lua_isnoneornil(L,4) || lua_toboolean(L,4)) [spinner startAnimating]; else [spinner stopAnimating];
+        return 0; });
+    addFn("uiSegmented", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *key = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        luaL_checktype(L,2,LUA_TTABLE);
+        NSMutableArray<NSString *> *items = [NSMutableArray array];
+        int count = (int)lua_objlen(L,2);
+        for (int i = 1; i <= count; i++) {
+            lua_rawgeti(L,2,i);
+            [items addObject:[NSString stringWithUTF8String:lua_tostring(L,-1) ?: ""]];
+            lua_pop(L,1);
+        }
+        [host.uiElements[key] removeFromSuperview];
+        UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:items];
+        seg.selectedSegmentIndex = items.count ? 0 : UISegmentedControlNoSegment;
+        seg.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.45];
+        seg.frame = CGRectMake(luaL_optnumber(L,3,20), luaL_optnumber(L,4,360), MAX(180.0, items.count * 84.0), 36);
+        lua_pushvalue(L,5); int ref = lua_ref(L,-1); lua_pop(L,1);
+        seg.tag = ref; host.uiRefs[key] = @(ref);
+        [seg addTarget:host action:@selector(uiSegmentedChanged:) forControlEvents:UIControlEventValueChanged];
+        host.uiElements[key] = seg; [host.uiViews addObject:seg]; [host.view addSubview:seg];
+        return 0; });
+    addFn("uiStepper", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *key = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        [host.uiElements[key] removeFromSuperview];
+        UIStepper *stepper = [UIStepper new];
+        stepper.minimumValue = luaL_optnumber(L,4,0);
+        stepper.maximumValue = MAX(stepper.minimumValue + 1, luaL_optnumber(L,5,100));
+        stepper.stepValue = MAX(0.001, luaL_optnumber(L,6,1));
+        stepper.value = stepper.minimumValue;
+        stepper.backgroundColor = [UIColor.whiteColor colorWithAlphaComponent:0.85];
+        stepper.layer.cornerRadius = 8;
+        stepper.frame = CGRectMake(luaL_optnumber(L,2,20), luaL_optnumber(L,3,410), 94, 32);
+        lua_pushvalue(L,7); int ref = lua_ref(L,-1); lua_pop(L,1);
+        stepper.tag = ref; host.uiRefs[key] = @(ref);
+        [stepper addTarget:host action:@selector(uiStepperChanged:) forControlEvents:UIControlEventValueChanged];
+        host.uiElements[key] = stepper; [host.uiViews addObject:stepper]; [host.view addSubview:stepper];
+        return 0; });
+    addFn("uiGetValue", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        UIView *v = host.uiElements[[NSString stringWithUTF8String:luaL_checkstring(L,1)]];
+        if ([v isKindOfClass:UISlider.class]) lua_pushnumber(L, ((UISlider *)v).value);
+        else if ([v isKindOfClass:UISwitch.class]) lua_pushboolean(L, ((UISwitch *)v).isOn);
+        else if ([v isKindOfClass:UIStepper.class]) lua_pushnumber(L, ((UIStepper *)v).value);
+        else if ([v isKindOfClass:UISegmentedControl.class]) lua_pushnumber(L, ((UISegmentedControl *)v).selectedSegmentIndex + 1);
+        else if ([v isKindOfClass:UIProgressView.class]) lua_pushnumber(L, ((UIProgressView *)v).progress);
+        else if ([v isKindOfClass:UITextField.class]) lua_pushstring(L, [((UITextField *)v).text UTF8String] ?: "");
+        else lua_pushnil(L);
+        return 1; });
+    addFn("confirmAlert", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *title = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSString *message = [NSString stringWithUTF8String:luaL_optstring(L,2,"")];
+        lua_pushvalue(L,3); int ref = lua_ref(L,-1); lua_pop(L,1);
+        int gen = host.generation;
+        __weak LuauGameViewController *weakHost = host;
+        UIAlertController *ac = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"نعم" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+            LuauGameViewController *strong = weakHost;
+            if (strong && strong.generation == gen) [strong callBoolRef:ref value:YES];
+        }]];
+        [ac addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action){
+            LuauGameViewController *strong = weakHost;
+            if (strong && strong.generation == gen) [strong callBoolRef:ref value:NO];
+        }]];
+        [host presentViewController:ac animated:YES completion:nil];
+        return 0; });
+    addFn("keyboardDismiss", [](lua_State *L) -> int { LuauGameViewController *host = gHost; [host.view endEditing:YES]; return 0; });
+    addFn("hudVisible", [](lua_State *L) -> int { LuauGameViewController *host = gHost; host.hudLabel.hidden = !lua_toboolean(L,1); return 0; });
+    addFn("joystickReset", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        host.joystickValue = CGPointZero;
+        host.joystickKnob.center = CGPointMake(60, 60);
+        return 0; });
     lua_setglobal(L, "Game");
 
 
@@ -1656,6 +2315,14 @@ function Signal.new() return setmetatable({handlers = {}}, Signal) end
 function Signal:connect(fn) table.insert(self.handlers, fn) return fn end
 function Signal:fire(...) for _, fn in ipairs(self.handlers) do fn(...) end end
 function Signal:clear() self.handlers = {} end
+function clamp01(v) return clamp(v, 0, 1) end
+function deg2rad(d) return d * math.pi / 180 end
+function rad2deg(r) return r * 180 / math.pi end
+function distance2d(x1, y1, x2, y2) local dx, dy = x2 - x1, y2 - y1 return math.sqrt(dx*dx + dy*dy) end
+function randomChoice(t) if #t == 0 then return nil end return t[math.random(1, #t)] end
+function tableContains(t, v) for _, x in ipairs(t) do if x == v then return true end end return false end
+function startsWith(s, prefix) return string.sub(s, 1, #prefix) == prefix end
+function endsWith(s, suffix) return suffix == "" or string.sub(s, -#suffix) == suffix end
 )lua";
         size_t psz = 0;
         char *pcode = luau_compile(prelude, strlen(prelude), nullptr, &psz);
@@ -1677,6 +2344,15 @@ function Signal:clear() self.handlers = {} end
     if (lua_pcall(_L, 1, 0, 0) != 0) { [self log:[NSString stringWithUTF8String:lua_tostring(_L,-1) ?: "error"]]; lua_pop(_L,1); }
 }
 - (void)uiSliderChanged:(UISlider *)sender { [self callRef:(int)sender.tag args:@[@(sender.value)]]; }
+- (void)uiSegmentedChanged:(UISegmentedControl *)sender {
+    NSString *title = sender.selectedSegmentIndex >= 0 ? [sender titleForSegmentAtIndex:sender.selectedSegmentIndex] ?: @"" : @"";
+    if (!_L) return;
+    lua_rawgeti(_L, LUA_REGISTRYINDEX, (int)sender.tag);
+    lua_pushnumber(_L, sender.selectedSegmentIndex + 1);
+    lua_pushstring(_L, [title UTF8String]);
+    if (lua_pcall(_L, 2, 0, 0) != 0) { [self log:[NSString stringWithUTF8String:lua_tostring(_L,-1) ?: "error"]]; lua_pop(_L,1); }
+}
+- (void)uiStepperChanged:(UIStepper *)sender { [self callRef:(int)sender.tag args:@[@(sender.value)]]; }
 - (void)physicsWorld:(SCNPhysicsWorld *)world didEndContact:(SCNPhysicsContact *)contact {
     if (!_L || _collisionEndRef == LUA_NOREF) return;
     NSString *a = contact.nodeA.name ?: @"", *b = contact.nodeB.name ?: @"";
