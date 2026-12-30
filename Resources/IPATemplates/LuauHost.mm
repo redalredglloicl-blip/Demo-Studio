@@ -20,6 +20,10 @@
 @end
 
 static __weak LuauGameViewController *gHost = nil;
+@interface LGWeakLinkTarget : NSObject
+@property (nonatomic, weak) LuauGameViewController *host;
+- (void)tick:(CADisplayLink *)link;
+@end
 // Lua userdata memory is not ARC-managed: store only an unsafe-unretained
 // pointer there. The host retains every pushed node in luaNodes (below),
 // so the pointer stays valid until reload/dealloc/destroy clears it.
@@ -51,6 +55,7 @@ static SCNMaterial *LGMaterial(UIColor *color) {
 }
 
 @interface LuauGameViewController ()
+- (void)frame:(CADisplayLink *)link;
 @property (nonatomic, strong) SCNView *sceneView;
 @property (nonatomic, strong) SCNScene *scene;
 @property (nonatomic, strong) SCNNode *cameraNode;
@@ -64,6 +69,9 @@ static SCNMaterial *LGMaterial(UIColor *color) {
 @property (nonatomic) BOOL pausedGame;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *buttonRefs;
 @property (nonatomic, strong) NSMutableSet<SCNNode *> *luaNodes;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSNumber *> *moduleRefs;
+@property (nonatomic, strong) NSMutableSet<NSString *> *loadingModules;
+@property (nonatomic, strong) LGWeakLinkTarget *linkTarget;
 @end
 
 @implementation LuauGameViewController {
@@ -107,7 +115,8 @@ static SCNMaterial *LGMaterial(UIColor *color) {
     UIPanGestureRecognizer *look = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(lookPan:)];
     [_sceneView addGestureRecognizer:look];
     [self reloadGame];
-    _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
+    _linkTarget = [LGWeakLinkTarget new]; _linkTarget.host = self;
+    _displayLink = [CADisplayLink displayLinkWithTarget:_linkTarget selector:@selector(tick:)];
     [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 - (void)viewDidLayoutSubviews {
@@ -182,6 +191,8 @@ static SCNMaterial *LGMaterial(UIColor *color) {
     [_luaNodes removeAllObjects];
     _updateRef = LUA_NOREF; _touchRef = LUA_NOREF;
     _buttonRefs = [NSMutableDictionary dictionary];
+    _moduleRefs = [NSMutableDictionary dictionary];
+    _loadingModules = [NSMutableSet set];
     for (UIView *v in [self.view.subviews copy])
         if ([v isKindOfClass:UIButton.class]) [v removeFromSuperview];
     _hudLabel.text = @"";
@@ -244,8 +255,7 @@ static SCNMaterial *LGMaterial(UIColor *color) {
         LuauGameViewController *host = gHost;
         LGNodeRef *ud = (LGNodeRef *)luaL_checkudata(L, 1, "DemoNode");
         SCNNode *n = *ud;
-        [n removeFromParentNode];
-        [host.luaNodes removeObject:n];
+        if (n) { [n removeFromParentNode]; [host.luaNodes removeObject:n]; }
         *ud = nil; return 0;
     }, "destroy"); lua_setfield(L, -2, "destroy");
     lua_setfield(L, -2, "__index"); lua_pop(L, 1);
@@ -266,8 +276,15 @@ static SCNMaterial *LGMaterial(UIColor *color) {
         LuauGameViewController *host = gHost;
         NSString *name = [NSString stringWithUTF8String:luaL_checkstring(L, 1)];
         NSString *rel = [[name stringByReplacingOccurrencesOfString:@"." withString:@"/"] stringByAppendingPathExtension:@"luau"];
+        NSNumber *cached = host.moduleRefs[rel];
+        if (cached) { lua_rawgeti(L, LUA_REGISTRYINDEX, cached.intValue); return 1; }
+        if ([host.loadingModules containsObject:rel]) { [host log:[NSString stringWithFormat:@"require دائري: %@", rel]]; lua_pushnil(L); return 1; }
+        [host.loadingModules addObject:rel];
         NSString *path = [host.projectPath stringByAppendingPathComponent:rel];
-        if (![host runScriptAtPath:path chunkName:rel]) { lua_pushnil(L); return 1; }
+        BOOL ok = [host runScriptAtPath:path chunkName:rel];
+        [host.loadingModules removeObject:rel];
+        if (!ok) { lua_pushnil(L); return 1; }
+        host.moduleRefs[rel] = @(lua_ref(L, -1));
         return 1;
     }, "require"); lua_setglobal(L, "require");
 
@@ -364,6 +381,10 @@ static SCNMaterial *LGMaterial(UIColor *color) {
     lua_rawgeti(_L, LUA_REGISTRYINDEX, (int)sender.tag);
     if (lua_pcall(_L, 0, 0, 0) != 0) { [self log:[NSString stringWithUTF8String:lua_tostring(_L, -1) ?: "error"]]; lua_pop(_L, 1); }
 }
+@end
+
+@implementation LGWeakLinkTarget
+- (void)tick:(CADisplayLink *)link { [self.host frame:link]; }
 @end
 
 #ifdef LUAU_STANDALONE_MAIN

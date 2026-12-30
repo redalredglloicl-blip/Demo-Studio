@@ -4723,6 +4723,7 @@ static NSString *IPABuildLogPath(NSString *projectPath){NSString *docs=NSSearchP
     }];
 }
 - (void)dealloc { [_fpsTimer invalidate]; [_reloadTimer invalidate]; }
+- (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; [self applyOrientation]; }
 - (void)play { [_game setPaused:NO]; }
 - (void)pause { [_game setPaused:YES]; }
 - (void)restart { _console.text = @""; [_game reloadGame]; [_game setPaused:NO]; }
