@@ -49,6 +49,8 @@ static inline void lua_pushcfunction(lua_State *L, lua_CFunction fn, const char 
 // viewDidLoad does NOT start the game: no script runs and no sound plays
 // until startGame is called. Default NO = generated apps start as before.
 @property (nonatomic) BOOL deferStart;
+@property (nonatomic) BOOL previewMode;
+@property (nonatomic) NSInteger targetFPS;
 - (void)reloadGame;
 - (void)startGame;
 - (void)setPaused:(BOOL)paused;
@@ -350,6 +352,19 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
 @property (nonatomic, strong) NSMutableSet<SCNNode *> *retiredNodes;
 @property (nonatomic, strong) AVAudioEngine *toneEngine;
 @property (nonatomic, strong) AVAudioPlayerNode *tonePlayer;
+@property (nonatomic) double joystickSize; @property (nonatomic) double joystickDeadzone;
+@property (nonatomic) double joystickSensitivity; @property (nonatomic) BOOL joystickCustomPosition;
+@property (nonatomic, strong) UIColor *buttonColor; @property (nonatomic) double buttonAlpha;
+@property (nonatomic) double buttonRadius; @property (nonatomic) CGSize buttonSize;
+@property (nonatomic) BOOL buttonCustomPosition; @property (nonatomic) CGPoint buttonPosition;
+@property (nonatomic, strong) UIImage *buttonImage; @property (nonatomic, strong) UIColor *buttonTextColor;
+@property (nonatomic) double buttonFontSize;
+@property (nonatomic) NSInteger qualityLevel; @property (nonatomic) BOOL adaptiveQuality;
+@property (nonatomic) double particleScale; @property (nonatomic) double followSmoothing;
+@property (nonatomic) double perfAccumulator; @property (nonatomic) CGSize lastLayoutSize;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, SCNNode *> *nodeCache;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, id> *preloadCache;
+@property (nonatomic) BOOL mutedAll;
 @end
 
 @implementation LuauGameViewController {
@@ -417,24 +432,28 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardHidden:) name:UIKeyboardWillHideNotification object:nil];
     [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(orientationChanged:) name:UIDeviceOrientationDidChangeNotification object:nil];
-    _timeScale = 1; _physicsSpeedBeforePause = 1;
+    _timeScale = 1; _physicsSpeedBeforePause = 1; _joystickSize = 120; _joystickDeadzone = 0.08; _joystickSensitivity = 1; _buttonAlpha = 0.85; _buttonRadius = 14; _buttonSize = CGSizeZero; _buttonFontSize = 17; _qualityLevel = 2; _adaptiveQuality = YES; _particleScale = 1; _followSmoothing = 0.12; _nodeCache = [NSMutableDictionary dictionary]; _preloadCache = [NSMutableDictionary dictionary];
     // Deferred start (Studio preview): build the empty stage only; the
     // script (and any sound it plays) runs when startGame is called.
     if (!_deferStart || _startRequested) [self reloadGame];
     _linkTarget = [LGWeakLinkTarget new]; _linkTarget.host = self;
     _displayLink = [CADisplayLink displayLinkWithTarget:_linkTarget selector:@selector(tick:)];
     [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    if (_targetFPS > 0) self.targetFPS = _targetFPS;
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect b = self.view.bounds;
-    _joystickBase.frame = CGRectMake(24, b.size.height - 150, 120, 120);
+    if (CGSizeEqualToSize(b.size, _lastLayoutSize)) return; // no per-frame layout work
+    _lastLayoutSize = b.size;
+    if (!_joystickCustomPosition)
+        _joystickBase.frame = CGRectMake(24, b.size.height - _joystickSize - 30, _joystickSize, _joystickSize);
 }
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [_displayLink invalidate];
     if (_L) { lua_close(_L); _L = nullptr; }
-    [_luaNodes removeAllObjects];
+    [_luaNodes removeAllObjects]; [_nodeCache removeAllObjects];
     if (gHost == self) gHost = nil;
 }
 - (void)setPaused:(BOOL)paused { _pausedGame = paused; _displayLink.paused = paused; }
@@ -446,11 +465,15 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
 }
 - (void)joystickPan:(UIPanGestureRecognizer *)g {
     CGPoint t = [g translationInView:_joystickBase];
-    CGFloat len = hypot(t.x, t.y), max = 42;
-    if (len > max) { t.x *= max / len; t.y *= max / len; }
+    CGFloat max = MAX(10, _joystickSize / 2 - 18);
+    CGFloat len = hypot(t.x, t.y);
+    if (len > max) { t.x *= max / len; t.y *= max / len; len = max; }
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) t = CGPointZero;
-    _joystickKnob.center = CGPointMake(60 + t.x, 60 + t.y);
-    _joystickValue = CGPointMake(t.x / max, t.y / max);
+    CGFloat c = _joystickSize / 2;
+    _joystickKnob.center = CGPointMake(c + t.x, c + t.y);
+    double vx = t.x / max * _joystickSensitivity, vy = t.y / max * _joystickSensitivity;
+    if (hypot(vx, vy) < _joystickDeadzone) { vx = 0; vy = 0; }
+    _joystickValue = CGPointMake(MAX(-1, MIN(1, vx)), MAX(-1, MIN(1, vy)));
 }
 - (void)lookPan:(UIPanGestureRecognizer *)g {
     if (!_L || _touchRef == LUA_NOREF) return;
@@ -502,8 +525,18 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { CGPoint p = [touches.anyObject locationInView:self.view]; [self callRef:_touchEndRef args:@[@(p.x), @(p.y)]]; }
 - (void)frame:(CADisplayLink *)link {
     CFTimeInterval now = link.timestamp;
-    double dt = _lastTime ? now - _lastTime : 1.0 / 60;
+    double rawDt = _lastTime ? now - _lastTime : 1.0 / 60;
     _lastTime = now;
+    double dt = rawDt > 0.25 ? 1.0 / 60 : MIN(MAX(rawDt, 0), 1.0 / 20); // cap: no spiral after hitches
+    _perfAccumulator += rawDt;
+    if (_adaptiveQuality && _perfAccumulator >= 1.0) {
+        _perfAccumulator = 0;
+        NSProcessInfoThermalState thermal = NSProcessInfo.processInfo.thermalState;
+        if ((thermal >= NSProcessInfoThermalStateSerious || _fps < 42) && _qualityLevel > 0)
+            [self applyQuality:_qualityLevel - 1];
+        else if (thermal == NSProcessInfoThermalStateNominal && _fps > 57 && _qualityLevel < 2)
+            [self applyQuality:_qualityLevel + 1];
+    }
     if (dt > 0) _fps = _fps * 0.92 + (1.0 / dt) * 0.08;
     double scaledDt = dt * (_timeScale > 0 ? _timeScale : 1);
     if (_L && !_pausedGame) { _elapsed += scaledDt; _frameCount++; }
@@ -511,7 +544,7 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
         SCNVector3 t = _followNode.presentationNode.position;
         SCNVector3 want = SCNVector3Make(t.x, t.y + _followHeight, t.z + _followDistance);
         SCNVector3 cur = _cameraNode.position;
-        _cameraNode.position = SCNVector3Make(cur.x + (want.x - cur.x) * 0.12, cur.y + (want.y - cur.y) * 0.12, cur.z + (want.z - cur.z) * 0.12);
+        double sm = MAX(0.01, MIN(1, _followSmoothing)); _cameraNode.position = SCNVector3Make(cur.x + (want.x - cur.x) * sm, cur.y + (want.y - cur.y) * sm, cur.z + (want.z - cur.z) * sm);
         LGLookAtWorldUp(_cameraNode, SCNVector3Make(t.x, t.y + 1, t.z));
     }
     if (_shakeIntensity > 0 && now < _shakeUntil && _cameraNode) {
@@ -521,7 +554,7 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
                                               _cameraNode.position.z);
     }
     if (_L && !_pausedGame && _tweens.count) {
-        for (NSMutableDictionary *tw in [_tweens copy]) {
+        for (NSInteger twi = (NSInteger)_tweens.count - 1; twi >= 0; twi--) { NSMutableDictionary *tw = _tweens[twi];
             double start = [tw[@"start"] doubleValue], dur = MAX([tw[@"dur"] doubleValue], 0.001);
             double t = MIN(1.0, (now - start) / dur);
             double e = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2; // easeInOut
@@ -534,7 +567,7 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
     }
     if (!_L || _updateRef == LUA_NOREF || _pausedGame) return;
     lua_rawgeti(_L, LUA_REGISTRYINDEX, _updateRef);
-    lua_pushnumber(_L, MIN(scaledDt, 0.1));
+    lua_pushnumber(_L, MIN(scaledDt, 1.0 / 20));
     if (lua_pcall(_L, 1, 0, 0) != 0) {
         [self log:[NSString stringWithUTF8String:lua_tostring(_L, -1) ?: "error"]];
         lua_pop(_L, 1); _updateRef = LUA_NOREF;
@@ -566,8 +599,38 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
     if (lua_pcall(_L, 0, 1, 0) != 0) { [self log:[NSString stringWithUTF8String:lua_tostring(_L, -1) ?: "runtime error"]]; lua_pop(_L, 1); return NO; }
     return YES;
 }
+- (void)setTargetFPS:(NSInteger)fps {
+    _targetFPS = fps;
+    if (fps > 0) {
+        _sceneView.preferredFramesPerSecond = fps;
+        if (@available(iOS 15.0, *))
+            _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(MIN(fps, 30), fps, fps);
+        else _displayLink.preferredFramesPerSecond = fps;
+    }
+}
+- (void)applyQuality:(NSInteger)level {
+    _qualityLevel = MAX(0, MIN(2, level));
+    _sceneView.antialiasingMode = _qualityLevel == 2 ? SCNAntialiasingModeMultisampling4X
+        : _qualityLevel == 1 ? SCNAntialiasingModeMultisampling2X : SCNAntialiasingModeNone;
+    _sceneView.preferredFramesPerSecond = _targetFPS > 0 ? _targetFPS : (_qualityLevel == 0 ? 30 : 60);
+    _particleScale = _qualityLevel == 2 ? 1 : _qualityLevel == 1 ? 0.6 : 0.3;
+    if (_sunNode.light) {
+        _sunNode.light.castsShadow = _qualityLevel > 0;
+        _sunNode.light.shadowMapSize = _qualityLevel == 2 ? CGSizeMake(2048, 2048) : CGSizeMake(1024, 1024);
+        _sunNode.light.shadowRadius = _qualityLevel == 2 ? 4 : 2;
+    }
+    CGFloat scale = _qualityLevel == 2 ? UIScreen.mainScreen.nativeScale
+        : _qualityLevel == 1 ? MIN(UIScreen.mainScreen.nativeScale, 2.0) : 1.5;
+    _sceneView.contentScaleFactor = scale;
+}
 - (void)reloadGame {
     _gameStarted = YES; _startRequested = NO;
+    // Keep the previous scene on screen until the new script succeeds:
+    // a failed restart must never leave an empty blue screen.
+    SCNScene *oldScene = _scene; SCNNode *oldCamera = _cameraNode;
+    SCNNode *oldSun = _sunNode; SCNNode *oldAmbient = _ambientNode;
+    NSString *oldHud = _hudLabel.text;
+    BOOL wasPaused = _displayLink.paused; _displayLink.paused = YES;
     _timeScale = 1; _elapsed = 0; _frameCount = 0;
     _physicsPausedFlag = NO; _physicsSpeedBeforePause = 1;
     [_tonePlayer stop]; [_toneEngine stop];
@@ -590,6 +653,8 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
     for (AVAudioPlayer *pl in _players.allValues) [pl stop];
     _players = [NSMutableDictionary dictionary];
     for (UIView *v in _uiViews) [v removeFromSuperview];
+    for (UILabel *v in _uiLabels.allValues) [v removeFromSuperview];
+    for (UIView *v in _uiElements.allValues) [v removeFromSuperview];
     _uiViews = [NSMutableArray array]; _uiLabels = [NSMutableDictionary dictionary]; _listRefs = [NSMutableDictionary dictionary];
     _followNode = nil;
     _buttonRefs = [NSMutableDictionary dictionary];
@@ -621,8 +686,7 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
     [_scene.rootNode addChildNode:ambient];
     _scene.physicsWorld.contactDelegate = self;
     _scene.physicsWorld.gravity = SCNVector3Make(0, -9.8, 0);
-    _sceneView.scene = _scene;
-    _sceneView.pointOfView = _cameraNode;
+    // Not assigned to the view yet: only after the script runs OK.
 
     _L = luaL_newstate();
     luaL_openlibs(_L);
@@ -910,7 +974,7 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
     });
     addFn("sphere", [](lua_State *L) -> int {
         LuauGameViewController *host = gHost;
-        SCNSphere *g = [SCNSphere sphereWithRadius:luaL_optnumber(L, 4, 0.5)]; g.segmentCount = 48;
+        SCNSphere *g = [SCNSphere sphereWithRadius:luaL_optnumber(L, 4, 0.5)]; g.segmentCount = host.qualityLevel == 2 ? 48 : host.qualityLevel == 1 ? 28 : 16;
         SCNNode *n = [host addNode:g color:LGColor(L, 5) x:lua_tonumber(L, 1) y:lua_tonumber(L, 2) z:lua_tonumber(L, 3)];
         [host pushNode:L node:n]; return 1;
     });
@@ -991,7 +1055,9 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
     });
     addFn("label", [](lua_State *L) -> int {
         LuauGameViewController *host = gHost;
-        host.hudLabel.text = [NSString stringWithUTF8String:luaL_checkstring(L, 1)]; return 0;
+        if (!host.previewMode) host.hudLabel.text = [NSString stringWithUTF8String:luaL_checkstring(L, 1)];
+        else host.hudLabel.text = @"";
+        return 0;
     });
     addFn("button", [](lua_State *L) -> int {
         LuauGameViewController *host = gHost;
@@ -999,13 +1065,16 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
         lua_pushvalue(L, 2); int ref = lua_ref(L, -1); lua_pop(L, 1);
         UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
         [b setTitle:title forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont boldSystemFontOfSize:17];
-        b.backgroundColor = [UIColor.systemGreenColor colorWithAlphaComponent:0.85];
-        [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        b.layer.cornerRadius = 14;
-        CGFloat w = MAX(84, title.length * 13.0);
+        b.titleLabel.font = [UIFont boldSystemFontOfSize:host.buttonFontSize];
+        b.backgroundColor = [(host.buttonColor ?: UIColor.systemGreenColor) colorWithAlphaComponent:host.buttonAlpha];
+        [b setTitleColor:host.buttonTextColor ?: UIColor.whiteColor forState:UIControlStateNormal];
+        if (host.buttonImage) [b setBackgroundImage:host.buttonImage forState:UIControlStateNormal];
+        b.layer.cornerRadius = host.buttonRadius; b.clipsToBounds = YES;
+        CGFloat w = host.buttonSize.width > 0 ? host.buttonSize.width : MAX(84, title.length * 13.0);
+        CGFloat h = host.buttonSize.height > 0 ? host.buttonSize.height : 52;
         CGFloat y = host.view.bounds.size.height - 96 - host.buttonRefs.count * 62;
-        b.frame = CGRectMake(host.view.bounds.size.width - w - 20, y, w, 52);
+        b.frame = host.buttonCustomPosition ? CGRectMake(host.buttonPosition.x, host.buttonPosition.y, w, h)
+            : CGRectMake(host.view.bounds.size.width - w - 20, y, w, h);
         b.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
         b.tag = ref;
         [b addTarget:host action:@selector(gameButton:) forControlEvents:UIControlEventTouchUpInside];
@@ -1062,7 +1131,7 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
     addFn("particles", [](lua_State *L) -> int {
         LuauGameViewController *host = gHost;
         SCNParticleSystem *ps = [SCNParticleSystem particleSystem];
-        ps.birthRate = luaL_optnumber(L, 5, 60);
+        ps.birthRate = luaL_optnumber(L, 5, 60) * host.particleScale;
         ps.particleLifeSpan = 1.2; ps.particleVelocity = 3; ps.particleVelocityVariation = 1.5;
         ps.spreadingAngle = 180; ps.particleSize = 0.12; ps.particleColor = LGColor(L, 4);
         ps.emitterShape = [SCNSphere sphereWithRadius:0.2];
@@ -1224,7 +1293,9 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
         [host pushNode:L node:n]; return 1; });
     addFn("findNode", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
         NSString *name = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
-        for (SCNNode *n in host.luaNodes) if ([n.name isEqual:name]) { [host pushNode:L node:n]; return 1; }
+        SCNNode *cached = host.nodeCache[name];
+        if (cached && cached.parentNode) { [host pushNode:L node:cached]; return 1; }
+        for (SCNNode *n in host.luaNodes) if ([n.name isEqual:name]) { host.nodeCache[name] = n; [host pushNode:L node:n]; return 1; }
         lua_pushnil(L); return 1; });
     addFn("nodeCount", [](lua_State *L) -> int { LuauGameViewController *host = gHost; lua_pushnumber(L, host.luaNodes.count); return 1; });
     addFn("raycast", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
@@ -1268,7 +1339,7 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
         return 0; });
     addFn("burst", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
         SCNParticleSystem *ps = [SCNParticleSystem particleSystem];
-        ps.birthRate = luaL_optnumber(L,5,80); ps.particleLifeSpan = 0.9; ps.particleVelocity = 5; ps.particleVelocityVariation = 2.5;
+        ps.birthRate = luaL_optnumber(L,5,80) * host.particleScale; ps.particleLifeSpan = 0.9; ps.particleVelocity = 5; ps.particleVelocityVariation = 2.5;
         ps.spreadingAngle = 180; ps.particleSize = 0.14; ps.particleColor = LGColor(L,4);
         ps.loops = NO; ps.emissionDuration = 0.1;
         SCNNode *n = [SCNNode node];
@@ -2270,8 +2341,159 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
     addFn("hudVisible", [](lua_State *L) -> int { LuauGameViewController *host = gHost; host.hudLabel.hidden = !lua_toboolean(L,1); return 0; });
     addFn("joystickReset", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
         host.joystickValue = CGPointZero;
-        host.joystickKnob.center = CGPointMake(60, 60);
+        host.joystickKnob.center = CGPointMake(host.joystickSize / 2, host.joystickSize / 2);
         return 0; });
+
+    // ---- Build 94: joystick/button customization + performance (50 tools) ----
+    addFn("joystickStyle", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        host.joystickBase.backgroundColor = [LGColor(L,1) colorWithAlphaComponent:luaL_optnumber(L,2,0.16)]; return 0; });
+    addFn("joystickSize", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        host.joystickSize = MAX(60, MIN(220, lua_tonumber(L,1)));
+        CGRect f = host.joystickBase.frame; f.size = CGSizeMake(host.joystickSize, host.joystickSize);
+        host.joystickBase.frame = f; host.joystickBase.layer.cornerRadius = host.joystickSize / 2;
+        CGFloat k = host.joystickSize * 0.42;
+        host.joystickKnob.frame = CGRectMake(0, 0, k, k); host.joystickKnob.layer.cornerRadius = k / 2;
+        host.joystickKnob.center = CGPointMake(host.joystickSize / 2, host.joystickSize / 2); return 0; });
+    addFn("joystickPosition", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        host.joystickCustomPosition = YES;
+        CGRect f = host.joystickBase.frame; f.origin = CGPointMake(lua_tonumber(L,1), lua_tonumber(L,2));
+        host.joystickBase.frame = f; return 0; });
+    addFn("joystickDeadzone", [](lua_State *L) -> int { gHost.joystickDeadzone = MAX(0, MIN(0.9, lua_tonumber(L,1))); return 0; });
+    addFn("joystickSensitivity", [](lua_State *L) -> int { gHost.joystickSensitivity = MAX(0.1, MIN(4, lua_tonumber(L,1))); return 0; });
+    addFn("joystickKnobStyle", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        host.joystickKnob.backgroundColor = [LGColor(L,1) colorWithAlphaComponent:luaL_optnumber(L,2,0.55)]; return 0; });
+    addFn("joystickImage", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *path = LGSafePath(host.projectPath, [NSString stringWithUTF8String:luaL_checkstring(L,1)]);
+        UIImage *img = path ? [UIImage imageWithContentsOfFile:path] : nil;
+        if (img) { host.joystickBase.layer.contents = (id)img.CGImage; host.joystickBase.clipsToBounds = YES; }
+        lua_pushboolean(L, img != nil); return 1; });
+    addFn("buttonStyle", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        host.buttonColor = LGColor(L,1); host.buttonAlpha = MAX(0, MIN(1, luaL_optnumber(L,2,0.85)));
+        host.buttonRadius = MAX(0, luaL_optnumber(L,3,14)); return 0; });
+    addFn("buttonSize", [](lua_State *L) -> int { gHost.buttonSize = CGSizeMake(MAX(30,lua_tonumber(L,1)), MAX(24,lua_tonumber(L,2))); return 0; });
+    addFn("buttonPosition", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        host.buttonCustomPosition = YES; host.buttonPosition = CGPointMake(lua_tonumber(L,1), lua_tonumber(L,2)); return 0; });
+    addFn("buttonImage", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *path = LGSafePath(host.projectPath, [NSString stringWithUTF8String:luaL_checkstring(L,1)]);
+        host.buttonImage = path ? [UIImage imageWithContentsOfFile:path] : nil;
+        lua_pushboolean(L, host.buttonImage != nil); return 1; });
+    addFn("buttonTextStyle", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        host.buttonTextColor = LGColor(L,1); host.buttonFontSize = MAX(9, MIN(40, luaL_optnumber(L,2,17))); return 0; });
+    addFn("setQuality", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *q = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        [host applyQuality:[q isEqual:@"low"] ? 0 : [q isEqual:@"medium"] ? 1 : 2]; return 0; });
+    addFn("getQuality", [](lua_State *L) -> int { lua_pushstring(L, gHost.qualityLevel == 0 ? "low" : gHost.qualityLevel == 1 ? "medium" : "high"); return 1; });
+    addFn("adaptiveQuality", [](lua_State *L) -> int { gHost.adaptiveQuality = lua_toboolean(L,1); return 0; });
+    addFn("setTargetFPS", [](lua_State *L) -> int { gHost.targetFPS = MAX(15, MIN(120, (NSInteger)lua_tonumber(L,1))); return 0; });
+    addFn("setRenderScale", [](lua_State *L) -> int { gHost.sceneView.contentScaleFactor = MAX(0.5, MIN(4, lua_tonumber(L,1))); return 0; });
+    addFn("setShadowQuality", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *q = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        if ([q isEqual:@"off"]) host.sunNode.light.castsShadow = NO;
+        else { host.sunNode.light.castsShadow = YES;
+            host.sunNode.light.shadowMapSize = [q isEqual:@"low"] ? CGSizeMake(512,512) : [q isEqual:@"medium"] ? CGSizeMake(1024,1024) : CGSizeMake(2048,2048); }
+        return 0; });
+    addFn("setParticleScale", [](lua_State *L) -> int { gHost.particleScale = MAX(0, MIN(2, lua_tonumber(L,1))); return 0; });
+    addFn("thermalState", [](lua_State *L) -> int {
+        NSProcessInfoThermalState t = NSProcessInfo.processInfo.thermalState;
+        lua_pushstring(L, t == NSProcessInfoThermalStateNominal ? "nominal" : t == NSProcessInfoThermalStateFair ? "fair" : t == NSProcessInfoThermalStateSerious ? "serious" : "critical"); return 1; });
+    addFn("performanceStats", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        lua_newtable(L);
+        lua_pushnumber(L, host.fps); lua_setfield(L, -2, "fps");
+        lua_pushnumber(L, host.luaNodes.count); lua_setfield(L, -2, "nodes");
+        lua_pushnumber(L, host.qualityLevel); lua_setfield(L, -2, "quality");
+        lua_pushnumber(L, (double)host.frameCount); lua_setfield(L, -2, "frames");
+        return 1; });
+    addFn("clearNodeCache", [](lua_State *L) -> int { [gHost.nodeCache removeAllObjects]; return 0; });
+    addFn("preloadModel", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *rel = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSString *path = LGSafePath(host.projectPath, rel);
+        SCNScene *s = path ? [SCNScene sceneWithURL:[NSURL fileURLWithPath:path] options:nil error:nil] : nil;
+        if (s) host.preloadCache[rel] = s;
+        lua_pushboolean(L, s != nil); return 1; });
+    addFn("preloadTexture", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *rel = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSString *path = LGSafePath(host.projectPath, rel);
+        UIImage *img = path ? [UIImage imageWithContentsOfFile:path] : nil;
+        if (img) host.preloadCache[rel] = img;
+        lua_pushboolean(L, img != nil); return 1; });
+    addFn("preloadSound", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *rel = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        NSString *path = LGSafePath(host.projectPath, rel);
+        AVAudioPlayer *p = path ? [[AVAudioPlayer alloc] initWithContentsOfURL:[NSURL fileURLWithPath:path] error:nil] : nil;
+        if (p) { [p prepareToPlay]; host.preloadCache[rel] = p; }
+        lua_pushboolean(L, p != nil); return 1; });
+    addFn("cameraSetSmoothing", [](lua_State *L) -> int { gHost.followSmoothing = MAX(0.01, MIN(1, lua_tonumber(L,1))); return 0; });
+    addFn("setAntialiasing", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSInteger n = (NSInteger)lua_tonumber(L,1);
+        host.sceneView.antialiasingMode = n >= 4 ? SCNAntialiasingModeMultisampling4X : n >= 2 ? SCNAntialiasingModeMultisampling2X : SCNAntialiasingModeNone; return 0; });
+    addFn("setPhysicsSteps", [](lua_State *L) -> int { gHost.scene.physicsWorld.speed = MAX(0.1, MIN(4, lua_tonumber(L,1))); return 0; });
+    addFn("pauseParticles", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host.scene.rootNode enumerateChildNodesUsingBlock:^(SCNNode *n, BOOL *stop) {
+            for (SCNParticleSystem *ps in n.particleSystems) ps.birthRate = 0; }]; return 0; });
+    addFn("uiSetCornerRadius", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        UIView *v = host.uiElements[[NSString stringWithUTF8String:luaL_checkstring(L,1)]];
+        v.layer.cornerRadius = MAX(0, lua_tonumber(L,2)); v.clipsToBounds = YES; return 0; });
+    addFn("uiSetBorder", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        UIView *v = host.uiElements[[NSString stringWithUTF8String:luaL_checkstring(L,1)]];
+        v.layer.borderWidth = MAX(0, lua_tonumber(L,2)); v.layer.borderColor = LGColor(L,3).CGColor; return 0; });
+    addFn("uiSetShadow", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        UIView *v = host.uiElements[[NSString stringWithUTF8String:luaL_checkstring(L,1)]];
+        v.layer.shadowOpacity = MAX(0, MIN(1, luaL_optnumber(L,2,0.3)));
+        v.layer.shadowRadius = MAX(0, luaL_optnumber(L,3,8));
+        v.layer.shadowOffset = CGSizeMake(0, 3); v.layer.shadowColor = UIColor.blackColor.CGColor; return 0; });
+    addFn("uiBringToFront", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        UIView *v = host.uiElements[[NSString stringWithUTF8String:luaL_checkstring(L,1)]];
+        if (v) [host.view bringSubviewToFront:v]; return 0; });
+    addFn("uiSendToBack", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        UIView *v = host.uiElements[[NSString stringWithUTF8String:luaL_checkstring(L,1)]];
+        if (v) [host.view sendSubviewToBack:v]; return 0; });
+    addFn("countNodesByName", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *name = [NSString stringWithUTF8String:luaL_checkstring(L,1)]; NSInteger c = 0;
+        for (SCNNode *n in host.luaNodes) if ([n.name isEqual:name]) c++;
+        lua_pushnumber(L, c); return 1; });
+    addFn("vibratePattern", [](lua_State *L) -> int {
+        NSInteger count = MAX(1, MIN(10, (NSInteger)luaL_optnumber(L,1,3)));
+        for (NSInteger i = 0; i < count; i++)
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 0.18 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred]; });
+        return 0; });
+    addFn("setVolumeAll", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        for (AVAudioPlayer *p in host.players.allValues) p.volume = MAX(0, MIN(1, lua_tonumber(L,1))); return 0; });
+    addFn("muteAll", [](lua_State *L) -> int { LuauGameViewController *host = gHost; host.mutedAll = YES;
+        for (AVAudioPlayer *p in host.players.allValues) p.volume = 0; return 0; });
+    addFn("unmuteAll", [](lua_State *L) -> int { LuauGameViewController *host = gHost; host.mutedAll = NO;
+        for (AVAudioPlayer *p in host.players.allValues) p.volume = 0.8; return 0; });
+    addFn("isMuted", [](lua_State *L) -> int { lua_pushboolean(L, gHost.mutedAll); return 1; });
+    addFn("stopMusic", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        for (NSString *k in [host.players.allKeys copy]) if ([k hasPrefix:@"music"] || host.players[k].numberOfLoops == -1) [host.players[k] stop];
+        return 0; });
+    addFn("restartGame", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        dispatch_async(dispatch_get_main_queue(), ^{ [host reloadGame]; }); return 0; });
+    addFn("getSaveKeys", [](lua_State *L) -> int {
+        lua_newtable(L); NSInteger i = 1;
+        for (NSString *k in NSUserDefaults.standardUserDefaults.dictionaryRepresentation.allKeys)
+            if ([k hasPrefix:@"LuauSave:"]) { lua_pushstring(L, [[k substringFromIndex:9] UTF8String]); lua_rawseti(L, -2, i++); }
+        return 1; });
+    addFn("setStatusBarHidden", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        host.hudLabel.hidden = lua_toboolean(L,1); [host setNeedsStatusBarAppearanceUpdate]; return 0; });
+    addFn("lockOrientation", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *o = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        if (@available(iOS 16.0, *)) {
+            UIWindowScene *scene = host.view.window.windowScene;
+            if (scene) [scene requestGeometryUpdateWithPreferences:
+                [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:
+                    [o isEqual:@"landscape"] ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskPortrait]
+                errorHandler:nil];
+        }
+        return 0; });
+    addFn("getJoystickValue", [](lua_State *L) -> int { lua_pushnumber(L, gHost.joystickValue.x); lua_pushnumber(L, gHost.joystickValue.y); return 2; });
+    addFn("setJoystickVisible", [](lua_State *L) -> int { gHost.joystickBase.hidden = !lua_toboolean(L,1); return 0; });
+    addFn("clearPreloadCache", [](lua_State *L) -> int { [gHost.preloadCache removeAllObjects]; return 0; });
+    addFn("memoryWarningSimulate", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        [host.preloadCache removeAllObjects]; [host.nodeCache removeAllObjects]; return 0; });
+    addFn("setFogQuality", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
+        NSString *q = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
+        host.scene.fogEndDistance = [q isEqual:@"low"] ? 80 : [q isEqual:@"medium"] ? 140 : 220; return 0; });
     lua_setglobal(L, "Game");
 
 
@@ -2332,7 +2554,23 @@ function endsWith(s, suffix) return suffix == "" or string.sub(s, -#suffix) == s
         free(pcode);
     }
     NSString *entry = [self.projectPath stringByAppendingPathComponent:@"main.luau"];
-    if ([self runScriptAtPath:entry chunkName:@"main.luau"]) lua_pop(L, 1);
+    BOOL scriptOK = [self runScriptAtPath:entry chunkName:@"main.luau"];
+    if (scriptOK) {
+        lua_pop(L, 1);
+        _sceneView.scene = _scene;
+        _sceneView.pointOfView = _cameraNode;
+        [self applyQuality:_qualityLevel];
+    } else if (oldScene) {
+        [self log:@"فشلت إعادة التشغيل، بقي المشهد السابق كما هو"];
+        _scene = oldScene; _cameraNode = oldCamera; _sunNode = oldSun; _ambientNode = oldAmbient;
+        _hudLabel.text = oldHud;
+        _sceneView.scene = _scene;
+        _sceneView.pointOfView = _cameraNode;
+    } else {
+        _sceneView.scene = _scene;
+        _sceneView.pointOfView = _cameraNode;
+    }
+    _displayLink.paused = wasPaused;
 }
 
 

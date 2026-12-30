@@ -3610,7 +3610,7 @@ files[@"Game/Player.luau"] = @"local Player = {}\nPlayer.__index = Player\nfunct
 files[@"Models/README.txt"] = @"ضع المجسمات هنا (.obj أو .usdz) واستدعها بـ Game.model(\"Models/name.obj\", x, y, z)\n";
 files[@"Textures/README.txt"] = @"ضع الخامات هنا.\n";
 files[@"Sounds/README.txt"] = @"ضع الأصوات هنا.\n";
-files[@"README.md"] = @"# Luau — Demo Studio\n\n- `main.luau` بداية اللعبة، و`Game/*.luau` وحدات تستدعى بـ require.\n- المعاينة الحية من زر «معاينة» داخل المشروع.\n- واجهة Game كاملة (276 أداة): أشكال box/sphere/cylinder/cone/capsule/torus/pyramid/tube/plane/text3d/ground/group/model(ملفاتك)/findNode/raycast، كاميرا camera/cameraFollow/cameraStopFollow/cameraFOV/cameraShake/cameraPosition، إضاءة sky/skyTexture/sun/ambient/pointLight/spotLight/shadows/fog/particles/burst، فيزياء gravity/physicsSpeed/onCollision/onCollisionEnd، إدخال joystick/onTouch/onTap/onLongPress/onPinch/onTouchBegin/Move/End، صوت sound/music/pauseSound/resumeSound/setVolume/stopSound/stopAllSounds، واجهة label/uiLabel/button/uiButton/uiImage/uiPanel/uiProgress/uiSwitch/uiSlider/textInput/list/removeUI/clearUI/alert/toast/screenSize، حفظ وملفات save/load/saveJSON/loadJSON/writeFile/readFile/appendFile/fileExists/deleteFile/listFiles، شبكة httpGet/httpPost/jsonEncode/jsonDecode، نظام haptic/notify/cancelNotifications/deviceInfo/fps/time/date/randomInt/randomFloat/openURL/share/clipboard، حركة tween/after/every/stopTimer/onUpdate. طرق المجسم: setPosition/move/getPosition/setRotation/rotate/getRotation/setScale/setScaleXYZ/getScale/setColor/setTexture/setNormalMap/setMaterial/setEmission/setRoughness/setMetalness/setWireframe/setVisible/isVisible/setOpacity/setName/getName/lookAt/distanceTo/setShadow/addChild/removeFromParent/clone/moveTo/rotateTo/scaleTo/fadeTo/spin/stopAnimations/stopParticles/setPhysics/applyForce/applyTorque/setVelocity/getVelocity/setAngularVelocity/setGravityAffected/setCollisionMask/setDamping/clearForces/jump/destroy. أدوات جهاز: onGyro/onAccelerometer/onDeviceMotion/stopSensors/requestLocation/getLocation/onCompass/compassHeading/pickPhoto/recordStart/recordStop/playRecording/speak/stopSpeak/contacts/calendarEvents/addCalendarEvent/bluetoothScan/bluetoothStop/nfcAvailable(QR/NFC ملاحظة: NFC يحتاج استحقاق Apple خاص)/qrGenerate/qrScan/map/webview/biometrics/battery/networkStatus/onNetworkChange/orientation/onOrientationChange/safeArea/onKeyboardShow/onKeyboardHide/shareFile. مساعدات Luau مدمجة: Vector3 وColor وclamp/lerp/map/sign/round وSignal. كلشي من الصفر: لا مجسمات ولا قوالب جاهزة، المجسمات والخامات والأصوات من ملفاتك فقط.\n";
+files[@"README.md"] = @"# Luau — Demo Studio\n\n- `main.luau` بداية اللعبة، و`Game/*.luau` وحدات تستدعى بـ require.\n- المعاينة الحية من زر «معاينة» داخل المشروع.\n- واجهة Game كاملة (326 أداة): أشكال box/sphere/cylinder/cone/capsule/torus/pyramid/tube/plane/text3d/ground/group/model(ملفاتك)/findNode/raycast، كاميرا camera/cameraFollow/cameraStopFollow/cameraFOV/cameraShake/cameraPosition، إضاءة sky/skyTexture/sun/ambient/pointLight/spotLight/shadows/fog/particles/burst، فيزياء gravity/physicsSpeed/onCollision/onCollisionEnd، إدخال joystick/onTouch/onTap/onLongPress/onPinch/onTouchBegin/Move/End، صوت sound/music/pauseSound/resumeSound/setVolume/stopSound/stopAllSounds، واجهة label/uiLabel/button/uiButton/uiImage/uiPanel/uiProgress/uiSwitch/uiSlider/textInput/list/removeUI/clearUI/alert/toast/screenSize، حفظ وملفات save/load/saveJSON/loadJSON/writeFile/readFile/appendFile/fileExists/deleteFile/listFiles، شبكة httpGet/httpPost/jsonEncode/jsonDecode، نظام haptic/notify/cancelNotifications/deviceInfo/fps/time/date/randomInt/randomFloat/openURL/share/clipboard، حركة tween/after/every/stopTimer/onUpdate. طرق المجسم: setPosition/move/getPosition/setRotation/rotate/getRotation/setScale/setScaleXYZ/getScale/setColor/setTexture/setNormalMap/setMaterial/setEmission/setRoughness/setMetalness/setWireframe/setVisible/isVisible/setOpacity/setName/getName/lookAt/distanceTo/setShadow/addChild/removeFromParent/clone/moveTo/rotateTo/scaleTo/fadeTo/spin/stopAnimations/stopParticles/setPhysics/applyForce/applyTorque/setVelocity/getVelocity/setAngularVelocity/setGravityAffected/setCollisionMask/setDamping/clearForces/jump/destroy. أدوات جهاز: onGyro/onAccelerometer/onDeviceMotion/stopSensors/requestLocation/getLocation/onCompass/compassHeading/pickPhoto/recordStart/recordStop/playRecording/speak/stopSpeak/contacts/calendarEvents/addCalendarEvent/bluetoothScan/bluetoothStop/nfcAvailable(QR/NFC ملاحظة: NFC يحتاج استحقاق Apple خاص)/qrGenerate/qrScan/map/webview/biometrics/battery/networkStatus/onNetworkChange/orientation/onOrientationChange/safeArea/onKeyboardShow/onKeyboardHide/shareFile. مساعدات Luau مدمجة: Vector3 وColor وclamp/lerp/map/sign/round وSignal. كلشي من الصفر: لا مجسمات ولا قوالب جاهزة، المجسمات والخامات والأصوات من ملفاتك فقط.\n";
 }
 return files;}
 
@@ -4629,10 +4629,11 @@ static BOOL IPALuauPreviewActive = NO;
 @end
 @implementation IPALuauPreviewViewController {
     LuauGameViewController *_game; UITextView *_code; UITextView *_console;
-    UILabel *_fps; BOOL _fullscreen; BOOL _landscape; BOOL _controlsVisible; BOOL _codeVisible; BOOL _started;
+    UILabel *_fps; BOOL _landscape; BOOL _controlsVisible; BOOL _codeVisible; BOOL _started; NSInteger _targetFPS;
     UIView *_loading; UIActivityIndicatorView *_spinner; UILabel *_loadingLabel;
     UIButton *_backButton; UIButton *_toggleButton; UIVisualEffectView *_bar; UIView *_codePanel;
-    UIButton *_fullscreenButton; UIButton *_orientationButton; UIButton *_codeButton;
+    UIButton *_orientationButton; UIButton *_codeButton; UIButton *_fpsButton;
+    NSLayoutConstraint *_barCenterX; CGFloat _barDragStart;
     NSTimer *_reloadTimer; NSTimer *_fpsTimer;
 }
 - (BOOL)prefersStatusBarHidden { return YES; }
@@ -4694,6 +4695,12 @@ static BOOL IPALuauPreviewActive = NO;
     _game = [LuauGameViewController new];
     _game.projectPath = self.projectPath;
     _game.deferStart = YES;
+    _game.previewMode = YES; // no game name in preview
+    _targetFPS = [NSUserDefaults.standardUserDefaults integerForKey:[@"LuauPreviewFPS:" stringByAppendingString:self.projectPath ?: @""]];
+    NSInteger deviceMaxFPS = UIScreen.mainScreen.maximumFramesPerSecond;
+    if (_targetFPS != 30 && _targetFPS != 60 && _targetFPS != 120) _targetFPS = 60;
+    if (_targetFPS > deviceMaxFPS) _targetFPS = deviceMaxFPS >= 60 ? 60 : 30;
+    _game.targetFPS = _targetFPS;
     __weak typeof(self) weakSelf = self;
     _game.logHandler = ^(NSString *line) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -4754,13 +4761,11 @@ static BOOL IPALuauPreviewActive = NO;
         [_console.bottomAnchor constraintEqualToAnchor:_codePanel.bottomAnchor],
         [_console.heightAnchor constraintEqualToConstant:72]]];
 
-    // Floating back + controls toggle only
-    _backButton = [self glassButton:@"chevron.backward" action:@selector(goBack) size:48];
+    // Only the controls toggle floats; back lives inside the toolbar
+    // (always visible whenever the toolbar is open).
     _toggleButton = [self glassButton:@"slider.horizontal.3" action:@selector(toggleControls) size:48];
-    [self.view addSubview:_backButton]; [self.view addSubview:_toggleButton];
+    [self.view addSubview:_toggleButton];
     [NSLayoutConstraint activateConstraints:@[
-        [_backButton.topAnchor constraintEqualToAnchor:safe.topAnchor constant:10],
-        [_backButton.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:14],
         [_toggleButton.topAnchor constraintEqualToAnchor:safe.topAnchor constant:10],
         [_toggleButton.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-14]]];
 
@@ -4775,19 +4780,35 @@ static BOOL IPALuauPreviewActive = NO;
     _fps.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightBold];
     _fps.textColor = UIColor.systemGreenColor; _fps.text = @"-- FPS";
     _fps.translatesAutoresizingMaskIntoConstraints = NO;
+    _backButton = [self glassButton:@"chevron.backward" action:@selector(goBack) size:48];
     UIButton *play = [self glassButton:@"play.fill" action:@selector(play) size:48];
     UIButton *pause = [self glassButton:@"pause.fill" action:@selector(pause) size:48];
     UIButton *restart = [self glassButton:@"arrow.counterclockwise" action:@selector(restart) size:48];
-    _fullscreenButton = [self glassButton:@"arrow.up.left.and.arrow.down.right" action:@selector(fullscreen) size:48];
     _codeButton = [self glassButton:@"chevron.left.forwardslash.chevron.right" action:@selector(toggleCode) size:48];
     UIButton *keyboard = [self glassButton:@"keyboard.chevron.compact.down" action:@selector(closeKeyboard) size:48];
     _orientationButton = [self glassButton:_landscape ? @"rectangle.portrait" : @"rectangle.landscape" action:@selector(toggleOrientation) size:48];
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[play, pause, restart, _fullscreenButton, _codeButton, keyboard, _orientationButton, _fps]];
+    _fpsButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_fpsButton setTitle:[NSString stringWithFormat:@"%ld", (long)_targetFPS] forState:UIControlStateNormal];
+    _fpsButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+    _fpsButton.tintColor = UIColor.whiteColor;
+    [_fpsButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    _fpsButton.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:0.38];
+    _fpsButton.layer.cornerRadius = 24; _fpsButton.layer.cornerCurve = kCACornerCurveContinuous;
+    _fpsButton.layer.borderWidth = 0.7;
+    _fpsButton.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.35].CGColor;
+    _fpsButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [_fpsButton.widthAnchor constraintEqualToConstant:48].active = YES;
+    [_fpsButton.heightAnchor constraintEqualToConstant:48].active = YES;
+    [_fpsButton addTarget:self action:@selector(chooseFPS) forControlEvents:UIControlEventTouchUpInside];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_backButton, play, pause, restart, _codeButton, keyboard, _orientationButton, _fpsButton, _fps]];
     row.axis = UILayoutConstraintAxisHorizontal; row.spacing = 10; row.alignment = UIStackViewAlignmentCenter;
     row.translatesAutoresizingMaskIntoConstraints = NO;
     [_bar.contentView addSubview:row];
+    _barCenterX = [_bar.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor];
+    UIPanGestureRecognizer *barPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragBar:)];
+    [_bar addGestureRecognizer:barPan];
     [NSLayoutConstraint activateConstraints:@[
-        [_bar.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        _barCenterX,
         [_bar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-14],
         [_bar.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:10],
         [_bar.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-10],
@@ -4876,7 +4897,53 @@ static BOOL IPALuauPreviewActive = NO;
 }
 - (void)play { [_game setPaused:NO]; }
 - (void)pause { [_game setPaused:YES]; }
-- (void)restart { _console.text = @""; [_game reloadGame]; [_game setPaused:NO]; }
+- (void)restart {
+    _console.text = @"";
+    if (!_loading.superview) {
+        _loading.alpha = 1; [self.view addSubview:_loading];
+        [NSLayoutConstraint activateConstraints:@[
+            [_loading.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+            [_loading.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+            [_loading.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+            [_loading.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]]];
+        [_spinner startAnimating];
+    }
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return;
+        [strongSelf->_game reloadGame];
+        [strongSelf->_game setPaused:NO];
+        [UIView animateWithDuration:0.35 animations:^{ strongSelf->_loading.alpha = 0; }
+            completion:^(__unused BOOL done) { [strongSelf->_loading removeFromSuperview]; [strongSelf->_spinner stopAnimating]; }];
+    });
+}
+- (void)dragBar:(UIPanGestureRecognizer *)g {
+    if (g.state == UIGestureRecognizerStateBegan) _barDragStart = _barCenterX.constant;
+    CGFloat limit = MAX(0, (self.view.bounds.size.width - _bar.bounds.size.width) / 2 - 6);
+    _barCenterX.constant = MAX(-limit, MIN(limit, _barDragStart + [g translationInView:self.view].x));
+}
+- (void)chooseFPS {
+    NSInteger deviceMaxFPS = UIScreen.mainScreen.maximumFramesPerSecond;
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"FPS"
+        message:[NSString stringWithFormat:@"أقصى FPS لجهازك: %ld", (long)deviceMaxFPS]
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSNumber *n in @[@30, @60, @120]) {
+        if (n.integerValue > deviceMaxFPS) continue; // hide options above device capability
+        NSInteger fps = n.integerValue;
+        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%ld%@", (long)fps, fps == _targetFPS ? @" ✓" : @""]
+            style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
+                self->_targetFPS = fps;
+                self->_game.targetFPS = fps;
+                [self->_fpsButton setTitle:[NSString stringWithFormat:@"%ld", (long)fps] forState:UIControlStateNormal];
+                [NSUserDefaults.standardUserDefaults setInteger:fps
+                    forKey:[@"LuauPreviewFPS:" stringByAppendingString:self.projectPath ?: @""]];
+            }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = _fpsButton;
+    sheet.popoverPresentationController.sourceRect = _fpsButton.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
 - (void)closeKeyboard { [self.view endEditing:YES]; }
 - (void)toggleCode {
     _codeVisible = !_codeVisible;
@@ -4887,16 +4954,6 @@ static BOOL IPALuauPreviewActive = NO;
         self->_codePanel.alpha = self->_codeVisible ? 1 : 0;
         self->_codePanel.transform = self->_codeVisible ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0, 40);
     } completion:^(__unused BOOL done) { if (!self->_codeVisible) self->_codePanel.hidden = YES; }];
-}
-- (void)fullscreen {
-    _fullscreen = !_fullscreen;
-    [self setSymbol:_fullscreen ? @"arrow.down.right.and.arrow.up.left" : @"arrow.up.left.and.arrow.down.right" button:_fullscreenButton];
-    if (_fullscreen && _codeVisible) [self toggleCode];
-    [UIView animateWithDuration:0.35 animations:^{
-        self->_backButton.alpha = self->_fullscreen ? 0 : 1;
-    } completion:^(__unused BOOL done) { self->_backButton.hidden = self->_fullscreen; }];
-    [self setNeedsStatusBarAppearanceUpdate];
-    [self setNeedsUpdateOfHomeIndicatorAutoHidden];
 }
 - (void)applyOrientation {
     if (@available(iOS 16.0, *)) {
@@ -5728,37 +5785,18 @@ static NSDictionary *IPAPendingMove;
     };
       [self addSectionHeader:@"الأيقونة والملفات" stack:stack]; _iconPreview = [UIImageView new]; _iconPreview.contentMode = UIViewContentModeScaleAspectFill; _iconPreview.clipsToBounds = YES; _iconPreview.layer.cornerRadius = 22; _iconPreview.layer.cornerCurve = kCACornerCurveContinuous; _iconPreview.layer.borderWidth = 0.5; _iconPreview.layer.borderColor = UIColor.separatorColor.CGColor; [_iconPreview.heightAnchor constraintEqualToConstant:96].active = YES; [_iconPreview.widthAnchor constraintEqualToConstant:96].active = YES; UIView *iconWrap = [UIView new]; _iconPreview.translatesAutoresizingMaskIntoConstraints = NO; [iconWrap addSubview:_iconPreview]; [NSLayoutConstraint activateConstraints:@[[_iconPreview.centerXAnchor constraintEqualToAnchor:iconWrap.centerXAnchor],[_iconPreview.topAnchor constraintEqualToAnchor:iconWrap.topAnchor],[_iconPreview.bottomAnchor constraintEqualToAnchor:iconWrap.bottomAnchor]]]; [stack addArrangedSubview:iconWrap]; [self refreshIconPreview];
     [self buttonWithTitle:@"ملفات المشروع" action:@selector(openFiles) stack:stack];
-    if ([IPAConfigString(IPAReadConfig(self.projectPath), @"projectType", @"") isEqual:@"luau"]) {
-        // Centered prominent preview button: green by default, follows the
-        // app accent color once the user picks one.
-        UIView *previewWrap = [UIView new];
-        _previewButton = [UIButton buttonWithType:UIButtonTypeSystem];
-        UIImageSymbolConfiguration *pcfg = [UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightBold];
-        [_previewButton setImage:[UIImage systemImageNamed:@"play.fill" withConfiguration:pcfg] forState:UIControlStateNormal];
-        [_previewButton setTitle:@"  معاينة" forState:UIControlStateNormal];
-        _previewButton.titleLabel.font = [UIFont boldSystemFontOfSize:18];
-        BOOL hasAccent = [NSUserDefaults.standardUserDefaults objectForKey:@"ZSAccentColorRGBA"] != nil;
-        _previewButton.backgroundColor = hasAccent ? ZSTheme.accentColor : UIColor.systemGreenColor;
-        _previewButton.tintColor = UIColor.whiteColor;
-        [_previewButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        [_previewButton setTitleColor:[UIColor.whiteColor colorWithAlphaComponent:0.5] forState:UIControlStateDisabled];
-        _previewButton.layer.cornerRadius = 27; _previewButton.layer.cornerCurve = kCACornerCurveContinuous;
-        _previewButton.layer.shadowColor = UIColor.blackColor.CGColor; _previewButton.layer.shadowOpacity = 0.22;
-        _previewButton.layer.shadowRadius = 12; _previewButton.layer.shadowOffset = CGSizeMake(0, 5);
-        _previewButton.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
-        [_previewButton addTarget:self action:@selector(openLuauPreview) forControlEvents:UIControlEventTouchUpInside];
-        _previewButton.translatesAutoresizingMaskIntoConstraints = NO;
-        [previewWrap addSubview:_previewButton];
-        [NSLayoutConstraint activateConstraints:@[
-            [_previewButton.centerXAnchor constraintEqualToAnchor:previewWrap.centerXAnchor],
-            [_previewButton.topAnchor constraintEqualToAnchor:previewWrap.topAnchor constant:6],
-            [_previewButton.bottomAnchor constraintEqualToAnchor:previewWrap.bottomAnchor constant:-6],
-            [_previewButton.widthAnchor constraintEqualToConstant:230],
-            [_previewButton.heightAnchor constraintEqualToConstant:54]]];
-        [stack addArrangedSubview:previewWrap];
-    }
     [self buttonWithTitle:@"اختيار أيقونة من الاستوديو أو الملفات" action:@selector(chooseIconSource) stack:stack];
     [self addSectionHeader:@"البناء والمشاركة" stack:stack]; _buildButton = [self buttonWithTitle:@"بناء IPA" action:@selector(buildIPA) stack:stack]; _buildButton.backgroundColor=ZSTheme.accentColor; _buildButton.layer.borderColor=ZSTheme.accentColor.CGColor; [_buildButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; [_buildButton setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateDisabled];
+    if ([IPAConfigString(IPAReadConfig(self.projectPath), @"projectType", @"") isEqual:@"luau"]) {
+        // Same design/size as Build IPA, directly below it; green by
+        // default, follows the app accent color once one is picked.
+        _previewButton = [self buttonWithTitle:@"معاينة" action:@selector(openLuauPreview) stack:stack];
+        BOOL hasAccent = [NSUserDefaults.standardUserDefaults objectForKey:@"ZSAccentColorRGBA"] != nil;
+        _previewButton.backgroundColor = hasAccent ? ZSTheme.accentColor : UIColor.systemGreenColor;
+        _previewButton.layer.borderColor = _previewButton.backgroundColor.CGColor;
+        [_previewButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        [_previewButton setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateDisabled];
+    }
     _buildProgress = [ZSBuildProgressView new]; _buildProgress.hidden = YES; [stack addArrangedSubview:_buildProgress];
     _shareButton = [self buttonWithTitle:@"مشاركة / تصدير IPA" action:@selector(shareIPA) stack:stack]; _shareButton.alpha=_shareButton.enabled?1:0.45; _shareButton.enabled = NO;
     UILabel *logLabel = [UILabel new]; logLabel.text = @"سجل البناء"; logLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]; logLabel.textColor=UIColor.labelColor; [stack addArrangedSubview:logLabel];
