@@ -430,7 +430,7 @@ for _src in _luau_sources:
     _obj = _luau_obj_dir / (_src.parent.parent.name + '-' + _src.stem + '.o')
     subprocess.run(['xcrun', '--sdk', sdk, 'clang++', '-arch', arch, '-isysroot', sysroot,
                     '-mios-simulator-version-min=15.0' if args.simulator else '-miphoneos-version-min=15.0',
-                    '-std=gnu++17', '-O2', '-fobjc-arc', '-fno-modules' if args.sdk_root else '-fmodules'] + _luau_includes +
+                    '-std=gnu++17', '-O2', '-fobjc-arc', '-fcxx-exceptions', '-fexceptions', '-fno-modules' if args.sdk_root else '-fmodules'] + _luau_includes +
                    ['-c', str(_src), '-o', str(_obj)], check=True)
     cmd.append(str(_obj))
 cmd.extend(str(p) for p in sorted((ROOT / 'App/Incoming').glob('*.m')))

@@ -20,6 +20,22 @@
 #include "lua.h"
 #include "lualib.h"
 #include "luacode.h"
+// Foundation's NS_DURING/NS_HANDLER macros expand to @try/@catch and must
+// never leak into Luau/C++ exception code; this file uses neither.
+#undef NS_DURING
+#undef NS_HANDLER
+#undef NS_ENDHANDLER
+// lua_pushcfunction is a function-like macro: commas inside a lambda body
+// (e.g. in an Objective-C message send) split its arguments and break the
+// build. Replace it with a real inline function of the same name/signature.
+#undef lua_pushcfunction
+#undef lua_pushcclosure
+static inline void lua_pushcfunction(lua_State *L, lua_CFunction fn, const char *debugname) {
+    lua_pushcclosurek(L, fn, debugname, 0, NULL);
+}
+[[maybe_unused]] static inline void lua_pushcclosure(lua_State *L, lua_CFunction fn, const char *debugname, int nup) {
+    lua_pushcclosurek(L, fn, debugname, nup, NULL);
+}
 #include <cstring>
 #include <cstdlib>
 
@@ -182,7 +198,7 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
 @property (nonatomic, strong) AVCaptureSession *qrSession;
 @property (nonatomic, strong) UIView *qrOverlay;
 @property (nonatomic, copy) NSString *networkStatus;
-@property (nonatomic, strong) id networkMonitor;
+@property (nonatomic, strong) nw_path_monitor_t networkMonitor;
 @end
 
 @implementation LuauGameViewController {
@@ -234,7 +250,7 @@ static NSString *LGSafePath(NSString *base, NSString *rel) {
     UIDevice.currentDevice.batteryMonitoringEnabled = YES;
     _networkStatus = @"unknown";
     nw_path_monitor_t monitor = nw_path_monitor_create();
-    _networkMonitor = (__bridge_transfer id)monitor;
+    _networkMonitor = monitor;
     __weak LuauGameViewController *weakSelf = self;
     nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
         NSString *st = nw_path_get_status(path) == nw_path_status_satisfied ? @"online" : @"offline";
