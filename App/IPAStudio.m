@@ -3610,7 +3610,7 @@ files[@"Game/Player.luau"] = @"local Player = {}\nPlayer.__index = Player\nfunct
 files[@"Models/README.txt"] = @"ضع المجسمات هنا (.obj أو .usdz) واستدعها بـ Game.model(\"Models/name.obj\", x, y, z)\n";
 files[@"Textures/README.txt"] = @"ضع الخامات هنا.\n";
 files[@"Sounds/README.txt"] = @"ضع الأصوات هنا.\n";
-files[@"README.md"] = @"# Luau — Demo Studio\n\n- `main.luau` بداية اللعبة، و`Game/*.luau` وحدات تستدعى بـ require.\n- المعاينة الحية من زر «معاينة» داخل المشروع.\n- واجهة Game كاملة (326 أداة): أشكال box/sphere/cylinder/cone/capsule/torus/pyramid/tube/plane/text3d/ground/group/model(ملفاتك)/findNode/raycast، كاميرا camera/cameraFollow/cameraStopFollow/cameraFOV/cameraShake/cameraPosition، إضاءة sky/skyTexture/sun/ambient/pointLight/spotLight/shadows/fog/particles/burst، فيزياء gravity/physicsSpeed/onCollision/onCollisionEnd، إدخال joystick/onTouch/onTap/onLongPress/onPinch/onTouchBegin/Move/End، صوت sound/music/pauseSound/resumeSound/setVolume/stopSound/stopAllSounds، واجهة label/uiLabel/button/uiButton/uiImage/uiPanel/uiProgress/uiSwitch/uiSlider/textInput/list/removeUI/clearUI/alert/toast/screenSize، حفظ وملفات save/load/saveJSON/loadJSON/writeFile/readFile/appendFile/fileExists/deleteFile/listFiles، شبكة httpGet/httpPost/jsonEncode/jsonDecode، نظام haptic/notify/cancelNotifications/deviceInfo/fps/time/date/randomInt/randomFloat/openURL/share/clipboard، حركة tween/after/every/stopTimer/onUpdate. طرق المجسم: setPosition/move/getPosition/setRotation/rotate/getRotation/setScale/setScaleXYZ/getScale/setColor/setTexture/setNormalMap/setMaterial/setEmission/setRoughness/setMetalness/setWireframe/setVisible/isVisible/setOpacity/setName/getName/lookAt/distanceTo/setShadow/addChild/removeFromParent/clone/moveTo/rotateTo/scaleTo/fadeTo/spin/stopAnimations/stopParticles/setPhysics/applyForce/applyTorque/setVelocity/getVelocity/setAngularVelocity/setGravityAffected/setCollisionMask/setDamping/clearForces/jump/destroy. أدوات جهاز: onGyro/onAccelerometer/onDeviceMotion/stopSensors/requestLocation/getLocation/onCompass/compassHeading/pickPhoto/recordStart/recordStop/playRecording/speak/stopSpeak/contacts/calendarEvents/addCalendarEvent/bluetoothScan/bluetoothStop/nfcAvailable(QR/NFC ملاحظة: NFC يحتاج استحقاق Apple خاص)/qrGenerate/qrScan/map/webview/biometrics/battery/networkStatus/onNetworkChange/orientation/onOrientationChange/safeArea/onKeyboardShow/onKeyboardHide/shareFile. مساعدات Luau مدمجة: Vector3 وColor وclamp/lerp/map/sign/round وSignal. كلشي من الصفر: لا مجسمات ولا قوالب جاهزة، المجسمات والخامات والأصوات من ملفاتك فقط.\n";
+files[@"README.md"] = @"# Luau — Demo Studio\n\n- `main.luau` بداية اللعبة، و`Game/*.luau` وحدات تستدعى بـ require.\n- المعاينة الحية من زر «معاينة» داخل المشروع.\n- واجهة Game كاملة (432 أداة): أشكال box/sphere/cylinder/cone/capsule/torus/pyramid/tube/plane/text3d/ground/group/model(ملفاتك)/findNode/raycast، كاميرا camera/cameraFollow/cameraStopFollow/cameraFOV/cameraShake/cameraPosition، إضاءة sky/skyTexture/sun/ambient/pointLight/spotLight/shadows/fog/particles/burst، فيزياء gravity/physicsSpeed/onCollision/onCollisionEnd، إدخال joystick/onTouch/onTap/onLongPress/onPinch/onTouchBegin/Move/End، صوت sound/music/pauseSound/resumeSound/setVolume/stopSound/stopAllSounds، واجهة label/uiLabel/button/uiButton/uiImage/uiPanel/uiProgress/uiSwitch/uiSlider/textInput/list/removeUI/clearUI/alert/toast/screenSize، حفظ وملفات save/load/saveJSON/loadJSON/writeFile/readFile/appendFile/fileExists/deleteFile/listFiles، شبكة httpGet/httpPost/jsonEncode/jsonDecode، نظام haptic/notify/cancelNotifications/deviceInfo/fps/time/date/randomInt/randomFloat/openURL/share/clipboard، حركة tween/after/every/stopTimer/onUpdate. طرق المجسم: setPosition/move/getPosition/setRotation/rotate/getRotation/setScale/setScaleXYZ/getScale/setColor/setTexture/setNormalMap/setMaterial/setEmission/setRoughness/setMetalness/setWireframe/setVisible/isVisible/setOpacity/setName/getName/lookAt/distanceTo/setShadow/addChild/removeFromParent/clone/moveTo/rotateTo/scaleTo/fadeTo/spin/stopAnimations/stopParticles/setPhysics/applyForce/applyTorque/setVelocity/getVelocity/setAngularVelocity/setGravityAffected/setCollisionMask/setDamping/clearForces/jump/destroy. أدوات جهاز: onGyro/onAccelerometer/onDeviceMotion/stopSensors/requestLocation/getLocation/onCompass/compassHeading/pickPhoto/recordStart/recordStop/playRecording/speak/stopSpeak/contacts/calendarEvents/addCalendarEvent/bluetoothScan/bluetoothStop/nfcAvailable(QR/NFC ملاحظة: NFC يحتاج استحقاق Apple خاص)/qrGenerate/qrScan/map/webview/biometrics/battery/networkStatus/onNetworkChange/orientation/onOrientationChange/safeArea/onKeyboardShow/onKeyboardHide/shareFile. جديد بناء 96 (106 أدوات): line3d/arrow3d/stairs/fence/ramp/gridFloor/disc/ring/cameraOrthographic/cameraPerspective/cameraMoveTo/cameraLookAtNode/sunAngle/shadowMapSize/directionalLight/removeLights/explosionAt/smokeAt/fireAt/sparklesAt/rainStart/rainStop/snowStart/snowStop/confettiAt/raycastNode/nodesInRadius/nearestNode/countNodesInRadius/gravityVector/setGravityY/randomBool/randomSign/randomColor/colorMix/colorDarken/colorLighten/hexToRGB/rgbToHex/distance3d/angleBetween3/normalize3/dot3/cross3/smoothstep/moveTowards/pingPong/formatTime/trimString/containsString/replaceString/isSoundPlaying/soundDuration/soundSeek/soundLoop/soundRate/fadeSound/hudStyle/hudPosition/fileModifiedTime/freeDiskSpace/lowPowerMode/screenScale/localeLanguage/uptime، وطرق مجسم جديدة: getForward/getRight/getUp/moveForward/moveRight/moveUp/rotateX/rotateY/rotateZ/setEulerDegrees/getEulerDegrees/facePoint/faceNode/distanceToNode/angleToNode/isAncestorOfNode/isDescendantOfNode/setPivot/getPivot/boundingSphere/setEmissionIntensity/setSpecularColor/setMaterialAmbient/setMultiplyColor/setNormalIntensity/setClearCoat/setClearCoatRoughness/setCharge/getCharge/setAngularDamping/getAngularDamping/getDamping/setMomentOfInertia/getMomentOfInertia/applyImpulseAtPoint/pulse/bob/swing/fadeIn/fadeOut/orbitAround. مساعدات Luau مدمجة: Vector3 وColor وclamp/lerp/map/sign/round وSignal. كلشي من الصفر: لا مجسمات ولا قوالب جاهزة، المجسمات والخامات والأصوات من ملفاتك فقط.\n";
 }
 return files;}
 
@@ -4631,6 +4631,7 @@ static BOOL IPALuauPreviewActive = NO;
     LuauGameViewController *_game; UITextView *_code; UITextView *_console;
     UILabel *_fps; BOOL _landscape; BOOL _controlsVisible; BOOL _codeVisible; BOOL _started; NSInteger _targetFPS;
     UIView *_loading; UIActivityIndicatorView *_spinner; UILabel *_loadingLabel;
+    UIProgressView *_loadingProgress; UILabel *_loadingPercent; NSInteger _barGeneration;
     UIButton *_backButton; UIButton *_toggleButton; UIVisualEffectView *_bar; UIView *_codePanel;
     UIButton *_orientationButton; UIButton *_codeButton; UIButton *_fpsButton;
     NSLayoutConstraint *_barCenterX; CGFloat _barDragStart;
@@ -4708,6 +4709,12 @@ static BOOL IPALuauPreviewActive = NO;
             strongSelf->_console.text = [strongSelf->_console.text stringByAppendingFormat:@"%@\n", line];
             [strongSelf->_console scrollRangeToVisible:NSMakeRange(strongSelf->_console.text.length, 0)];
         });
+    };
+    _game.loadProgressHandler = ^(double progress, NSString *stage) {
+        __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return;
+        strongSelf->_loadingProgress.progress = (float)progress;
+        strongSelf->_loadingLabel.text = stage;
+        strongSelf->_loadingPercent.text = [NSString stringWithFormat:@"%d%%", (int)lround(progress * 100)];
     };
     [self addChildViewController:_game];
     _game.view.translatesAutoresizingMaskIntoConstraints = NO;
@@ -4814,9 +4821,11 @@ static BOOL IPALuauPreviewActive = NO;
     [NSLayoutConstraint activateConstraints:@[
         _barCenterX,
         [_bar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-14],
-        [_bar.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:10],
-        [_bar.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-10],
-        [_bar.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor constant:-20],
+        // Explicit size: wrapping the row in a scroll view removed the
+        // bar's intrinsic width, so Auto Layout collapsed it and the
+        // tools never appeared even though the toggle fired.
+        [_bar.widthAnchor constraintEqualToAnchor:safe.widthAnchor constant:-20],
+        [_bar.heightAnchor constraintEqualToConstant:68],
         [barScroll.topAnchor constraintEqualToAnchor:_bar.contentView.topAnchor],
         [barScroll.bottomAnchor constraintEqualToAnchor:_bar.contentView.bottomAnchor],
         [barScroll.leadingAnchor constraintEqualToAnchor:_bar.contentView.leadingAnchor],
@@ -4828,29 +4837,49 @@ static BOOL IPALuauPreviewActive = NO;
         [row.heightAnchor constraintEqualToAnchor:barScroll.frameLayoutGuide.heightAnchor constant:-20]]];
     _bar.transform = CGAffineTransformMakeTranslation(0, 90);
 
-    // Loading overlay: shown before any game sound/scene starts
-    _loading = [UIView new];
+    // Loading overlay: real progress tied to the game (assets -> scene ->
+    // script -> first frame). The game is revealed only after it completes.
+    _loading = [[UIView alloc] initWithFrame:self.view.bounds];
+    _loading.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _loading.backgroundColor = [UIColor colorWithRed:0.03 green:0.05 blue:0.08 alpha:1];
-    _loading.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_loading];
     _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
     _spinner.color = UIColor.systemGreenColor; _spinner.translatesAutoresizingMaskIntoConstraints = NO;
     [_spinner startAnimating]; [_loading addSubview:_spinner];
     _loadingLabel = [UILabel new];
-    _loadingLabel.text = @"جارٍ تحميل المعاينة…";
+    _loadingLabel.text = @"جارٍ تحميل اللعبة…";
     _loadingLabel.textColor = UIColor.whiteColor;
     _loadingLabel.font = [UIFont boldSystemFontOfSize:18];
+    _loadingLabel.textAlignment = NSTextAlignmentCenter;
     _loadingLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [_loading addSubview:_loadingLabel];
+    _loadingProgress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    _loadingProgress.progressTintColor = UIColor.systemGreenColor;
+    _loadingProgress.trackTintColor = [UIColor.whiteColor colorWithAlphaComponent:0.2];
+    _loadingProgress.translatesAutoresizingMaskIntoConstraints = NO;
+    [_loading addSubview:_loadingProgress];
+    _loadingPercent = [UILabel new];
+    _loadingPercent.text = @"0%";
+    _loadingPercent.textColor = [UIColor.whiteColor colorWithAlphaComponent:0.75];
+    _loadingPercent.font = [UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightSemibold];
+    _loadingPercent.translatesAutoresizingMaskIntoConstraints = NO;
+    [_loading addSubview:_loadingPercent];
     [NSLayoutConstraint activateConstraints:@[
-        [_loading.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-        [_loading.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [_loading.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [_loading.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
         [_spinner.centerXAnchor constraintEqualToAnchor:_loading.centerXAnchor],
-        [_spinner.centerYAnchor constraintEqualToAnchor:_loading.centerYAnchor constant:-24],
+        [_spinner.centerYAnchor constraintEqualToAnchor:_loading.centerYAnchor constant:-44],
         [_loadingLabel.centerXAnchor constraintEqualToAnchor:_loading.centerXAnchor],
-        [_loadingLabel.topAnchor constraintEqualToAnchor:_spinner.bottomAnchor constant:16]]];
+        [_loadingLabel.topAnchor constraintEqualToAnchor:_spinner.bottomAnchor constant:16],
+        [_loadingLabel.leadingAnchor constraintGreaterThanOrEqualToAnchor:_loading.leadingAnchor constant:24],
+        [_loadingLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_loading.trailingAnchor constant:-24],
+        [_loadingProgress.centerXAnchor constraintEqualToAnchor:_loading.centerXAnchor],
+        [_loadingProgress.topAnchor constraintEqualToAnchor:_loadingLabel.bottomAnchor constant:16],
+        [_loadingProgress.widthAnchor constraintEqualToAnchor:_loading.widthAnchor multiplier:0.62],
+        [_loadingPercent.centerXAnchor constraintEqualToAnchor:_loading.centerXAnchor],
+        [_loadingPercent.topAnchor constraintEqualToAnchor:_loadingProgress.bottomAnchor constant:10]]];
+    // The toggle and toolbar must stay tappable above the loading overlay
+    // (it was added last and swallowed their touches).
+    [self.view bringSubviewToFront:_bar];
+    [self.view bringSubviewToFront:_toggleButton];
 
     _fpsTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(__unused NSTimer *t) {
         __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return;
@@ -4871,23 +4900,43 @@ static BOOL IPALuauPreviewActive = NO;
     [self.view endEditing:YES];
     [self.navigationController setNavigationBarHidden:NO animated:animated];
 }
+- (void)showLoading {
+    _loading.frame = self.view.bounds;
+    _loading.alpha = 1;
+    _loadingProgress.progress = 0;
+    _loadingPercent.text = @"0%";
+    _loadingLabel.text = @"جارٍ تحميل اللعبة…";
+    if (!_loading.superview) [self.view addSubview:_loading];
+    [_spinner startAnimating];
+    [self.view bringSubviewToFront:_bar];
+    [self.view bringSubviewToFront:_toggleButton];
+}
+- (void)hideLoading {
+    [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        self->_loading.alpha = 0;
+    } completion:^(__unused BOOL done) {
+        [self->_loading removeFromSuperview];
+        [self->_spinner stopAnimating];
+        [self.view bringSubviewToFront:self->_bar];
+        [self.view bringSubviewToFront:self->_toggleButton];
+    }];
+}
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self applyOrientation];
+    [self.view bringSubviewToFront:_bar];
+    [self.view bringSubviewToFront:_toggleButton];
     if (_started) { [_game setPaused:NO]; return; }
     _started = YES;
+    [self showLoading];
     __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
+    // The game starts (update loop unpaused, sounds released) only when
+    // assets + scene + script + first frame are fully ready.
+    [_game startGameWithCompletion:^(__unused BOOL ok) {
         __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return;
-        [strongSelf->_game startGame];
         [strongSelf->_game setPaused:NO];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            __strong typeof(weakSelf) s2 = weakSelf; if (!s2) return;
-            [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-                s2->_loading.alpha = 0;
-            } completion:^(__unused BOOL done) { [s2->_loading removeFromSuperview]; [s2->_spinner stopAnimating]; }];
-        });
-    });
+        [strongSelf hideLoading];
+    }];
 }
 - (void)goBack {
     [self.view endEditing:YES]; [_game setPaused:YES];
@@ -4897,35 +4946,39 @@ static BOOL IPALuauPreviewActive = NO;
 }
 - (void)toggleControls {
     _controlsVisible = !_controlsVisible;
+    NSInteger generation = ++_barGeneration;
     [self setSymbol:_controlsVisible ? @"xmark" : @"slider.horizontal.3" button:_toggleButton];
-    if (_controlsVisible) _bar.hidden = NO;
-    [UIView animateWithDuration:0.5 delay:0 usingSpringWithDamping:0.72 initialSpringVelocity:0.9 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        self->_bar.alpha = self->_controlsVisible ? 1 : 0;
-        self->_bar.transform = self->_controlsVisible ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0, 90);
-        self->_toggleButton.transform = CGAffineTransformMakeRotation(self->_controlsVisible ? M_PI_2 : 0);
-    } completion:^(__unused BOOL done) { if (!self->_controlsVisible) self->_bar.hidden = YES; }];
+    // Always re-assert z-order: game UI / loading must never cover the bar.
+    [self.view bringSubviewToFront:_bar];
+    [self.view bringSubviewToFront:_toggleButton];
+    if (_controlsVisible) {
+        _bar.hidden = NO;
+        _bar.userInteractionEnabled = YES;
+        [self.view layoutIfNeeded];
+    }
+    BOOL show = _controlsVisible;
+    [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.9
+                        options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+        self->_bar.alpha = show ? 1 : 0;
+        self->_bar.transform = show ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0, 90);
+        self->_toggleButton.transform = CGAffineTransformMakeRotation(show ? M_PI_2 : 0);
+    } completion:^(__unused BOOL done) {
+        // A newer tap wins; a stale completion must not hide a reopened bar.
+        if (generation == self->_barGeneration && !self->_controlsVisible) self->_bar.hidden = YES;
+    }];
 }
 - (void)play { [_game setPaused:NO]; }
 - (void)pause { [_game setPaused:YES]; }
 - (void)restart {
     _console.text = @"";
-    if (!_loading.superview) {
-        _loading.alpha = 1; [self.view addSubview:_loading];
-        [NSLayoutConstraint activateConstraints:@[
-            [_loading.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-            [_loading.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-            [_loading.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-            [_loading.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]]];
-        [_spinner startAnimating];
-    }
+    [self showLoading];
     __weak typeof(self) weakSelf = self;
-    dispatch_async(dispatch_get_main_queue(), ^{
+    [_game reloadGameWithCompletion:^(__unused BOOL ok) {
         __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return;
-        [strongSelf->_game reloadGame];
         [strongSelf->_game setPaused:NO];
-        [UIView animateWithDuration:0.35 animations:^{ strongSelf->_loading.alpha = 0; }
-            completion:^(__unused BOOL done) { [strongSelf->_loading removeFromSuperview]; [strongSelf->_spinner stopAnimating]; }];
-    });
+        [strongSelf hideLoading];
+    }];
 }
 - (void)dragBar:(UIPanGestureRecognizer *)g {
     if (g.state == UIGestureRecognizerStateBegan) _barDragStart = _barCenterX.constant;
