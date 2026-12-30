@@ -13,7 +13,7 @@
 #import <EventKit/EventKit.h>
 #import <CoreBluetooth/CoreBluetooth.h>
 #import <MapKit/MapKit.h>
-#import <WebKit/WebKit.h>
+// WebKit is loaded dynamically: SDK 16.4 in Studio has no WebKit headers.
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <CoreImage/CoreImage.h>
 #import <Network/Network.h>
@@ -1924,11 +1924,13 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
         NSString *urlText = [NSString stringWithUTF8String:luaL_checkstring(L,1)];
         NSString *key = [NSString stringWithUTF8String:luaL_optstring(L,2,"web")];
         [host.uiElements[key] removeFromSuperview];
-        WKWebView *web = [[WKWebView alloc] initWithFrame:CGRectMake(0, 80, host.view.bounds.size.width, host.view.bounds.size.height - 80)];
+        Class webClass = NSClassFromString(@"WKWebView");
+        if (!webClass) { [host log:@"WebKit غير متاح على هذا الجهاز"]; return 0; }
+        UIView *web = [[webClass alloc] initWithFrame:CGRectMake(0, 80, host.view.bounds.size.width, host.view.bounds.size.height - 80)];
         web.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         NSURL *url = [NSURL URLWithString:urlText];
-        if (url) [web loadRequest:[NSURLRequest requestWithURL:url]];
-        else [web loadHTMLString:urlText baseURL:nil];
+        if (url) [web performSelector:@selector(loadRequest:) withObject:[NSURLRequest requestWithURL:url]];
+        else [web performSelector:@selector(loadHTMLString:baseURL:) withObject:urlText withObject:nil];
         host.uiElements[key] = web; [host.uiViews addObject:web]; [host.view addSubview:web];
         return 0; });
     addFn("biometrics", [](lua_State *L) -> int { LuauGameViewController *host = gHost;
@@ -2545,6 +2547,366 @@ function randomChoice(t) if #t == 0 then return nil end return t[math.random(1, 
 function tableContains(t, v) for _, x in ipairs(t) do if x == v then return true end end return false end
 function startsWith(s, prefix) return string.sub(s, 1, #prefix) == prefix end
 function endsWith(s, suffix) return suffix == "" or string.sub(s, -#suffix) == suffix end
+-- Demo Studio Roblox-style Luau compatibility layer (original implementation).
+-- Local/single-player semantics: no Roblox servers, assets, or online replication.
+local _compatStart = os.clock()
+function tick() return os.time() end
+function wait(t) local s=os.clock() while os.clock()-s < (t or 0.03) do end return os.clock()-s end
+function delay(t, fn) Game.after(t or 0, fn) end
+function spawn(fn) Game.after(0.01, fn) end
+task = {wait=function(t) return wait(t) end, delay=function(t,fn) Game.after(t,fn) end, spawn=function(fn,...) local a={...} Game.after(0.01,function() fn(table.unpack(a)) end) end, defer=function(fn,...) local a={...} Game.after(0.02,function() fn(table.unpack(a)) end) end, cancel=function() end}
+typeof = function(v) if type(v)=="table" and v._rbxType then return v._rbxType end return type(v) end
+
+-- Signals with Roblox-style names
+function Signal:Connect(fn) table.insert(self.handlers, fn) local c={Connected=true} function c:Disconnect() c.Connected=false for i,h in ipairs(self.handlers) do if h==fn then table.remove(self.handlers,i) break end end end return c end
+function Signal:Fire(...) for _,fn in ipairs(table.clone(self.handlers)) do task.spawn(fn,...) end end
+Signal.connect=Signal.Connect Signal.fire=Signal.Fire
+function Signal:Wait() local done=false local args Game.after(0.01,function() end) return nil end
+function Signal:Once(fn) local c c=self:Connect(function(...) c:Disconnect() fn(...) end) return c end
+
+Vector2={} Vector2.__index=Vector2
+function Vector2.new(x,y) return setmetatable({_rbxType="Vector2",x=x or 0,y=y or 0,X=x or 0,Y=y or 0},Vector2) end
+Vector2.zero=Vector2.new(0,0) Vector2.one=Vector2.new(1,1)
+function Vector2.__add(a,b) return Vector2.new(a.x+b.x,a.y+b.y) end
+function Vector2.__sub(a,b) return Vector2.new(a.x-b.x,a.y-b.y) end
+function Vector2.__mul(a,b) if type(b)=="number" then return Vector2.new(a.x*b,a.y*b) end return Vector2.new(a.x*b.x,a.y*b.y) end
+function Vector2.__div(a,b) return Vector2.new(a.x/b,a.y/b) end
+function Vector2.__unm(a) return Vector2.new(-a.x,-a.y) end
+function Vector2:Dot(b) return self.x*b.x+self.y*b.y end
+function Vector2:Lerp(b,t) return self+(b-self)*t end
+Vector2.__index=function(s,k) if k=="Magnitude" then return math.sqrt(s.x*s.x+s.y*s.y) elseif k=="Unit" then local m=math.sqrt(s.x*s.x+s.y*s.y) return m==0 and Vector2.zero or s/m end return Vector2[k] end
+
+-- Extend Vector3
+Vector3.one=Vector3.new(1,1,1) Vector3.xAxis=Vector3.new(1,0,0) Vector3.yAxis=Vector3.new(0,1,0) Vector3.zAxis=Vector3.new(0,0,1)
+local _v3index=Vector3.__index
+Vector3.__index=function(s,k)
+ if k=="Magnitude" then return s:length() elseif k=="Unit" then return s:normalized()
+ elseif k=="X" then return s.x elseif k=="Y" then return s.y elseif k=="Z" then return s.z
+ elseif k=="Dot" then return s.dot elseif k=="Cross" then return s.cross elseif k=="Lerp" then return s.lerp end
+ return _v3index[k] end
+function Vector3:Abs() return Vector3.new(math.abs(self.x),math.abs(self.y),math.abs(self.z)) end
+function Vector3:FuzzyEq(b,e) e=e or 0.0001 return math.abs(self.x-b.x)<=e and math.abs(self.y-b.y)<=e and math.abs(self.z-b.z)<=e end
+function Vector3:Angle(b) local d=self:dot(b)/(self:length()*b:length()) return math.acos(clamp(d,-1,1)) end
+function Vector3:Max(b) return Vector3.new(math.max(self.x,b.x),math.max(self.y,b.y),math.max(self.z,b.z)) end
+function Vector3:Min(b) return Vector3.new(math.min(self.x,b.x),math.min(self.y,b.y),math.min(self.z,b.z)) end
+function Vector3:Ceil() return Vector3.new(math.ceil(self.x),math.ceil(self.y),math.ceil(self.z)) end
+function Vector3:Floor() return Vector3.new(math.floor(self.x),math.floor(self.y),math.floor(self.z)) end
+
+CFrame={} CFrame.__index=CFrame
+function CFrame.new(x,y,z,rx,ry,rz)
+ if typeof(x)=="Vector3" then return setmetatable({_rbxType="CFrame",Position=x,rx=y or 0,ry=z or 0,rz=rx or 0},CFrame) end
+ return setmetatable({_rbxType="CFrame",Position=Vector3.new(x or 0,y or 0,z or 0),rx=rx or 0,ry=ry or 0,rz=rz or 0},CFrame) end
+CFrame.identity=CFrame.new()
+function CFrame.Angles(rx,ry,rz) return CFrame.new(0,0,0,rx,ry,rz) end
+function CFrame.lookAt(eye,target) local d=target-eye local yaw=math.atan2(-d.x,-d.z) local pitch=math.atan2(d.y,math.sqrt(d.x*d.x+d.z*d.z)) return CFrame.new(eye.x,eye.y,eye.z,pitch,yaw,0) end
+function CFrame.__add(a,b) return CFrame.new(a.Position+b,a.rx,a.ry,a.rz) end
+function CFrame.__sub(a,b) if typeof(b)=="Vector3" then return CFrame.new(a.Position-b,a.rx,a.ry,a.rz) end return a.Position-b.Position end
+function CFrame.__mul(a,b) if typeof(b)=="CFrame" then return CFrame.new(a.Position+b.Position,a.rx+b.rx,a.ry+b.ry,a.rz+b.rz) end return a.Position+b end
+function CFrame:Lerp(b,t) return CFrame.new(self.Position:lerp(b.Position,t),lerp(self.rx,b.rx,t),lerp(self.ry,b.ry,t),lerp(self.rz,b.rz,t)) end
+function CFrame:Inverse() return CFrame.new(-self.Position.x,-self.Position.y,-self.Position.z,-self.rx,-self.ry,-self.rz) end
+function CFrame:ToWorldSpace(b) return self*b end
+function CFrame:ToObjectSpace(b) return self:Inverse()*b end
+function CFrame:PointToWorldSpace(v) return self.Position+v end
+function CFrame:PointToObjectSpace(v) return v-self.Position end
+function CFrame:GetComponents() return self.Position.x,self.Position.y,self.Position.z,self.rx,self.ry,self.rz end
+CFrame.__index=function(s,k) if k=="LookVector" then return Vector3.new(-math.sin(s.ry)*math.cos(s.rx),math.sin(s.rx),-math.cos(s.ry)*math.cos(s.rx)) elseif k=="RightVector" then return Vector3.new(math.cos(s.ry),0,-math.sin(s.ry)) elseif k=="UpVector" then return Vector3.new(0,1,0) elseif k=="X" then return s.Position.x elseif k=="Y" then return s.Position.y elseif k=="Z" then return s.Position.z end return CFrame[k] end
+
+Color3={} Color3.__index=Color3
+function Color3.new(r,g,b) return setmetatable({_rbxType="Color3",R=r or 1,G=g or 1,B=b or 1},Color3) end
+function Color3.fromRGB(r,g,b) return Color3.new((r or 255)/255,(g or 255)/255,(b or 255)/255) end
+function Color3.fromHSV(h,s,v) local hex=Color.hsv(h*360,s,v) local r,g,b=hex:match("#(%x%x)(%x%x)(%x%x)") return Color3.fromRGB(tonumber(r,16),tonumber(g,16),tonumber(b,16)) end
+function Color3.fromHex(hex) hex=tostring(hex):gsub("#","") return Color3.fromRGB(tonumber(hex:sub(1,2),16) or 255,tonumber(hex:sub(3,4),16) or 255,tonumber(hex:sub(5,6),16) or 255) end
+function Color3:ToHex() return string.format("#%02x%02x%02x",math.floor(self.R*255),math.floor(self.G*255),math.floor(self.B*255)) end
+function Color3:Lerp(b,t) return Color3.new(lerp(self.R,b.R,t),lerp(self.G,b.G,t),lerp(self.B,b.B,t)) end
+Color3.__tostring=function(s) return s:ToHex() end
+
+UDim={} UDim.__index=UDim function UDim.new(s,o) return setmetatable({_rbxType="UDim",Scale=s or 0,Offset=o or 0},UDim) end
+UDim2={} UDim2.__index=UDim2
+function UDim2.new(xs,xo,ys,yo) if typeof(xs)=="UDim" then return setmetatable({_rbxType="UDim2",X=xs,Y=xo},UDim2) end return setmetatable({_rbxType="UDim2",X=UDim.new(xs,xo),Y=UDim.new(ys,yo)},UDim2) end
+function UDim2.fromScale(x,y) return UDim2.new(x,0,y,0) end
+function UDim2.fromOffset(x,y) return UDim2.new(0,x,0,y) end
+function UDim2:Lerp(b,t) return UDim2.new(lerp(self.X.Scale,b.X.Scale,t),lerp(self.X.Offset,b.X.Offset,t),lerp(self.Y.Scale,b.Y.Scale,t),lerp(self.Y.Offset,b.Y.Offset,t)) end
+
+local function enumTable(names) local t={} for i,n in ipairs(names) do t[n]={Name=n,Value=i,_rbxType="EnumItem"} end return t end
+Enum={
+ Material=enumTable({"Plastic","SmoothPlastic","Wood","WoodPlanks","Marble","Basalt","Slate","CrackedLava","Concrete","Limestone","Granite","Pavement","Brick","Pebble","Cobblestone","Rock","Sandstone","CorrodedMetal","DiamondPlate","Foil","Metal","Grass","LeafyGrass","Sand","Fabric","Snow","Mud","Ground","Asphalt","Salt","Ice","Glacier","Glass","ForceField","Air","Water","Neon","Cardboard","Carpet","CeramicTiles","ClayRoofTiles","RoofShingles","Leather","Plaster","Rubber"}),
+ PartType=enumTable({"Ball","Block","Cylinder","Wedge","CornerWedge"}),
+ SurfaceType=enumTable({"Smooth","Glue","Weld","Studs","Inlet","Universal","Hinge","Motor","SteppingMotor","SmoothNoOutlines"}),
+ EasingStyle=enumTable({"Linear","Sine","Back","Quad","Quart","Quint","Bounce","Elastic","Exponential","Circular","Cubic"}),
+ EasingDirection=enumTable({"In","Out","InOut"}),
+ Font=enumTable({"Legacy","Arial","ArialBold","SourceSans","SourceSansBold","Gotham","GothamBold","Code","Montserrat","Roboto","Ubuntu","FredokaOne","LuckiestGuy","Bangers","Creepster","DenkOne","Fondamento","GrenzeGotisch","IndieFlower","JosefinSans","Jura","Kalam","Merriweather","Michroma","Nunito","Oswald","PatrickHand","PermanentMarker","RobotoCondensed","Sarpanch","SpecialElite","TitilliumWeb","Zekton"}),
+ TextXAlignment=enumTable({"Left","Center","Right"}), TextYAlignment=enumTable({"Top","Center","Bottom"}),
+ KeyCode=enumTable({"Unknown","Space","Return","Escape","Tab","Backspace","LeftShift","RightShift","LeftControl","RightControl","LeftAlt","RightAlt","W","A","S","D","Q","E","R","F","G","H","J","K","L","Z","X","C","V","B","N","M","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Zero","Up","Down","Left","Right","F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11","F12"}),
+ UserInputType=enumTable({"MouseButton1","MouseButton2","MouseButton3","MouseWheel","MouseMovement","Touch","Keyboard","Focus","Accelerometer","Gyro","Gamepad1","TextInput","InputMethod"}),
+ HumanoidStateType=enumTable({"FallingDown","Running","RunningNoPhysics","Climbing","StrafingNoPhysics","Ragdoll","GettingUp","Jumping","Landed","Flying","Freefall","Seated","PlatformStanding","Dead","Swimming","Physics","None"}),
+ CameraType=enumTable({"Fixed","Attach","Watch","Track","Follow","Custom","Scriptable","Orbital"}),
+ PlaybackState=enumTable({"Begin","Delayed","Playing","Paused","Completed","Cancelled"}),
+ SortOrder=enumTable({"Name","Custom","LayoutOrder"}), FillDirection=enumTable({"Horizontal","Vertical"}),
+ HorizontalAlignment=enumTable({"Center","Left","Right"}), VerticalAlignment=enumTable({"Center","Top","Bottom"}),
+ ApplyStrokeMode=enumTable({"Contextual","Border"}), LineJoinMode=enumTable({"Round","Bevel","Miter"}),
+}
+BrickColor={} function BrickColor.new(name) local map={["Bright red"]=Color3.fromRGB(196,40,28),["Bright blue"]=Color3.fromRGB(13,105,172),["Bright green"]=Color3.fromRGB(75,151,75),["Bright yellow"]=Color3.fromRGB(245,205,48),White=Color3.new(1,1,1),Black=Color3.new(0,0,0),["Medium stone grey"]=Color3.fromRGB(163,162,165),["Dark stone grey"]=Color3.fromRGB(99,95,98),["Reddish brown"]=Color3.fromRGB(105,64,40)} return {_rbxType="BrickColor",Name=name,Color=map[name] or Color3.new(1,1,1)} end
+NumberRange={} function NumberRange.new(a,b) return {_rbxType="NumberRange",Min=a or 0,Max=b or a or 0} end
+NumberSequence={} function NumberSequence.new(v) return {_rbxType="NumberSequence",Keypoints={{Time=0,Value=v or 0},{Time=1,Value=v or 0}}} end
+ColorSequence={} function ColorSequence.new(c) return {_rbxType="ColorSequence",Keypoints={{Time=0,Value=c or Color3.new(1,1,1)},{Time=1,Value=c or Color3.new(1,1,1)}}} end
+TweenInfo={} function TweenInfo.new(time,style,dir,repeatCount,reverses,delay) return {_rbxType="TweenInfo",Time=time or 1,EasingStyle=style or Enum.EasingStyle.Quad,EasingDirection=dir or Enum.EasingDirection.Out,RepeatCount=repeatCount or 0,Reverses=reverses or false,DelayTime=delay or 0} end
+Random={} Random.__index=Random function Random.new(seed) return setmetatable({_rbxType="Random",seed=seed or os.time()},Random) end
+function Random:NextNumber(a,b) if a then return a+math.random()*(b-a) end return math.random() end
+function Random:NextInteger(a,b) return math.random(a,b) end
+function Random:NextUnitVector() return Vector3.new(math.random()*2-1,math.random()*2-1,math.random()*2-1):normalized() end
+DateTime={} function DateTime.now() return {_rbxType="DateTime",UnixTimestamp=os.time()} end
+function DateTime.fromUnixTimestamp(t) return {_rbxType="DateTime",UnixTimestamp=t} end
+
+-- Instance system
+local _nextId=0 local _byNodeName={} local _instances={}
+local function hexOf(c) if typeof(c)=="Color3" then return c:ToHex() elseif type(c)=="string" then return c end return "#ffffff" end
+local function isDescendant(inst,ancestor) local p=inst while p do if p==ancestor then return true end p=p._props.Parent end return false end
+local InstanceMT={}
+local Methods={}
+local function applyPart(inst)
+ local p=inst._props if not p._node then return end
+ local pos=p.Position or Vector3.zero local size=p.Size or Vector3.new(4,1,2)
+ p._node:setPosition(pos.x,pos.y,pos.z)
+ local cf=p.CFrame if cf then p._node:setRotation(cf.rx,cf.ry,cf.rz) end
+ p._node:setColor(hexOf(p.Color))
+ p._node:setOpacity(1-(p.Transparency or 0))
+ p._node:setVisible(p.Transparency~=1)
+ if p.Anchored then p._node:setPhysics("static",1,0.2,0.6) elseif p.CanCollide~=false then p._node:setPhysics("dynamic",p.Mass or 1,0.2,0.6) end
+end
+local function createNode(inst)
+ local p=inst._props if p._node then return end
+ local pos=p.Position or Vector3.zero local size=p.Size or Vector3.new(4,1,2)
+ if inst.ClassName=="Part" or inst.ClassName=="SpawnLocation" or inst.ClassName=="WedgePart" or inst.ClassName=="CornerWedgePart" or inst.ClassName=="TrussPart" then
+  local shape=p.Shape and p.Shape.Name or "Block"
+  if shape=="Ball" then p._node=Game.sphere(pos.x,pos.y,pos.z,math.max(size.x,size.y,size.z)/2,hexOf(p.Color))
+  elseif shape=="Cylinder" then p._node=Game.cylinder(pos.x,pos.y,pos.z,size.x/2,size.y,hexOf(p.Color))
+  else p._node=Game.box(pos.x,pos.y,pos.z,size.x,size.y,size.z,hexOf(p.Color)) end
+ elseif inst.ClassName=="MeshPart" then p._node=Game.model(p.MeshId or p.TextureID or "",pos.x,pos.y,pos.z,p.Scale or 1)
+ elseif inst.ClassName=="Model" or inst.ClassName=="Folder" or inst.ClassName=="Tool" or inst.ClassName=="Accessory" then p._node=Game.group(pos.x,pos.y,pos.z)
+ elseif inst.ClassName=="PointLight" then p._node=Game.pointLight(pos.x,pos.y,pos.z,hexOf(p.Color),p.Brightness and p.Brightness*400 or 800)
+ elseif inst.ClassName=="SpotLight" or inst.ClassName=="SurfaceLight" then p._node=Game.spotLight(pos.x,pos.y,pos.z,hexOf(p.Color),p.Brightness and p.Brightness*400 or 1000)
+ elseif inst.ClassName=="ParticleEmitter" or inst.ClassName=="Fire" or inst.ClassName=="Smoke" or inst.ClassName=="Sparkles" then p._node=Game.particles(pos.x,pos.y,pos.z,hexOf(p.Color),p.Rate or 40)
+ end
+ if p._node then p._node:setName(inst._nodeName) _byNodeName[inst._nodeName]=inst applyPart(inst) end
+end
+local function refreshGUI(inst)
+ local p=inst._props local cls=inst.ClassName
+ if cls=="ScreenGui" or cls=="BillboardGui" or cls=="SurfaceGui" then for _,c in ipairs(inst:GetChildren()) do refreshGUI(c) end return end
+ if not (cls=="Frame" or cls=="TextLabel" or cls=="TextButton" or cls=="ImageLabel" or cls=="ImageButton" or cls=="TextBox" or cls=="ScrollingFrame") then return end
+ local sw,sh=Game.screenSize() local pos=p.Position or UDim2.new(0,0,0,0) local size=p.Size or UDim2.new(0,200,0,50)
+ local x=pos.X.Scale*sw+pos.X.Offset local y=pos.Y.Scale*sh+pos.Y.Offset
+ local w=size.X.Scale*sw+size.X.Offset local h=size.Y.Scale*sh+size.Y.Offset
+ local key=inst._nodeName
+ if cls=="TextLabel" then Game.uiLabel(key,p.Text or "",x,y,p.TextSize or 18,hexOf(p.TextColor3))
+ elseif cls=="TextButton" then Game.uiButton(key,p.Text or "Button",x,y,w,h,function() if p.MouseButton1Click then p.MouseButton1Click:Fire() end if p.Activated then p.Activated:Fire() end end)
+ elseif cls=="ImageLabel" or cls=="ImageButton" then Game.uiImage(key,p.Image or "",x,y,w,h)
+ elseif cls=="TextBox" then Game.textInput(p.PlaceholderText or "",function(t) p.Text=t if p.FocusLost then p.FocusLost:Fire(true) end end)
+ else Game.uiPanel(key,x,y,w,h,hexOf(p.BackgroundColor3)) end
+ Game.uiSetVisible(key,p.Visible~=false)
+ Game.uiSetAlpha(key,1-(p.BackgroundTransparency or 0))
+end
+local function onParentChanged(inst)
+ local parent=inst._props.Parent
+ if parent and (isDescendant(parent,workspace) or parent.ClassName=="Model" or parent.ClassName=="Tool") then createNode(inst) end
+ if parent and (isDescendant(parent,game:GetService("StarterGui")) or parent.ClassName=="ScreenGui" or parent.ClassName=="PlayerGui") then refreshGUI(inst) end
+ for _,c in ipairs(inst._children) do onParentChanged(c) end
+end
+local defaults={
+ Part={Size=Vector3.new(4,1,2),Position=Vector3.zero,CFrame=CFrame.new(),Color=Color3.fromRGB(163,162,165),Anchored=false,CanCollide=true,CanTouch=true,CanQuery=true,Transparency=0,Material=Enum.Material.Plastic,Shape=Enum.PartType.Block,Mass=1},
+ SpawnLocation={Size=Vector3.new(6,1,6),Position=Vector3.zero,CFrame=CFrame.new(),Color=Color3.fromRGB(120,120,120),Anchored=true,CanCollide=true,Transparency=0,Neutral=true,Duration=10},
+ Model={PrimaryPart=nil}, Humanoid={Health=100,MaxHealth=100,WalkSpeed=16,JumpPower=50,JumpHeight=7.2,AutoRotate=true,DisplayName=""},
+ Sound={SoundId="",Volume=0.5,PlaybackSpeed=1,Looped=false,Playing=false,TimePosition=0},
+ ScreenGui={Enabled=true,ResetOnSpawn=true,IgnoreGuiInset=false}, Frame={Size=UDim2.new(0,200,0,100),Position=UDim2.new(),BackgroundColor3=Color3.new(1,1,1),BackgroundTransparency=0,Visible=true,BorderSizePixel=1},
+ TextLabel={Size=UDim2.new(0,200,0,50),Position=UDim2.new(),Text="Label",TextColor3=Color3.new(0,0,0),TextSize=14,BackgroundTransparency=1,Visible=true},
+ TextButton={Size=UDim2.new(0,200,0,50),Position=UDim2.new(),Text="Button",TextColor3=Color3.new(0,0,0),TextSize=14,BackgroundColor3=Color3.new(1,1,1),Visible=true,AutoButtonColor=true},
+ ImageLabel={Size=UDim2.new(0,100,0,100),Position=UDim2.new(),Image="",BackgroundTransparency=1,Visible=true},
+ ImageButton={Size=UDim2.new(0,100,0,100),Position=UDim2.new(),Image="",BackgroundTransparency=1,Visible=true},
+ TextBox={Size=UDim2.new(0,200,0,50),Position=UDim2.new(),Text="",PlaceholderText="",TextColor3=Color3.new(0,0,0),Visible=true},
+ PointLight={Brightness=1,Range=16,Color=Color3.new(1,1,1),Enabled=true,Shadows=false},
+ SpotLight={Brightness=1,Range=16,Angle=45,Color=Color3.new(1,1,1),Enabled=true,Shadows=false},
+ ParticleEmitter={Rate=20,Lifetime=NumberRange.new(1),Speed=NumberRange.new(5),Color=ColorSequence.new(),Enabled=true},
+ Camera={FieldOfView=70,CameraType=Enum.CameraType.Custom,CFrame=CFrame.new(0,5,10)},
+}
+local signalProps={"Touched","TouchEnded","MouseButton1Click","MouseButton1Down","MouseButton1Up","Activated","Died","HealthChanged","Changed","ChildAdded","ChildRemoved","DescendantAdded","AncestryChanged","OnServerEvent","OnClientEvent","Event","FocusLost","Focused","Jumping","Running","StateChanged","MoveToFinished","PlayerAdded","PlayerRemoving","CharacterAdded","CharacterRemoving","InputBegan","InputEnded","InputChanged","RenderStepped","Heartbeat","Stepped","Completed","Ended","Played","Paused","Stopped","Loaded"}
+local function newInstance(className,parent)
+ _nextId+=1
+ local inst={_rbxType="Instance",ClassName=className,_children={},_props={},_attributes={},_tags={},_nodeName="rbx".._nextId}
+ local d=defaults[className] if d then for k,v in pairs(d) do inst._props[k]=v end end
+ inst._props.Name=className inst._props.Parent=nil inst._props.Archivable=true
+ for _,s in ipairs(signalProps) do inst._props[s]=Signal.new() end
+ if className:match("Value$") then inst._props.Value=if className=="StringValue" then "" elseif className=="BoolValue" then false elseif className=="Color3Value" then Color3.new(1,1,1) elseif className=="Vector3Value" then Vector3.zero elseif className=="CFrameValue" then CFrame.new() else 0 end
+ setmetatable(inst,InstanceMT) table.insert(_instances,inst)
+ if parent then inst.Parent=parent end
+ return inst
+end
+Instance={new=function(className,parent) return newInstance(className,parent) end}
+function Methods:IsA(className) local hierarchy={Part="BasePart",SpawnLocation="BasePart",WedgePart="BasePart",MeshPart="BasePart",TextButton="GuiButton",ImageButton="GuiButton",TextLabel="GuiObject",Frame="GuiObject",ImageLabel="GuiObject",TextBox="GuiObject",ScreenGui="LayerCollector"} return self.ClassName==className or hierarchy[self.ClassName]==className or className=="Instance" end
+function Methods:GetChildren() return table.clone(self._children) end
+function Methods:GetDescendants() local out={} local function walk(i) for _,c in ipairs(i._children) do table.insert(out,c) walk(c) end end walk(self) return out end
+function Methods:FindFirstChild(name,recursive) for _,c in ipairs(self._children) do if c.Name==name then return c end if recursive then local f=c:FindFirstChild(name,true) if f then return f end end end return nil end
+function Methods:FindFirstChildOfClass(className) for _,c in ipairs(self._children) do if c.ClassName==className then return c end end return nil end
+function Methods:FindFirstChildWhichIsA(className,recursive) for _,c in ipairs(self._children) do if c:IsA(className) then return c end if recursive then local f=c:FindFirstChildWhichIsA(className,true) if f then return f end end end return nil end
+function Methods:WaitForChild(name,timeout) return self:FindFirstChild(name) end
+function Methods:IsDescendantOf(a) return isDescendant(self,a) and self~=a end
+function Methods:IsAncestorOf(d) return isDescendant(d,self) and d~=self end
+function Methods:Destroy() local p=self._props.Parent if p then for i,c in ipairs(p._children) do if c==self then table.remove(p._children,i) break end end end if self._props._node then self._props._node:destroy() end Game.removeUI(self._nodeName) self._props.Parent=nil end
+function Methods:Clone() local c=newInstance(self.ClassName) for k,v in pairs(self._props) do if k~="Parent" and k~="_node" and typeof(v)~="RBXScriptSignal" then c._props[k]=v end end for _,ch in ipairs(self._children) do local cc=ch:Clone() cc.Parent=c end return c end
+function Methods:ClearAllChildren() for _,c in ipairs(table.clone(self._children)) do c:Destroy() end end
+function Methods:SetAttribute(k,v) self._attributes[k]=v end
+function Methods:GetAttribute(k) return self._attributes[k] end
+function Methods:GetAttributes() return table.clone(self._attributes) end
+function Methods:AddTag(t) self._tags[t]=true end
+function Methods:RemoveTag(t) self._tags[t]=nil end
+function Methods:HasTag(t) return self._tags[t]==true end
+function Methods:GetTags() local o={} for t in pairs(self._tags) do table.insert(o,t) end return o end
+function Methods:GetPropertyChangedSignal(prop) if not self._propSignals then self._propSignals={} end if not self._propSignals[prop] then self._propSignals[prop]=Signal.new() end return self._propSignals[prop] end
+function Methods:TakeDamage(amount) if self.ClassName=="Humanoid" then self.Health=math.max(0,self.Health-amount) end end
+function Methods:MoveTo(pos) if self.ClassName=="Humanoid" then self._moveTarget=pos elseif self.ClassName=="Model" and self.PrimaryPart then self.PrimaryPart.Position=pos end end
+function Methods:PivotTo(cf) if self.ClassName=="Model" and self.PrimaryPart then self.PrimaryPart.CFrame=cf elseif self:IsA("BasePart") then self.CFrame=cf end end
+function Methods:GetPivot() if self.PrimaryPart then return self.PrimaryPart.CFrame end return self._props.CFrame or CFrame.new() end
+function Methods:Play() if self.ClassName=="Sound" then local id=self._props.SoundId if id and id~="" and not id:match("^rbxassetid://") then Game.sound(id,self._props.Volume,self._props.Looped) self._props.Playing=true self._props.Played:Fire() end end end
+function Methods:Stop() if self.ClassName=="Sound" then Game.stopSound(self._props.SoundId) self._props.Playing=false self._props.Stopped:Fire() end end
+function Methods:Pause() if self.ClassName=="Sound" then Game.pauseSound(self._props.SoundId) self._props.Playing=false end end
+function Methods:Resume() if self.ClassName=="Sound" then Game.resumeSound(self._props.SoundId) self._props.Playing=true end end
+function Methods:FireServer(...) self._props.OnServerEvent:Fire(game:GetService("Players").LocalPlayer,...) end
+function Methods:FireClient(player,...) self._props.OnClientEvent:Fire(...) end
+function Methods:FireAllClients(...) self._props.OnClientEvent:Fire(...) end
+function Methods:InvokeServer(...) if self._props.OnServerInvoke then return self._props.OnServerInvoke(game:GetService("Players").LocalPlayer,...) end end
+function Methods:InvokeClient(player,...) if self._props.OnClientInvoke then return self._props.OnClientInvoke(...) end end
+function Methods:Fire(...) self._props.Event:Fire(...) end
+function Methods:EquipTool(tool) tool.Parent=self.Character end
+function Methods:LoadCharacter() local p=self if p.Character then p.Character:Destroy() end local char=makeCharacter(p) p.Character=char char.Parent=workspace p.CharacterAdded:Fire(char) end
+InstanceMT.__index=function(inst,k)
+ if Methods[k] then return Methods[k] end
+ local v=inst._props[k] if v~=nil then return v end
+ for _,c in ipairs(inst._children) do if c.Name==k then return c end end
+ return nil
+end
+InstanceMT.__newindex=function(inst,k,v)
+ local old=inst._props[k]
+ if k=="Parent" then
+  if old then for i,c in ipairs(old._children) do if c==inst then table.remove(old._children,i) break end end old.ChildRemoved:Fire(inst) end
+  inst._props.Parent=v
+  if v then table.insert(v._children,inst) v.ChildAdded:Fire(inst) end
+  inst.AncestryChanged:Fire(inst,v) onParentChanged(inst)
+ else
+  inst._props[k]=v
+  if k=="Position" and typeof(v)=="Vector3" then inst._props.CFrame=CFrame.new(v,inst._props.CFrame and inst._props.CFrame.rx or 0,inst._props.CFrame and inst._props.CFrame.ry or 0,inst._props.CFrame and inst._props.CFrame.rz or 0) end
+  if k=="CFrame" and typeof(v)=="CFrame" then inst._props.Position=v.Position end
+  if k=="Size" and inst._props._node then inst._props._node:destroy() inst._props._node=nil createNode(inst) end
+  if k=="Health" and inst.ClassName=="Humanoid" then inst.HealthChanged:Fire(v) if v<=0 and old and old>0 then inst.Died:Fire() end end
+  if k=="Value" then inst.Changed:Fire(v) end
+  applyPart(inst) refreshGUI(inst)
+ end
+ if inst._propSignals and inst._propSignals[k] then inst._propSignals[k]:Fire() end
+end
+InstanceMT.__tostring=function(inst) return inst._props.Name or inst.ClassName end
+
+-- Services / game
+local services={}
+local function service(name) if not services[name] then services[name]=newInstance(name) services[name].Name=name end return services[name] end
+workspace=service("Workspace") workspace.Name="Workspace" workspace.Gravity=196.2 workspace.CurrentCamera=newInstance("Camera",workspace)
+local players=service("Players") local lighting=service("Lighting")
+lighting.ClockTime=14 lighting.Brightness=2 lighting.Ambient=Color3.fromRGB(120,120,120) lighting.OutdoorAmbient=Color3.fromRGB(140,140,140) lighting.FogColor=Color3.fromRGB(192,192,192) lighting.FogStart=0 lighting.FogEnd=100000
+function makeCharacter(player)
+ local char=newInstance("Model") char.Name=player.Name
+ local root=newInstance("Part",char) root.Name="HumanoidRootPart" root.Size=Vector3.new(2,2,1) root.Position=Vector3.new(0,5,0) root.Transparency=1 root.Anchored=false
+ local head=newInstance("Part",char) head.Name="Head" head.Size=Vector3.new(1.2,1.2,1.2) head.Position=Vector3.new(0,6.5,0) head.Color=Color3.fromRGB(245,205,48)
+ local torso=newInstance("Part",char) torso.Name="Torso" torso.Size=Vector3.new(2,2,1) torso.Position=Vector3.new(0,5,0) torso.Color=Color3.fromRGB(13,105,172)
+ local hum=newInstance("Humanoid",char) hum.DisplayName=player.Name
+ char.PrimaryPart=root return char
+end
+local localPlayer=newInstance("Player",players) localPlayer.Name="Player" localPlayer.DisplayName="Player" localPlayer.UserId=1 localPlayer.Team=nil
+localPlayer.PlayerGui=newInstance("PlayerGui",localPlayer) localPlayer.Backpack=newInstance("Backpack",localPlayer) localPlayer.leaderstats=nil
+localPlayer.Character=makeCharacter(localPlayer) localPlayer.Character.Parent=workspace
+players.LocalPlayer=localPlayer
+function players:GetPlayers() return {localPlayer} end
+function players:GetPlayerFromCharacter(char) if char==localPlayer.Character then return localPlayer end return nil end
+function players:FindFirstChild(name) if name==localPlayer.Name then return localPlayer end return nil end
+
+local runService=service("RunService") runService.IsClient=function() return true end runService.IsServer=function() return true end runService.IsStudio=function() return false end runService.IsRunning=function() return true end
+local uis=service("UserInputService") uis.TouchEnabled=true uis.KeyboardEnabled=false uis.MouseEnabled=false uis.GamepadEnabled=false
+local tweenService=service("TweenService")
+function tweenService:Create(inst,info,goals)
+ local tween={Instance=inst,Info=info,Goals=goals,PlaybackState=Enum.PlaybackState.Begin,Completed=Signal.new()}
+ function tween:Play()
+  self.PlaybackState=Enum.PlaybackState.Playing
+  local starts={} for k in pairs(goals) do starts[k]=inst[k] end
+  Game.tween(info.Time,function(t)
+   local e=t if info.EasingStyle==Enum.EasingStyle.Sine then e=math.sin(t*math.pi/2) elseif info.EasingStyle==Enum.EasingStyle.Quad then e=t*t elseif info.EasingStyle==Enum.EasingStyle.Cubic then e=t*t*t end
+   for k,goal in pairs(goals) do local s=starts[k]
+    if type(goal)=="number" then inst[k]=lerp(s,goal,e)
+    elseif typeof(goal)=="Vector3" then inst[k]=s:lerp(goal,e)
+    elseif typeof(goal)=="CFrame" then inst[k]=s:Lerp(goal,e)
+    elseif typeof(goal)=="Color3" then inst[k]=s:Lerp(goal,e)
+    elseif typeof(goal)=="UDim2" then inst[k]=s:Lerp(goal,e) end
+   end
+  end,function() self.PlaybackState=Enum.PlaybackState.Completed self.Completed:Fire(Enum.PlaybackState.Completed) end)
+ end
+ function tween:Cancel() self.PlaybackState=Enum.PlaybackState.Cancelled end
+ function tween:Pause() self.PlaybackState=Enum.PlaybackState.Paused end
+ return tween
+end
+local dataStoreService=service("DataStoreService")
+function dataStoreService:GetDataStore(name)
+ local ds={Name=name}
+ function ds:GetAsync(key) return Game.loadJSON("ds:"..name..":"..tostring(key),nil) end
+ function ds:SetAsync(key,value) Game.saveJSON("ds:"..name..":"..tostring(key),value) return value end
+ function ds:UpdateAsync(key,fn) local old=self:GetAsync(key) local new=fn(old) self:SetAsync(key,new) return new end
+ function ds:IncrementAsync(key,delta) local v=(self:GetAsync(key) or 0)+(delta or 1) self:SetAsync(key,v) return v end
+ function ds:RemoveAsync(key) local v=self:GetAsync(key) Game.removeSave("ds:"..name..":"..tostring(key)) return v end
+ return ds
+end
+function dataStoreService:GetOrderedDataStore(name) return self:GetDataStore(name) end
+local httpService=service("HttpService")
+function httpService:JSONEncode(v) return Game.jsonEncode(v) end
+function httpService:JSONDecode(s) return Game.jsonDecode(s) end
+function httpService:GenerateGUID() return Game.uuid() end
+function httpService:GetAsync(url) local result Game.httpGet(url,function(ok,body) result=body end) return result end
+local collectionService=service("CollectionService")
+function collectionService:GetTagged(tag) local o={} for _,i in ipairs(_instances) do if i:HasTag(tag) then table.insert(o,i) end end return o end
+function collectionService:AddTag(inst,tag) inst:AddTag(tag) end
+function collectionService:RemoveTag(inst,tag) inst:RemoveTag(tag) end
+function collectionService:HasTag(inst,tag) return inst:HasTag(tag) end
+local debris=service("Debris") function debris:AddItem(inst,lifetime) Game.after(lifetime or 10,function() inst:Destroy() end) end
+local contextAction=service("ContextActionService")
+function contextAction:BindAction(name,fn,createTouchButton,...) Game.button(name,function() fn(name,Enum.UserInputState.Begin,nil) end) end
+function contextAction:UnbindAction(name) end
+local starterGui=service("StarterGui")
+function starterGui:SetCore(name,value) if name=="SendNotification" and type(value)=="table" then Game.toast(value.Text or value.Title or "") end end
+service("ReplicatedStorage") service("ServerStorage") service("ServerScriptService") service("StarterPlayer") service("StarterPack") service("SoundService") service("Teams") service("Chat") service("MarketplaceService") service("TeleportService") service("BadgeService") service("PointsService") service("MessagingService") service("MemoryStoreService") service("AssetService") service("InsertService") service("GroupService") service("SocialService") service("LocalizationService") service("TestService") service("LogService") service("Stats") service("GuiService") service("HapticService") service("VRService") service("ContentProvider") service("PhysicsService") service("PathfindingService") service("ProximityPromptService") service("TextService") service("TweenService") service("UserInputService")
+local pathfinding=service("PathfindingService")
+function pathfinding:CreatePath(params) local path={Status=Enum.PathStatus.Success,Waypoints={}} function path:ComputeAsync(a,b) self.Waypoints={{Position=a},{Position=b}} end function path:GetWaypoints() return self.Waypoints end return path end
+Enum.PathStatus=enumTable({"Success","ClosestNoPath","ClosestOutOfRange","FailStartNotEmpty","FailFinishNotEmpty","NoPath"})
+Enum.UserInputState=enumTable({"Begin","Change","End","Cancel","None"})
+
+game={_rbxType="DataModel",Name="DemoGame",PlaceId=0,JobId=Game.uuid(),CreatorId=0}
+function game:GetService(name) return service(name) end
+function game:GetDescendants() local o={} for _,s in pairs(services) do table.insert(o,s) for _,d in ipairs(s:GetDescendants()) do table.insert(o,d) end end return o end
+function game:BindToClose(fn) end
+script=newInstance("LocalScript") script.Name="LocalScript"
+shared={} _G.shared=shared
+
+-- Input / collision / update bridges
+Game.onCollision(function(a,b) local ia=_byNodeName[a] local ib=_byNodeName[b] if ia and ib then ia.Touched:Fire(ib) ib.Touched:Fire(ia) end end)
+Game.onCollisionEnd(function(a,b) local ia=_byNodeName[a] local ib=_byNodeName[b] if ia and ib then ia.TouchEnded:Fire(ib) ib.TouchEnded:Fire(ia) end end)
+Game.onTouchBegin(function(x,y) uis.InputBegan:Fire({UserInputType=Enum.UserInputType.Touch,Position=Vector3.new(x,y,0)},false) end)
+Game.onTouchMove(function(x,y) uis.InputChanged:Fire({UserInputType=Enum.UserInputType.Touch,Position=Vector3.new(x,y,0)},false) end)
+Game.onTouchEnd(function(x,y) uis.InputEnded:Fire({UserInputType=Enum.UserInputType.Touch,Position=Vector3.new(x,y,0)},false) end)
+local _lastClock=os.clock()
+Game.onUpdate(function(dt)
+ runService.RenderStepped:Fire(dt) runService.Heartbeat:Fire(dt) runService.Stepped:Fire(os.clock()-_compatStart,dt)
+ local char=localPlayer.Character local hum=char and char:FindFirstChildOfClass("Humanoid") local root=char and char.PrimaryPart
+ if hum and root and hum.Health>0 then
+  local jx,jy=Game.joystick()
+  if hum._moveTarget then local d=hum._moveTarget-root.Position if d:length()<1 then hum._moveTarget=nil hum.MoveToFinished:Fire(true) else local step=d:normalized()*hum.WalkSpeed*dt root.Position=root.Position+Vector3.new(step.x,0,step.z) end
+  elseif math.abs(jx)>0.05 or math.abs(jy)>0.05 then root.Position=root.Position+Vector3.new(jx*hum.WalkSpeed*dt,0,jy*hum.WalkSpeed*dt) end
+  local head=char:FindFirstChild("Head") local torso=char:FindFirstChild("Torso")
+  if torso then torso.Position=root.Position end if head then head.Position=root.Position+Vector3.new(0,1.5,0) end
+ end
+end)
+print("[DemoCompat] Roblox-style Luau layer ready (local single-player)")
+
 )lua";
         size_t psz = 0;
         char *pcode = luau_compile(prelude, strlen(prelude), nullptr, &psz);

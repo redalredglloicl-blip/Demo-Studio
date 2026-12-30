@@ -4357,7 +4357,7 @@ static BOOL IPABuildProject(NSString *projectPath, IPALogBlock log, IPAProgressB
     // "library not found for -lc++").
     if (!isSwiftProject) [linkArguments addObject:@"-lc++"];
     if (usesJavaScriptCoreHost) [linkArguments addObjectsFromArray:@[@"-framework", @"JavaScriptCore"]];
-    if (usesLuauHost) for (NSString *fw in @[@"SceneKit", @"ModelIO", @"AVFoundation", @"UserNotifications", @"CoreMotion", @"CoreLocation", @"Contacts", @"EventKit", @"CoreBluetooth", @"MapKit", @"WebKit", @"LocalAuthentication", @"CoreImage", @"Network"]) [linkArguments addObjectsFromArray:@[@"-framework", fw]];
+    if (usesLuauHost) for (NSString *fw in @[@"SceneKit", @"ModelIO", @"AVFoundation", @"UserNotifications", @"CoreMotion", @"CoreLocation", @"Contacts", @"EventKit", @"CoreBluetooth", @"MapKit", @"LocalAuthentication", @"CoreImage", @"Network"]) [linkArguments addObjectsFromArray:@[@"-framework", fw]];
     if (isSwiftProject || hasHostSwift) {
         // Selected Swift runtime libraries from the downloaded SDK;
         // at run time they resolve from /usr/lib/swift on the device.
@@ -4803,19 +4803,29 @@ static BOOL IPALuauPreviewActive = NO;
     UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_backButton, play, pause, restart, _codeButton, keyboard, _orientationButton, _fpsButton, _fps]];
     row.axis = UILayoutConstraintAxisHorizontal; row.spacing = 10; row.alignment = UIStackViewAlignmentCenter;
     row.translatesAutoresizingMaskIntoConstraints = NO;
-    [_bar.contentView addSubview:row];
+    UIScrollView *barScroll = [UIScrollView new];
+    barScroll.showsHorizontalScrollIndicator = NO;
+    barScroll.showsVerticalScrollIndicator = NO;
+    barScroll.alwaysBounceHorizontal = YES;
+    barScroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [_bar.contentView addSubview:barScroll];
+    [barScroll addSubview:row];
     _barCenterX = [_bar.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor];
-    UIPanGestureRecognizer *barPan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragBar:)];
-    [_bar addGestureRecognizer:barPan];
     [NSLayoutConstraint activateConstraints:@[
         _barCenterX,
         [_bar.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-14],
         [_bar.leadingAnchor constraintGreaterThanOrEqualToAnchor:safe.leadingAnchor constant:10],
         [_bar.trailingAnchor constraintLessThanOrEqualToAnchor:safe.trailingAnchor constant:-10],
-        [row.topAnchor constraintEqualToAnchor:_bar.contentView.topAnchor constant:10],
-        [row.bottomAnchor constraintEqualToAnchor:_bar.contentView.bottomAnchor constant:-10],
-        [row.leadingAnchor constraintEqualToAnchor:_bar.contentView.leadingAnchor constant:14],
-        [row.trailingAnchor constraintEqualToAnchor:_bar.contentView.trailingAnchor constant:-14]]];
+        [_bar.widthAnchor constraintLessThanOrEqualToAnchor:safe.widthAnchor constant:-20],
+        [barScroll.topAnchor constraintEqualToAnchor:_bar.contentView.topAnchor],
+        [barScroll.bottomAnchor constraintEqualToAnchor:_bar.contentView.bottomAnchor],
+        [barScroll.leadingAnchor constraintEqualToAnchor:_bar.contentView.leadingAnchor],
+        [barScroll.trailingAnchor constraintEqualToAnchor:_bar.contentView.trailingAnchor],
+        [row.topAnchor constraintEqualToAnchor:barScroll.contentLayoutGuide.topAnchor constant:10],
+        [row.bottomAnchor constraintEqualToAnchor:barScroll.contentLayoutGuide.bottomAnchor constant:-10],
+        [row.leadingAnchor constraintEqualToAnchor:barScroll.contentLayoutGuide.leadingAnchor constant:14],
+        [row.trailingAnchor constraintEqualToAnchor:barScroll.contentLayoutGuide.trailingAnchor constant:-14],
+        [row.heightAnchor constraintEqualToAnchor:barScroll.frameLayoutGuide.heightAnchor constant:-20]]];
     _bar.transform = CGAffineTransformMakeTranslation(0, 90);
 
     // Loading overlay: shown before any game sound/scene starts
