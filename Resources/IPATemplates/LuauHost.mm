@@ -2905,7 +2905,7 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
         SCNParticleSystem *ps = [SCNParticleSystem particleSystem];
         ps.birthRate = 40 * host.particleScale; ps.particleLifeSpan = 2.5; ps.particleLifeSpanVariation = 1;
         ps.particleVelocity = 1.2; ps.particleVelocityVariation = 0.5; ps.spreadingAngle = 35;
-        ps.emissionDirection = SCNVector3Make(0, 1, 0);
+        ps.birthDirection = SCNParticleBirthDirectionConstant; ps.emittingDirection = SCNVector3Make(0, 1, 0);
         ps.particleSize = 0.5; ps.particleSizeVariation = 0.3;
         ps.particleColor = [UIColor colorWithWhite:0.55 alpha:0.35];
         SCNNode *n = [SCNNode node];
@@ -2916,7 +2916,7 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
         SCNParticleSystem *ps = [SCNParticleSystem particleSystem];
         ps.birthRate = 160 * host.particleScale; ps.particleLifeSpan = 0.7; ps.particleLifeSpanVariation = 0.3;
         ps.particleVelocity = 2.6; ps.particleVelocityVariation = 0.8; ps.spreadingAngle = 28;
-        ps.emissionDirection = SCNVector3Make(0, 1, 0);
+        ps.birthDirection = SCNParticleBirthDirectionConstant; ps.emittingDirection = SCNVector3Make(0, 1, 0);
         ps.particleSize = 0.28; ps.particleSizeVariation = 0.12;
         ps.particleColor = [UIColor colorWithRed:1 green:0.45 blue:0.1 alpha:0.9];
         ps.blendMode = SCNParticleBlendModeAdditive;
@@ -2940,7 +2940,7 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
         SCNParticleSystem *ps = [SCNParticleSystem particleSystem];
         ps.birthRate = MAX(50, luaL_optnumber(L,1,900)) * host.particleScale;
         ps.particleLifeSpan = 1.6; ps.particleVelocity = 16; ps.particleVelocityVariation = 2;
-        ps.spreadingAngle = 4; ps.emissionDirection = SCNVector3Make(0, -1, 0);
+        ps.spreadingAngle = 4; ps.birthDirection = SCNParticleBirthDirectionConstant; ps.emittingDirection = SCNVector3Make(0, -1, 0);
         ps.particleSize = 0.05; ps.stretchFactor = 6;
         ps.particleColor = [UIColor colorWithRed:0.65 green:0.8 blue:1 alpha:0.7];
         ps.emitterShape = [SCNBox boxWithWidth:70 height:1 length:70 chamferRadius:0];
@@ -2955,7 +2955,7 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
         ps.birthRate = MAX(30, luaL_optnumber(L,1,350)) * host.particleScale;
         ps.particleLifeSpan = 7; ps.particleLifeSpanVariation = 2;
         ps.particleVelocity = 1.6; ps.particleVelocityVariation = 0.7;
-        ps.spreadingAngle = 22; ps.emissionDirection = SCNVector3Make(0, -1, 0);
+        ps.spreadingAngle = 22; ps.birthDirection = SCNParticleBirthDirectionConstant; ps.emittingDirection = SCNVector3Make(0, -1, 0);
         ps.particleSize = 0.14; ps.particleSizeVariation = 0.06;
         ps.particleColor = [UIColor colorWithWhite:1 alpha:0.9];
         ps.emitterShape = [SCNBox boxWithWidth:70 height:1 length:70 chamferRadius:0];
@@ -2969,7 +2969,7 @@ static void LGFixModelMaterials(SCNNode *node, NSString *modelDir, NSString *pro
         ps.birthRate = 220 * host.particleScale; ps.loops = NO; ps.emissionDuration = 0.2;
         ps.particleLifeSpan = 2.2; ps.particleLifeSpanVariation = 0.8;
         ps.particleVelocity = 7; ps.particleVelocityVariation = 2.5; ps.spreadingAngle = 55;
-        ps.emissionDirection = SCNVector3Make(0, 1, 0);
+        ps.birthDirection = SCNParticleBirthDirectionConstant; ps.emittingDirection = SCNVector3Make(0, 1, 0);
         ps.acceleration = SCNVector3Make(0, -7, 0);
         ps.particleSize = 0.13;
         ps.particleColor = [UIColor colorWithRed:1 green:0.3 blue:0.6 alpha:1];
