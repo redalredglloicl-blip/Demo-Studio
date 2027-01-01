@@ -248,9 +248,9 @@ def _png_encode(w, h, rgba):
             + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
 
 def _icon_png(size):
-    """Chosen Demo icon (base64 in App/DemoEditorIcon.h) flattened on
+    """Chosen Demo icon (base64 in App/AppIcon2027.h) flattened on
     black and bilinearly resized; app icons must not carry alpha."""
-    header = (ROOT / 'App/DemoEditorIcon.h').read_text()
+    header = (ROOT / 'App/AppIcon2027.h').read_text()
     b64 = ''.join(re.findall(r'"([A-Za-z0-9+/=]+)"', header))
     sw, sh, px = _png_pixels(base64.b64decode(b64))
     out = bytearray(size * size * 4)
