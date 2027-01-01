@@ -1115,6 +1115,1872 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
     ZSIPSectionSaved,
 };
 
+#pragma mark - IPA file browser / editor
+
+// Universal file browser for the imported IPA working tree. Every file
+// opens in something: text/plist editor, image/audio/video/PDF preview,
+// archive listing, font preview, SQLite tables, or a hex viewer/editor
+// with file info as the final fallback. No FairPlay decryption: an
+// encrypted executable opens as hex/info only.
+
+#import <AVFoundation/AVFoundation.h>
+#import <WebKit/WebKit.h>
+#import <CoreText/CoreText.h>
+#import <dlfcn.h>
+
+static NSString *ZSIPFBSize(unsigned long long size) {
+    return [NSByteCountFormatter stringFromByteCount:(long long)size
+                                          countStyle:NSByteCountFormatterCountStyleFile];
+}
+static BOOL ZSIPFBExtIn(NSString *path, NSArray<NSString *> *exts) {
+    return [exts containsObject:path.pathExtension.lowercaseString];
+}
+static BOOL ZSIPFBIsTextPath(NSString *path) {
+    static NSArray *exts;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        exts = @[@"txt", @"text", @"md", @"markdown", @"json", @"xml", @"html", @"htm",
+                 @"css", @"js", @"mjs", @"ts", @"lua", @"luau", @"py", @"rb", @"php",
+                 @"c", @"h", @"m", @"mm", @"cpp", @"hpp", @"swift", @"java", @"kt",
+                 @"ini", @"cfg", @"conf", @"config", @"csv", @"tsv", @"log", @"yml",
+                 @"yaml", @"toml", @"sh", @"zsh", @"plist", @"strings", @"entitlements",
+                 @"xcent", @"nib", @"storyboard", @"xib", @"svg", @"glsl", @"metal",
+                 @"shader", @"vert", @"frag", @"properties", @"gradle", @"podspec",
+                 @"lock", @"gitignore", @"rtf", @"srt", @"vtt", @"ass", @"po", @"stringsdict"];
+    });
+    if (ZSIPFBExtIn(path, exts)) return YES;
+    NSString *name = path.lastPathComponent.lowercaseString;
+    return [name isEqualToString:@"license"] || [name isEqualToString:@"readme"] ||
+           [name isEqualToString:@"makefile"] || [name isEqualToString:@"pkginfo"] ||
+           [name hasSuffix:@".strings"] || ![name containsString:@"."];
+}
+static BOOL ZSIPFBIsImagePath(NSString *path) {
+    return ZSIPFBExtIn(path, @[@"png", @"jpg", @"jpeg", @"gif", @"bmp", @"tiff", @"tif",
+                               @"webp", @"heic", @"heif", @"ico", @"icns"]);
+}
+static BOOL ZSIPFBIsAudioPath(NSString *path) {
+    return ZSIPFBExtIn(path, @[@"mp3", @"m4a", @"aac", @"wav", @"aiff", @"aif", @"caf",
+                               @"flac", @"ogg", @"opus", @"wma", @"mid", @"midi"]);
+}
+static BOOL ZSIPFBIsVideoPath(NSString *path) {
+    return ZSIPFBExtIn(path, @[@"mp4", @"mov", @"m4v", @"avi", @"mkv", @"webm", @"3gp"]);
+}
+static BOOL ZSIPFBIsArchivePath(NSString *path) {
+    return ZSIPFBExtIn(path, @[@"zip", @"ipa", @"jar", @"car", @"tar", @"gz", @"tgz",
+                               @"bz2", @"xz", @"7z", @"rar", @"deb"]);
+}
+static BOOL ZSIPFBIsFontPath(NSString *path) {
+    return ZSIPFBExtIn(path, @[@"ttf", @"otf", @"ttc", @"woff", @"woff2"]);
+}
+static BOOL ZSIPFBIsSQLitePath(NSString *path) {
+    if (ZSIPFBExtIn(path, @[@"sqlite", @"sqlite3", @"db", @"sqlitedb"])) return YES;
+    NSFileHandle *h = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!h) return NO;
+    NSData *head = [h readDataOfLength:16];
+    [h closeFile];
+    return head.length == 16 &&
+        memcmp(head.bytes, "SQLite format 3\0", 16) == 0;
+}
+static NSString *ZSIPFBIcon(NSString *path, BOOL isDir) {
+    if (isDir) return @"folder.fill";
+    if (ZSIPFBIsImagePath(path)) return @"photo";
+    if (ZSIPFBIsAudioPath(path)) return @"music.note";
+    if (ZSIPFBIsVideoPath(path)) return @"film";
+    if (ZSIPFBIsArchivePath(path)) return @"archivebox";
+    if (ZSIPFBIsFontPath(path)) return @"textformat";
+    if (ZSIPFBExtIn(path, @[@"plist", @"strings", @"stringsdict"])) return @"list.bullet.rectangle";
+    if (ZSIPFBExtIn(path, @[@"pdf"])) return @"doc.richtext";
+    if (ZSIPFBExtIn(path, @[@"dylib", @"framework", @"a", @"o"])) return @"books.vertical";
+    if (ZSIPFBExtIn(path, @[@"sqlite", @"sqlite3", @"db"])) return @"cylinder.split.1x2";
+    if (ZSIPFBIsTextPath(path)) return @"doc.text";
+    return @"doc";
+}
+static NSString *ZSIPFBSHA256(NSString *path) {
+    NSFileHandle *h = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!h) return nil;
+    CC_SHA256_CTX ctx;
+    CC_SHA256_Init(&ctx);
+    @try {
+        while (YES) {
+            @autoreleasepool {
+                NSData *chunk = [h readDataOfLength:1024 * 1024];
+                if (!chunk.length) break;
+                CC_SHA256_Update(&ctx, chunk.bytes, (CC_LONG)chunk.length);
+            }
+        }
+    } @catch (NSException *e) { [h closeFile]; return nil; }
+    [h closeFile];
+    uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(digest, &ctx);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:64];
+    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", digest[i]];
+    return hex;
+}
+static BOOL ZSIPFBWritePreserving(NSString *path, NSData *data, NSError **error) {
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+    NSNumber *perm = attrs[NSFilePosixPermissions];
+    if (![data writeToFile:path options:NSDataWritingAtomic error:error]) return NO;
+    if (perm) [NSFileManager.defaultManager setAttributes:@{NSFilePosixPermissions: perm}
+                                              ofItemAtPath:path error:nil];
+    return YES;
+}
+static void ZSIPFBAlert(UIViewController *vc, NSString *title, NSString *message) {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:message
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"حسناً", @"OK")
+                                           style:UIAlertActionStyleDefault handler:nil]];
+    [vc presentViewController:a animated:YES completion:nil];
+}
+static NSString *ZSIPFBStringsPreview(NSString *path, NSUInteger maxBytes) {
+    NSFileHandle *h = [NSFileHandle fileHandleForReadingAtPath:path];
+    if (!h) return @"";
+    NSData *data = [h readDataOfLength:maxBytes];
+    [h closeFile];
+    const uint8_t *b = data.bytes;
+    NSMutableString *out = [NSMutableString string];
+    NSMutableString *run = [NSMutableString string];
+    for (NSUInteger i = 0; i < data.length; i++) {
+        uint8_t c = b[i];
+        if (c >= 32 && c < 127) [run appendFormat:@"%c", c];
+        else {
+            if (run.length >= 4) { [out appendString:run]; [out appendString:@"\n"]; }
+            [run setString:@""];
+            if (out.length > 20000) break;
+        }
+    }
+    if (run.length >= 4) [out appendString:run];
+    return out.length ? out : ZSIPLoc(@"لا توجد نصوص مقروءة في بداية الملف", @"No readable text at the start of the file");
+}
+
+@class ZSIPFileBrowserVC;
+@class ZSIPHexVC;
+typedef void (^ZSIPFBChangedBlock)(void);
+
+// Shared state across pushed browser levels (clipboard, trash, sort).
+@interface ZSIPFBState : NSObject
+@property (nonatomic, copy) NSString *rootPath;      // extracted tree root
+@property (nonatomic, copy) NSString *trashPath;     // outside extracted tree
+@property (nonatomic, strong) NSMutableArray<NSString *> *clipboard;
+@property (nonatomic, assign) BOOL clipboardCut;
+@property (nonatomic, assign) NSInteger sortMode;    // 0 name 1 size 2 date 3 type
+@property (nonatomic, copy) ZSIPFBChangedBlock onChanged;
+@end
+@implementation ZSIPFBState
+@end
+
+static BOOL ZSIPFBInsideRoot(ZSIPFBState *state, NSString *path) {
+    NSString *root = state.rootPath.stringByStandardizingPath;
+    NSString *std = path.stringByStandardizingPath;
+    return [std isEqualToString:root] ||
+           [std hasPrefix:[root stringByAppendingString:@"/"]];
+}
+static NSString *ZSIPFBRel(ZSIPFBState *state, NSString *path) {
+    NSString *root = state.rootPath.stringByStandardizingPath;
+    NSString *std = path.stringByStandardizingPath;
+    if ([std isEqualToString:root]) return @"";
+    if ([std hasPrefix:[root stringByAppendingString:@"/"]])
+        return [std substringFromIndex:root.length + 1];
+    return std.lastPathComponent;
+}
+
+#pragma mark Text / plist editor
+
+@interface ZSIPTextEditorVC : UIViewController <UITextViewDelegate>
+@property (nonatomic, copy) NSString *path;
+@property (nonatomic, strong) ZSIPFBState *state;
+@property (nonatomic, copy) NSString *initialSearch;
+@property (nonatomic, strong) UITextView *textView;
+@property (nonatomic, assign) BOOL dirty;
+@property (nonatomic, assign) BOOL plistMode;
+@property (nonatomic, assign) BOOL plistBinary;
+@property (nonatomic, assign) BOOL readOnlyChunk;
+@end
+
+@implementation ZSIPTextEditorVC
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = self.path.lastPathComponent;
+    self.view.backgroundColor = ZSTheme.backgroundColor;
+    [ZSTheme applyToViewController:self];
+    self.textView = [[UITextView alloc] initWithFrame:self.view.bounds];
+    self.textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.textView.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
+    self.textView.backgroundColor = ZSTheme.backgroundColor;
+    self.textView.textColor = UIColor.labelColor;
+    self.textView.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.textView.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.textView.smartQuotesType = UITextSmartQuotesTypeNo;
+    self.textView.smartDashesType = UITextSmartDashesTypeNo;
+    self.textView.delegate = self;
+    [self.view addSubview:self.textView];
+
+    UIBarButtonItem *save = [[UIBarButtonItem alloc]
+        initWithTitle:ZSIPLoc(@"حفظ", @"Save") style:UIBarButtonItemStyleDone
+               target:self action:@selector(saveFile)];
+    UIBarButtonItem *find = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]
+                style:UIBarButtonItemStylePlain target:self action:@selector(findReplace)];
+    UIBarButtonItem *menu = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"]
+                style:UIBarButtonItemStylePlain target:self action:@selector(showMenu:)];
+    self.navigationItem.rightBarButtonItems = @[save, find, menu];
+    [self loadFile];
+}
+
+- (void)loadFile {
+    unsigned long long size = [[NSFileManager.defaultManager
+        attributesOfItemAtPath:self.path error:nil][NSFileSize] unsignedLongLongValue];
+    const unsigned long long cap = 4ULL * 1024 * 1024;
+    NSData *data = nil;
+    if (size > cap) {
+        NSFileHandle *h = [NSFileHandle fileHandleForReadingAtPath:self.path];
+        data = [h readDataOfLength:(NSUInteger)cap];
+        [h closeFile];
+        self.readOnlyChunk = YES;
+    } else {
+        data = [NSData dataWithContentsOfFile:self.path];
+    }
+    if (!data) {
+        self.textView.text = ZSIPLoc(@"تعذر قراءة الملف", @"Could not read the file");
+        self.textView.editable = NO;
+        return;
+    }
+    // Plist (binary or XML): show as editable XML, save back in the
+    // original format so the app keeps reading it the same way.
+    if (ZSIPFBExtIn(self.path, @[@"plist", @"strings", @"stringsdict", @"entitlements", @"xcent"]) &&
+        !self.readOnlyChunk) {
+        id plist = [NSPropertyListSerialization propertyListWithData:data
+                                                             options:NSPropertyListImmutable
+                                                              format:nil error:nil];
+        if (plist) {
+            self.plistMode = YES;
+            self.plistBinary = data.length >= 8 &&
+                memcmp(data.bytes, "bplist00", 8) == 0;
+            NSData *xml = [NSPropertyListSerialization dataWithPropertyList:plist
+                                                                     format:NSPropertyListXMLFormat_v1_0
+                                                                    options:0 error:nil];
+            if (xml) {
+                self.textView.text = [[NSString alloc] initWithData:xml
+                                                           encoding:NSUTF8StringEncoding];
+                [self afterLoad];
+                return;
+            }
+        }
+    }
+    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (!text) text = [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
+    self.textView.text = text ?: @"";
+    if (self.readOnlyChunk) {
+        self.textView.editable = NO;
+        ZSIPFBAlert(self, ZSIPLoc(@"ملف كبير", @"Large File"),
+            [NSString stringWithFormat:
+                ZSIPLoc(@"حجم الملف %@. يُعرض أول %@ للقراءة فقط حتى لا يتجمد التطبيق، ويمكنك فتحه بصيغة Hex أو تصديره كاملاً.",
+                        @"The file is %@. The first %@ is shown read-only so the app does not freeze; open it as Hex or export it in full."),
+                ZSIPFBSize(size), ZSIPFBSize(cap)]);
+    }
+    [self afterLoad];
+}
+
+- (void)afterLoad {
+    self.dirty = NO;
+    if (self.initialSearch.length) {
+        NSRange r = [self.textView.text rangeOfString:self.initialSearch
+                                              options:NSCaseInsensitiveSearch];
+        if (r.location != NSNotFound) {
+            self.textView.selectedRange = r;
+            [self.textView scrollRangeToVisible:r];
+        }
+    }
+}
+
+- (void)textViewDidChange:(UITextView *)textView {
+    if (!self.dirty) {
+        self.dirty = YES;
+        self.title = [self.path.lastPathComponent stringByAppendingString:@" •"];
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
+            initWithImage:[UIImage systemImageNamed:@"chevron.backward"]
+                    style:UIBarButtonItemStylePlain target:self action:@selector(backTapped)];
+    }
+}
+
+- (void)backTapped {
+    if (!self.dirty) { [self.navigationController popViewControllerAnimated:YES]; return; }
+    UIAlertController *a = [UIAlertController
+        alertControllerWithTitle:ZSIPLoc(@"تغييرات غير محفوظة", @"Unsaved Changes")
+                         message:ZSIPLoc(@"حفظ التغييرات قبل الخروج؟", @"Save changes before leaving?")
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"حفظ وخروج", @"Save & Leave")
+                                           style:UIAlertActionStyleDefault
+                                         handler:^(UIAlertAction *x) {
+        if ([self saveFile]) [self.navigationController popViewControllerAnimated:YES];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"خروج بدون حفظ", @"Leave Without Saving")
+                                           style:UIAlertActionStyleDestructive
+                                         handler:^(UIAlertAction *x) {
+        [self.navigationController popViewControllerAnimated:YES];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
+                                           style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (BOOL)saveFile {
+    if (self.readOnlyChunk) {
+        ZSIPFBAlert(self, ZSIPLoc(@"للقراءة فقط", @"Read-Only"),
+                    ZSIPLoc(@"هذا الجزء المعروض من ملف كبير لا يُحفظ حتى لا يُقتطع الملف.",
+                            @"This displayed part of a large file is not saved, so the file is not truncated."));
+        return NO;
+    }
+    NSData *data = nil;
+    if (self.plistMode) {
+        NSData *xml = [self.textView.text dataUsingEncoding:NSUTF8StringEncoding];
+        NSError *error = nil;
+        id plist = [NSPropertyListSerialization propertyListWithData:xml
+                                                             options:NSPropertyListImmutable
+                                                              format:nil error:&error];
+        if (!plist) {
+            ZSIPFBAlert(self, ZSIPLoc(@"صيغة Plist غير صحيحة", @"Invalid Plist"),
+                        error.localizedDescription ?: ZSIPLoc(@"تحقق من النص ثم حاول مجدداً", @"Check the text and try again"));
+            return NO;
+        }
+        data = [NSPropertyListSerialization
+            dataWithPropertyList:plist
+                          format:self.plistBinary ? NSPropertyListBinaryFormat_v1_0
+                                                  : NSPropertyListXMLFormat_v1_0
+                         options:0 error:&error];
+        if (!data) {
+            ZSIPFBAlert(self, ZSIPLoc(@"تعذر الحفظ", @"Save Failed"),
+                        error.localizedDescription ?: @"");
+            return NO;
+        }
+    } else {
+        data = [self.textView.text dataUsingEncoding:NSUTF8StringEncoding];
+    }
+    NSError *error = nil;
+    if (!ZSIPFBWritePreserving(self.path, data, &error)) {
+        ZSIPFBAlert(self, ZSIPLoc(@"تعذر الحفظ", @"Save Failed"),
+                    error.localizedDescription ?: ZSIPLoc(@"خطأ غير معروف", @"Unknown error"));
+        return NO;
+    }
+    self.dirty = NO;
+    self.title = self.path.lastPathComponent;
+    self.navigationItem.leftBarButtonItem = nil;
+    if (self.state.onChanged) self.state.onChanged();
+    ZSIPFBAlert(self, ZSIPLoc(@"تم الحفظ", @"Saved"),
+                ZSIPLoc(@"حُفظ الملف داخل IPA وسيظهر في التصدير.", @"The file was saved inside the IPA and will be included in the export."));
+    return YES;
+}
+
+- (void)findReplace {
+    UIAlertController *a = [UIAlertController
+        alertControllerWithTitle:ZSIPLoc(@"بحث واستبدال", @"Find & Replace")
+                         message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
+        f.placeholder = ZSIPLoc(@"ابحث عن", @"Find");
+        f.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
+        f.placeholder = ZSIPLoc(@"استبدل بـ", @"Replace with");
+        f.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    __weak typeof(self) weakSelf = self;
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"التالي", @"Next")
+                                           style:UIAlertActionStyleDefault
+                                         handler:^(UIAlertAction *x) {
+        NSString *needle = a.textFields[0].text;
+        if (!needle.length) return;
+        NSString *hay = weakSelf.textView.text;
+        NSUInteger start = NSMaxRange(weakSelf.textView.selectedRange);
+        NSRange r = [hay rangeOfString:needle options:NSCaseInsensitiveSearch
+                                 range:NSMakeRange(start, hay.length - start)];
+        if (r.location == NSNotFound)
+            r = [hay rangeOfString:needle options:NSCaseInsensitiveSearch];
+        if (r.location == NSNotFound) {
+            ZSIPFBAlert(weakSelf, ZSIPLoc(@"لا نتائج", @"No Results"), needle);
+        } else {
+            weakSelf.textView.selectedRange = r;
+            [weakSelf.textView scrollRangeToVisible:r];
+            [weakSelf.textView becomeFirstResponder];
+        }
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"استبدال الكل", @"Replace All")
+                                           style:UIAlertActionStyleDefault
+                                         handler:^(UIAlertAction *x) {
+        NSString *needle = a.textFields[0].text;
+        NSString *repl = a.textFields[1].text ?: @"";
+        if (!needle.length || weakSelf.readOnlyChunk) return;
+        NSUInteger count = [weakSelf.textView.text
+            componentsSeparatedByString:needle].count - 1;
+        if (!count) {
+            ZSIPFBAlert(weakSelf, ZSIPLoc(@"لا نتائج", @"No Results"), needle);
+            return;
+        }
+        weakSelf.textView.text = [weakSelf.textView.text
+            stringByReplacingOccurrencesOfString:needle withString:repl];
+        [weakSelf textViewDidChange:weakSelf.textView];
+        ZSIPFBAlert(weakSelf, ZSIPLoc(@"تم الاستبدال", @"Replaced"),
+            [NSString stringWithFormat:ZSIPLoc(@"استُبدل %lu موضعاً. اضغط حفظ لتثبيته.",
+                                               @"Replaced %lu places. Tap Save to keep it."),
+             (unsigned long)count]);
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
+                                           style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)showMenu:(UIBarButtonItem *)sender {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:self.path.lastPathComponent
+                                                                     message:ZSIPFBRel(self.state, self.path)
+                                                              preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"تصدير / مشاركة", @"Export / Share")
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *x) {
+        UIActivityViewController *share = [[UIActivityViewController alloc]
+            initWithActivityItems:@[[NSURL fileURLWithPath:weakSelf.path]]
+            applicationActivities:nil];
+        share.popoverPresentationController.barButtonItem = sender;
+        [weakSelf presentViewController:share animated:YES completion:nil];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"فتح Hex", @"Open Hex")
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *x) {
+        ZSIPHexVC *vc = [ZSIPHexVC new];
+        vc.path = weakSelf.path;
+        vc.state = weakSelf.state;
+        [weakSelf.navigationController pushViewController:vc animated:YES];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"نسخ المسار", @"Copy Path")
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *x) {
+        UIPasteboard.generalPasteboard.string = ZSIPFBRel(weakSelf.state, weakSelf.path);
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
+                                               style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.barButtonItem = sender;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+@end
+
+#pragma mark Hex viewer / editor
+
+@interface ZSIPHexVC : UIViewController
+@property (nonatomic, copy) NSString *path;
+@property (nonatomic, strong) ZSIPFBState *state;
+@property (nonatomic, strong) UITextView *textView;
+@property (nonatomic, assign) unsigned long long fileSize;
+@property (nonatomic, assign) unsigned long long offset;
+@property (nonatomic, assign) BOOL editMode;
+@end
+
+@implementation ZSIPHexVC
+static const unsigned long long ZSIPHexChunk = 256ULL * 1024;
+static const unsigned long long ZSIPHexEditCap = 2ULL * 1024 * 1024;
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = self.path.lastPathComponent;
+    self.view.backgroundColor = ZSTheme.backgroundColor;
+    [ZSTheme applyToViewController:self];
+    self.fileSize = [[NSFileManager.defaultManager attributesOfItemAtPath:self.path
+                                                                     error:nil][NSFileSize]
+                     unsignedLongLongValue];
+    self.textView = [[UITextView alloc] initWithFrame:self.view.bounds];
+    self.textView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.textView.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+    self.textView.backgroundColor = ZSTheme.backgroundColor;
+    self.textView.textColor = UIColor.labelColor;
+    self.textView.editable = NO;
+    self.textView.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.textView.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    [self.view addSubview:self.textView];
+    [self rebuildBar];
+    [self showChunk];
+}
+
+- (void)rebuildBar {
+    NSMutableArray *items = [NSMutableArray array];
+    if (self.fileSize <= ZSIPHexEditCap) {
+        [items addObject:[[UIBarButtonItem alloc]
+            initWithTitle:self.editMode ? ZSIPLoc(@"حفظ", @"Save") : ZSIPLoc(@"تعديل Hex", @"Edit Hex")
+                    style:UIBarButtonItemStyleDone target:self action:@selector(toggleEdit)]];
+    }
+    if (self.fileSize > ZSIPHexChunk && !self.editMode) {
+        UIBarButtonItem *prev = [[UIBarButtonItem alloc]
+            initWithImage:[UIImage systemImageNamed:@"chevron.backward"]
+                    style:UIBarButtonItemStylePlain target:self action:@selector(prevChunk)];
+        prev.enabled = self.offset > 0;
+        UIBarButtonItem *next = [[UIBarButtonItem alloc]
+            initWithImage:[UIImage systemImageNamed:@"chevron.forward"]
+                    style:UIBarButtonItemStylePlain target:self action:@selector(nextChunk)];
+        next.enabled = self.offset + ZSIPHexChunk < self.fileSize;
+        UIBarButtonItem *jump = [[UIBarButtonItem alloc]
+            initWithTitle:ZSIPLoc(@"موضع", @"Offset") style:UIBarButtonItemStylePlain
+                   target:self action:@selector(jumpOffset)];
+        [items addObjectsFromArray:@[next, jump, prev]];
+    }
+    self.navigationItem.rightBarButtonItems = items;
+}
+
+- (NSData *)readAt:(unsigned long long)off length:(NSUInteger)len {
+    NSFileHandle *h = [NSFileHandle fileHandleForReadingAtPath:self.path];
+    if (!h) return nil;
+    @try {
+        [h seekToFileOffset:off];
+        NSData *d = [h readDataOfLength:len];
+        [h closeFile];
+        return d;
+    } @catch (NSException *e) { [h closeFile]; return nil; }
+}
+
+- (void)showChunk {
+    self.editMode = NO;
+    self.textView.editable = NO;
+    NSData *data = [self readAt:self.offset length:(NSUInteger)ZSIPHexChunk];
+    const uint8_t *b = data.bytes;
+    NSMutableString *out = [NSMutableString stringWithFormat:
+        @"%@ · %@\n%@: %llu / %llu\n\n",
+        self.path.lastPathComponent, ZSIPFBSize(self.fileSize),
+        ZSIPLoc(@"الموضع", @"Offset"), self.offset, self.fileSize];
+    for (NSUInteger i = 0; i < data.length; i += 16) {
+        [out appendFormat:@"%08llX  ", self.offset + i];
+        for (NSUInteger j = 0; j < 16; j++) {
+            if (i + j < data.length) [out appendFormat:@"%02X ", b[i + j]];
+            else [out appendString:@"   "];
+            if (j == 7) [out appendString:@" "];
+        }
+        [out appendString:@" |"];
+        for (NSUInteger j = 0; j < 16 && i + j < data.length; j++) {
+            uint8_t c = b[i + j];
+            [out appendFormat:@"%c", (c >= 32 && c < 127) ? c : '.'];
+        }
+        [out appendString:@"|\n"];
+    }
+    if (self.fileSize > ZSIPHexEditCap)
+        [out appendFormat:@"\n%@",
+            ZSIPLoc(@"ملف كبير: العرض على أجزاء للقراءة، والتعديل بصيغة Hex متاح للملفات حتى 2 MB. صدّر الملف لتعديله كاملاً خارجياً.",
+                    @"Large file: paged read-only view; Hex editing is available for files up to 2 MB. Export the file to edit it fully elsewhere.")];
+    self.textView.text = out;
+    self.textView.contentOffset = CGPointZero;
+    [self rebuildBar];
+}
+
+- (void)prevChunk {
+    self.offset = self.offset > ZSIPHexChunk ? self.offset - ZSIPHexChunk : 0;
+    [self showChunk];
+}
+- (void)nextChunk {
+    if (self.offset + ZSIPHexChunk < self.fileSize) self.offset += ZSIPHexChunk;
+    [self showChunk];
+}
+- (void)jumpOffset {
+    UIAlertController *a = [UIAlertController
+        alertControllerWithTitle:ZSIPLoc(@"الانتقال إلى موضع", @"Go to Offset")
+                         message:ZSIPLoc(@"رقم عشري أو Hex يبدأ بـ 0x", @"Decimal, or hex starting with 0x")
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
+        f.keyboardType = UIKeyboardTypeASCIICapable;
+        f.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    __weak typeof(self) weakSelf = self;
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"انتقال", @"Go")
+                                           style:UIAlertActionStyleDefault
+                                         handler:^(UIAlertAction *x) {
+        NSString *s = ZSIPTrim(a.textFields.firstObject.text);
+        unsigned long long v = 0;
+        NSScanner *sc = [NSScanner scannerWithString:s];
+        if ([s.lowercaseString hasPrefix:@"0x"]) [sc scanHexLongLong:&v];
+        else [sc scanUnsignedLongLong:&v];
+        weakSelf.offset = MIN(v, weakSelf.fileSize ? weakSelf.fileSize - 1 : 0);
+        [weakSelf showChunk];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
+                                           style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)toggleEdit {
+    if (!self.editMode) {
+        NSData *data = [NSData dataWithContentsOfFile:self.path];
+        const uint8_t *b = data.bytes;
+        NSMutableString *hex = [NSMutableString stringWithCapacity:data.length * 3];
+        for (NSUInteger i = 0; i < data.length; i++) {
+            [hex appendFormat:@"%02X", b[i]];
+            if ((i + 1) % 16 == 0) [hex appendString:@"\n"];
+            else if ((i + 1) % 2 == 0) [hex appendString:@" "];
+        }
+        self.editMode = YES;
+        self.textView.editable = YES;
+        self.textView.text = hex;
+        ZSIPFBAlert(self, ZSIPLoc(@"تعديل Hex", @"Edit Hex"),
+            ZSIPLoc(@"عدّل القيم الست عشرية ثم اضغط حفظ. يجب أن يبقى عدد البايتات زوجاً من الخانات، وتغيير الحجم مسموح.",
+                    @"Edit the hex values, then tap Save. The digit count must stay even; changing the size is allowed."));
+        [self rebuildBar];
+        return;
+    }
+    // Parse hex back, ignoring whitespace.
+    NSString *s = self.textView.text;
+    NSMutableData *data = [NSMutableData dataWithCapacity:s.length / 2];
+    int hi = -1;
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        int v = -1;
+        if (c >= '0' && c <= '9') v = c - '0';
+        else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
+        else if (c == ' ' || c == '\n' || c == '\t' || c == '\r') continue;
+        else {
+            ZSIPFBAlert(self, ZSIPLoc(@"قيمة غير صحيحة", @"Invalid Value"),
+                        ZSIPLoc(@"توجد خانة ليست Hex. صححها ثم احفظ.",
+                                @"A character is not hex. Fix it, then save."));
+            return;
+        }
+        if (hi < 0) hi = v;
+        else {
+            uint8_t byte = (uint8_t)((hi << 4) | v);
+            [data appendBytes:&byte length:1];
+            hi = -1;
+        }
+    }
+    if (hi >= 0) {
+        ZSIPFBAlert(self, ZSIPLoc(@"عدد خانات فردي", @"Odd Digit Count"),
+                    ZSIPLoc(@"كل بايت يحتاج خانتين Hex.", @"Each byte needs two hex digits."));
+        return;
+    }
+    NSError *error = nil;
+    if (!ZSIPFBWritePreserving(self.path, data, &error)) {
+        ZSIPFBAlert(self, ZSIPLoc(@"تعذر الحفظ", @"Save Failed"),
+                    error.localizedDescription ?: @"");
+        return;
+    }
+    self.fileSize = data.length;
+    self.offset = 0;
+    if (self.state.onChanged) self.state.onChanged();
+    [self showChunk];
+    ZSIPFBAlert(self, ZSIPLoc(@"تم الحفظ", @"Saved"),
+                ZSIPLoc(@"حُفظ الملف داخل IPA وسيظهر في التصدير.",
+                        @"The file was saved inside the IPA and will be included in the export."));
+}
+@end
+
+#pragma mark Universal preview (image / media / PDF / font / sqlite / archive / info)
+
+@interface ZSIPPreviewVC : UIViewController <UIDocumentPickerDelegate>
+@property (nonatomic, copy) NSString *path;
+@property (nonatomic, strong) ZSIPFBState *state;
+@property (nonatomic, strong) AVPlayer *player;
+@property (nonatomic, strong) AVPlayerLayer *playerLayer;
+@property (nonatomic, assign) BOOL replacing;
+@end
+
+@implementation ZSIPPreviewVC
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = self.path.lastPathComponent;
+    self.view.backgroundColor = ZSTheme.backgroundColor;
+    [ZSTheme applyToViewController:self];
+    UIBarButtonItem *share = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"square.and.arrow.up"]
+                style:UIBarButtonItemStylePlain target:self action:@selector(shareFile:)];
+    UIBarButtonItem *replace = [[UIBarButtonItem alloc]
+        initWithTitle:ZSIPLoc(@"استبدال", @"Replace") style:UIBarButtonItemStylePlain
+               target:self action:@selector(replaceFile)];
+    UIBarButtonItem *hex = [[UIBarButtonItem alloc]
+        initWithTitle:@"Hex" style:UIBarButtonItemStylePlain
+               target:self action:@selector(openHex)];
+    self.navigationItem.rightBarButtonItems = @[share, replace, hex];
+    [self buildContent];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.playerLayer.frame = self.view.bounds;
+}
+
+- (void)shareFile:(UIBarButtonItem *)sender {
+    UIActivityViewController *share = [[UIActivityViewController alloc]
+        initWithActivityItems:@[[NSURL fileURLWithPath:self.path]] applicationActivities:nil];
+    share.popoverPresentationController.barButtonItem = sender;
+    [self presentViewController:share animated:YES completion:nil];
+}
+- (void)openHex {
+    ZSIPHexVC *vc = [ZSIPHexVC new];
+    vc.path = self.path;
+    vc.state = self.state;
+    [self.navigationController pushViewController:vc animated:YES];
+}
+- (void)replaceFile {
+    self.replacing = YES;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+    picker.delegate = self;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url || !self.replacing) return;
+    self.replacing = NO;
+    NSError *error = nil;
+    NSData *data = [NSData dataWithContentsOfURL:url];
+    if (!data || !ZSIPFBWritePreserving(self.path, data, &error)) {
+        ZSIPFBAlert(self, ZSIPLoc(@"تعذر الاستبدال", @"Replace Failed"),
+                    error.localizedDescription ?: ZSIPLoc(@"خطأ غير معروف", @"Unknown error"));
+        return;
+    }
+    if (self.state.onChanged) self.state.onChanged();
+    for (UIView *v in [self.view.subviews copy]) [v removeFromSuperview];
+    self.player = nil;
+    self.playerLayer = nil;
+    [self buildContent];
+    ZSIPFBAlert(self, ZSIPLoc(@"تم الاستبدال", @"Replaced"),
+                ZSIPLoc(@"استُبدل محتوى الملف داخل IPA وسيظهر في التصدير.",
+                        @"The file contents were replaced inside the IPA and will be included in the export."));
+}
+
+- (UITextView *)textPane:(NSString *)text {
+    UITextView *tv = [[UITextView alloc] initWithFrame:self.view.bounds];
+    tv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    tv.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
+    tv.backgroundColor = ZSTheme.backgroundColor;
+    tv.textColor = UIColor.labelColor;
+    tv.editable = NO;
+    tv.text = text;
+    [self.view addSubview:tv];
+    return tv;
+}
+
+- (NSString *)infoText {
+    NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:self.path error:nil];
+    NSDateFormatter *fmt = [NSDateFormatter new];
+    fmt.dateStyle = NSDateFormatterMediumStyle;
+    fmt.timeStyle = NSDateFormatterShortStyle;
+    return [NSString stringWithFormat:@"%@\n%@: %@\n%@: %@\n%@: %@\n%@: %@\n",
+        ZSIPFBRel(self.state, self.path),
+        ZSIPLoc(@"الحجم", @"Size"), ZSIPFBSize([attrs[NSFileSize] unsignedLongLongValue]),
+        ZSIPLoc(@"النوع", @"Type"), self.path.pathExtension.length ? self.path.pathExtension : @"—",
+        ZSIPLoc(@"آخر تعديل", @"Modified"),
+            attrs.fileModificationDate ? [fmt stringFromDate:attrs.fileModificationDate] : @"—",
+        ZSIPLoc(@"الصلاحيات", @"Permissions"),
+            [NSString stringWithFormat:@"%o", [attrs[NSFilePosixPermissions] unsignedIntValue]]];
+}
+
+- (void)buildContent {
+    NSString *path = self.path;
+    // Image
+    if (ZSIPFBIsImagePath(path)) {
+        UIImage *image = [UIImage imageWithContentsOfFile:path];
+        if (image) {
+            UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds];
+            scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            scroll.minimumZoomScale = 0.2;
+            scroll.maximumZoomScale = 8;
+            UIImageView *iv = [[UIImageView alloc] initWithImage:image];
+            iv.contentMode = UIViewContentModeScaleAspectFit;
+            iv.frame = scroll.bounds;
+            iv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [scroll addSubview:iv];
+            [self.view addSubview:scroll];
+            UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 28)];
+            label.textAlignment = NSTextAlignmentCenter;
+            label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+            label.text = [NSString stringWithFormat:@"%.0f×%.0f · %@",
+                          image.size.width * image.scale, image.size.height * image.scale,
+                          ZSIPFBSize([[NSFileManager.defaultManager attributesOfItemAtPath:path
+                                                                                     error:nil][NSFileSize]
+                                      unsignedLongLongValue])];
+            label.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+            [self.view addSubview:label];
+            return;
+        }
+    }
+    // Audio / video
+    if (ZSIPFBIsAudioPath(path) || ZSIPFBIsVideoPath(path)) {
+        self.player = [AVPlayer playerWithURL:[NSURL fileURLWithPath:path]];
+        self.playerLayer = [AVPlayerLayer playerLayerWithPlayer:self.player];
+        self.playerLayer.frame = self.view.bounds;
+        self.playerLayer.videoGravity = AVLayerVideoGravityResizeAspect;
+        [self.view.layer addSublayer:self.playerLayer];
+        UIButton *play = [UIButton buttonWithType:UIButtonTypeSystem];
+        [play setTitle:ZSIPLoc(@"تشغيل / إيقاف", @"Play / Pause") forState:UIControlStateNormal];
+        play.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+        play.frame = CGRectMake(40, self.view.bounds.size.height - 120,
+                                self.view.bounds.size.width - 80, 52);
+        play.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+        [play addTarget:self action:@selector(togglePlay) forControlEvents:UIControlEventTouchUpInside];
+        [self.view addSubview:play];
+        [self.player play];
+        return;
+    }
+    // PDF / documents via WebKit
+    if (ZSIPFBExtIn(path, @[@"pdf", @"doc", @"docx", @"xls", @"xlsx", @"ppt", @"pptx",
+                            @"rtf", @"pages", @"numbers", @"key"])) {
+        WKWebView *web = [[WKWebView alloc] initWithFrame:self.view.bounds];
+        web.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [web loadFileURL:[NSURL fileURLWithPath:path]
+            allowingReadAccessToURL:[NSURL fileURLWithPath:path.stringByDeletingLastPathComponent]];
+        [self.view addSubview:web];
+        return;
+    }
+    // Font preview
+    if (ZSIPFBIsFontPath(path)) {
+        NSString *preview = [self fontPreviewText];
+        if (preview) { [self textPane:preview]; return; }
+    }
+    // SQLite tables
+    if (ZSIPFBIsSQLitePath(path)) {
+        NSString *tables = [self sqlitePreviewText];
+        if (tables) { [self textPane:tables]; return; }
+    }
+    // Archive listing
+    if (ZSIPFBIsArchivePath(path)) {
+        NSString *listing = [self archiveListingText];
+        if (listing) { [self textPane:listing]; return; }
+    }
+    // Final fallback: info + readable strings. Hex is one tap away.
+    [self textPane:[NSString stringWithFormat:@"%@\n%@\n\n%@",
+        [self infoText],
+        ZSIPLoc(@"هذا الملف ثنائي أو بصيغة لا يعرضها النظام مباشرة. اضغط Hex لعرضه وتعديله بايت بايت، أو استبدال لوضع ملف آخر مكانه.",
+                @"This file is binary or in a format the system does not display directly. Tap Hex to view and edit it byte by byte, or Replace to put another file in its place."),
+        ZSIPFBStringsPreview(path, 512 * 1024)]];
+}
+
+- (void)togglePlay {
+    if (self.player.rate > 0) [self.player pause];
+    else [self.player play];
+}
+
+- (NSString *)fontPreviewText {
+    NSURL *url = [NSURL fileURLWithPath:self.path];
+    NSArray *descriptors = (__bridge_transfer NSArray *)
+        CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url);
+    if (!descriptors.count) return nil;
+    NSMutableString *out = [NSMutableString stringWithFormat:@"%@\n\n", [self infoText]];
+    for (id d in descriptors) {
+        CTFontDescriptorRef desc = (__bridge CTFontDescriptorRef)d;
+        NSString *name = (__bridge_transfer NSString *)
+            CTFontDescriptorCopyAttribute(desc, kCTFontNameAttribute);
+        NSString *family = (__bridge_transfer NSString *)
+            CTFontDescriptorCopyAttribute(desc, kCTFontFamilyNameAttribute);
+        [out appendFormat:@"%@\n%@: %@\n\n%@\nABCDEFGHIJKLMNOPQRSTUVWXYZ\nabcdefghijklmnopqrstuvwxyz\n0123456789\n\n",
+            name ?: @"—", ZSIPLoc(@"العائلة", @"Family"), family ?: @"—",
+            ZSIPLoc(@"معاينة", @"Preview")];
+    }
+    return out;
+}
+
+- (NSString *)archiveListingText {
+    struct archive *reader = archive_read_new();
+    archive_read_support_filter_all(reader);
+    archive_read_support_format_all(reader);
+    if (archive_read_open_filename(reader, self.path.fileSystemRepresentation, 65536) != ARCHIVE_OK) {
+        archive_read_free(reader);
+        return nil;
+    }
+    NSMutableString *out = [NSMutableString stringWithFormat:@"%@\n%@\n\n",
+        [self infoText], ZSIPLoc(@"محتويات الأرشيف", @"Archive contents")];
+    struct archive_entry *entry = NULL;
+    NSUInteger count = 0;
+    while (archive_read_next_header(reader, &entry) == ARCHIVE_OK) {
+        const char *raw = archive_entry_pathname_utf8(entry);
+        if (!raw) raw = archive_entry_pathname(entry);
+        NSString *name = raw ? [NSString stringWithUTF8String:raw] : @"?";
+        la_int64_t size = archive_entry_size(entry);
+        [out appendFormat:@"%@%@\n", name,
+            archive_entry_filetype(entry) == AE_IFDIR ? @"" :
+                [NSString stringWithFormat:@"  (%@)", ZSIPFBSize(size > 0 ? (unsigned long long)size : 0)]];
+        archive_read_data_skip(reader);
+        if (++count >= 2000) {
+            [out appendFormat:@"\n%@",
+                ZSIPLoc(@"… وعناصر أخرى (يُعرض أول 2000 عنصر)", @"… and more items (first 2000 shown)")];
+            break;
+        }
+    }
+    archive_read_close(reader);
+    archive_read_free(reader);
+    if (!count) return nil;
+    [out appendFormat:@"\n\n%@",
+        ZSIPLoc(@"لفك الضغط داخل IPA: ارجع للقائمة واضغط مطولاً على الملف ثم «فك الضغط هنا».",
+                @"To extract inside the IPA: go back, long-press the file, then choose Extract Here.")];
+    return out;
+}
+
+- (NSString *)sqlitePreviewText {
+    // libsqlite3 is present on iOS but not linked into this app; load it
+    // dynamically so a missing symbol degrades to the hex/info fallback.
+    void *lib = dlopen("/usr/lib/libsqlite3.dylib", RTLD_NOW);
+    if (!lib) return nil;
+    typedef int (*OpenFn)(const char *, void **);
+    typedef int (*PrepareFn)(void *, const char *, int, void **, const char **);
+    typedef int (*StepFn)(void *);
+    typedef const unsigned char *(*TextFn)(void *, int);
+    typedef int (*ColsFn)(void *);
+    typedef int (*FinalizeFn)(void *);
+    typedef int (*CloseFn)(void *);
+    OpenFn openFn = (OpenFn)dlsym(lib, "sqlite3_open_v2");
+    PrepareFn prepFn = (PrepareFn)dlsym(lib, "sqlite3_prepare_v2");
+    StepFn stepFn = (StepFn)dlsym(lib, "sqlite3_step");
+    TextFn textFn = (TextFn)dlsym(lib, "sqlite3_column_text");
+    ColsFn colsFn = (ColsFn)dlsym(lib, "sqlite3_column_count");
+    FinalizeFn finFn = (FinalizeFn)dlsym(lib, "sqlite3_finalize");
+    CloseFn closeFn = (CloseFn)dlsym(lib, "sqlite3_close");
+    if (!openFn || !prepFn || !stepFn || !textFn || !colsFn || !finFn || !closeFn) return nil;
+    void *db = NULL;
+    // SQLITE_OPEN_READONLY = 1
+    typedef int (*OpenV2Fn)(const char *, void **, int, const char *);
+    OpenV2Fn openV2 = (OpenV2Fn)openFn;
+    if (openV2(self.path.fileSystemRepresentation, &db, 1, NULL) != 0 || !db) return nil;
+    NSMutableString *out = [NSMutableString stringWithFormat:@"%@\n%@\n\n",
+        [self infoText], ZSIPLoc(@"جداول قاعدة البيانات", @"Database tables")];
+    NSMutableArray<NSString *> *tables = [NSMutableArray array];
+    void *stmt = NULL;
+    const char *sql = "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name";
+    if (prepFn(db, sql, -1, &stmt, NULL) == 0) {
+        while (stepFn(stmt) == 100) { // SQLITE_ROW
+            const unsigned char *t = textFn(stmt, 0);
+            if (t) [tables addObject:[NSString stringWithUTF8String:(const char *)t]];
+        }
+        finFn(stmt);
+    }
+    for (NSString *table in tables) [out appendFormat:@"• %@\n", table];
+    // First rows of the first few tables.
+    NSUInteger shown = 0;
+    for (NSString *table in tables) {
+        if (shown++ >= 5) break;
+        NSString *q = [NSString stringWithFormat:@"SELECT * FROM \"%@\" LIMIT 20",
+                       [table stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""]];
+        void *s2 = NULL;
+        if (prepFn(db, q.UTF8String, -1, &s2, NULL) != 0) continue;
+        [out appendFormat:@"\n== %@ ==\n", table];
+        int cols = colsFn(s2);
+        NSUInteger rows = 0;
+        while (stepFn(s2) == 100 && rows++ < 20) {
+            NSMutableArray *vals = [NSMutableArray array];
+            for (int c = 0; c < cols; c++) {
+                const unsigned char *t = textFn(s2, c);
+                [vals addObject:t ? [NSString stringWithUTF8String:(const char *)t] : @"NULL"];
+            }
+            [out appendFormat:@"%@\n", [vals componentsJoinedByString:@" | "]];
+        }
+        finFn(s2);
+    }
+    closeFn(db);
+    [out appendFormat:@"\n%@",
+        ZSIPLoc(@"عرض للقراءة فقط: أول 20 صفاً من أول 5 جداول. للتعديل صدّر الملف أو استخدم Hex.",
+                @"Read-only view: first 20 rows of the first 5 tables. Export the file or use Hex to edit.")];
+    return out;
+}
+@end
+
+#pragma mark File browser
+
+@interface ZSIPFileBrowserVC : UITableViewController
+    <UIDocumentPickerDelegate, UISearchResultsUpdating, UISearchBarDelegate>
+- (instancetype)initWithState:(ZSIPFBState *)state path:(NSString *)path;
+@property (nonatomic, strong) ZSIPFBState *state;
+@property (nonatomic, copy) NSString *currentPath;
+@property (nonatomic, strong) NSArray<NSDictionary *> *items;
+@property (nonatomic, strong) NSArray<NSDictionary *> *searchResults;
+@property (nonatomic, assign) BOOL searching;
+@property (nonatomic, strong) UISearchController *search;
+@property (nonatomic, assign) BOOL selectionMode;
+@property (nonatomic, strong) NSMutableSet<NSString *> *selected;
+@property (nonatomic, assign) NSUInteger searchGeneration;
+@property (nonatomic, copy) NSString *pendingReplacePath;
+@property (nonatomic, assign) BOOL importing;
+@end
+
+@implementation ZSIPFileBrowserVC
+
+- (instancetype)initWithState:(ZSIPFBState *)state path:(NSString *)path {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) {
+        _state = state;
+        _currentPath = [path copy];
+        _selected = [NSMutableSet set];
+        _items = @[];
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = ZSTheme.backgroundColor;
+    [ZSTheme applyToViewController:self];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 52;
+    NSString *rel = ZSIPFBRel(self.state, self.currentPath);
+    self.title = rel.length ? self.currentPath.lastPathComponent
+                            : ZSIPLoc(@"ملفات IPA", @"IPA Files");
+    self.search = [[UISearchController alloc] initWithSearchResultsController:nil];
+    self.search.searchResultsUpdater = self;
+    self.search.obscuresBackgroundDuringPresentation = NO;
+    self.search.searchBar.placeholder = ZSIPLoc(@"بحث بالاسم أو داخل الملفات", @"Search by name or inside files");
+    self.search.searchBar.scopeButtonTitles = @[
+        ZSIPLoc(@"المجلد", @"Folder"),
+        ZSIPLoc(@"الكل", @"All"),
+        ZSIPLoc(@"نص هنا", @"Text Here"),
+        ZSIPLoc(@"نص الكل", @"Text All"),
+    ];
+    self.search.searchBar.showsScopeBar = YES;
+    self.search.searchBar.delegate = self;
+    self.navigationItem.searchController = self.search;
+    self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    self.definesPresentationContext = YES;
+    [self rebuildBar];
+    [self reload];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (!self.searching) [self reload];
+}
+
+- (void)rebuildBar {
+    UIBarButtonItem *add = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"plus.circle"]
+                style:UIBarButtonItemStylePlain target:self action:@selector(showAddMenu:)];
+    UIBarButtonItem *more = [[UIBarButtonItem alloc]
+        initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"]
+                style:UIBarButtonItemStylePlain target:self action:@selector(showMoreMenu:)];
+    self.navigationItem.rightBarButtonItems = @[add, more];
+    if (self.selectionMode) {
+        UIBarButtonItem *exportItem = [[UIBarButtonItem alloc]
+            initWithTitle:[NSString stringWithFormat:ZSIPLoc(@"تصدير (%lu)", @"Export (%lu)"),
+                           (unsigned long)self.selected.count]
+                    style:UIBarButtonItemStylePlain target:self action:@selector(exportSelected:)];
+        exportItem.enabled = self.selected.count > 0;
+        UIBarButtonItem *space = [[UIBarButtonItem alloc]
+            initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
+        UIBarButtonItem *del = [[UIBarButtonItem alloc]
+            initWithTitle:[NSString stringWithFormat:ZSIPLoc(@"حذف (%lu)", @"Delete (%lu)"),
+                           (unsigned long)self.selected.count]
+                    style:UIBarButtonItemStylePlain target:self action:@selector(deleteSelected)];
+        del.enabled = self.selected.count > 0;
+        del.tintColor = UIColor.systemRedColor;
+        UIBarButtonItem *done = [[UIBarButtonItem alloc]
+            initWithTitle:ZSIPLoc(@"تم", @"Done") style:UIBarButtonItemStyleDone
+                   target:self action:@selector(toggleSelectionMode)];
+        self.toolbarItems = @[exportItem, space, del, space, done];
+        [self.navigationController setToolbarHidden:NO animated:YES];
+    } else {
+        self.toolbarItems = @[];
+        [self.navigationController setToolbarHidden:YES animated:YES];
+    }
+}
+
+- (NSDictionary *)itemForPath:(NSString *)path {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    struct stat st;
+    BOOL isLink = lstat(path.fileSystemRepresentation, &st) == 0 && S_ISLNK(st.st_mode);
+    BOOL isDir = NO;
+    [fm fileExistsAtPath:path isDirectory:&isDir];
+    NSDictionary *attrs = [fm attributesOfItemAtPath:path error:nil];
+    return @{@"name": path.lastPathComponent ?: @"",
+             @"path": path,
+             @"dir": @(isDir && !isLink),
+             @"link": @(isLink),
+             @"size": attrs[NSFileSize] ?: @0,
+             @"date": attrs.fileModificationDate ?: [NSDate distantPast],
+             @"rel": ZSIPFBRel(self.state, path)};
+}
+
+- (void)reload {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSString *name in [fm contentsOfDirectoryAtPath:self.currentPath error:nil])
+        [items addObject:[self itemForPath:[self.currentPath stringByAppendingPathComponent:name]]];
+    NSInteger mode = self.state.sortMode;
+    [items sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        BOOL da = [a[@"dir"] boolValue], db = [b[@"dir"] boolValue];
+        if (da != db) return da ? NSOrderedAscending : NSOrderedDescending;
+        switch (mode) {
+            case 1: return [b[@"size"] compare:a[@"size"]];
+            case 2: return [b[@"date"] compare:a[@"date"]];
+            case 3: {
+                NSComparisonResult c = [[(NSString *)a[@"name"] pathExtension].lowercaseString
+                    compare:[(NSString *)b[@"name"] pathExtension].lowercaseString];
+                return c != NSOrderedSame ? c
+                    : [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
+            }
+            default:
+                return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]];
+        }
+    }];
+    self.items = items;
+    [self.tableView reloadData];
+}
+
+- (NSArray<NSDictionary *> *)visibleItems {
+    return self.searching ? (self.searchResults ?: @[]) : self.items;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return [self visibleItems].count;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    NSString *rel = ZSIPFBRel(self.state, self.currentPath);
+    NSString *where = rel.length ? rel : ZSIPLoc(@"جذر IPA", @"IPA root");
+    if (self.searching)
+        return [NSString stringWithFormat:ZSIPLoc(@"نتائج البحث: %lu", @"Search results: %lu"),
+                (unsigned long)[self visibleItems].count];
+    return [NSString stringWithFormat:@"%@ · %lu %@",
+            where, (unsigned long)self.items.count,
+            ZSIPLoc(@"عنصر", @"items")];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView
+         cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *item = [self visibleItems][indexPath.row];
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle
+                                                   reuseIdentifier:nil];
+    cell.textLabel.text = item[@"name"];
+    cell.textLabel.numberOfLines = 1;
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    cell.detailTextLabel.numberOfLines = 2;
+    BOOL isDir = [item[@"dir"] boolValue];
+    NSString *icon = [item[@"link"] boolValue] ? @"link" : ZSIPFBIcon(item[@"path"], isDir);
+    cell.imageView.image = [UIImage systemImageNamed:icon];
+    [ZSTheme styleIconView:cell.imageView color:[ZSTheme colorForKey:icon]];
+    if (self.searching && [item[@"snippet"] length]) {
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@\n%@",
+                                     item[@"rel"], item[@"snippet"]];
+    } else if (self.searching) {
+        cell.detailTextLabel.text = item[@"rel"];
+    } else if (isDir) {
+        NSUInteger count = [NSFileManager.defaultManager
+            contentsOfDirectoryAtPath:item[@"path"] error:nil].count;
+        cell.detailTextLabel.text = [NSString stringWithFormat:ZSIPLoc(@"مجلد · %lu عنصر", @"Folder · %lu items"),
+                                     (unsigned long)count];
+    } else if ([item[@"link"] boolValue]) {
+        NSString *target = [NSFileManager.defaultManager
+            destinationOfSymbolicLinkAtPath:item[@"path"] error:nil];
+        cell.detailTextLabel.text = [NSString stringWithFormat:ZSIPLoc(@"رابط رمزي ← %@", @"Symbolic link → %@"),
+                                     target ?: @"?"];
+    } else {
+        NSDateFormatter *fmt = [NSDateFormatter new];
+        fmt.dateStyle = NSDateFormatterShortStyle;
+        fmt.timeStyle = NSDateFormatterNoStyle;
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@",
+            ZSIPFBSize([item[@"size"] unsignedLongLongValue]),
+            [fmt stringFromDate:item[@"date"]]];
+    }
+    if (self.selectionMode && !self.searching) {
+        cell.accessoryType = [self.selected containsObject:item[@"path"]]
+            ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    } else {
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    }
+    return cell;
+}
+
+- (void)openItem:(NSDictionary *)item searchTerm:(NSString *)term {
+    NSString *path = item[@"path"];
+    if ([item[@"link"] boolValue]) {
+        NSString *target = [NSFileManager.defaultManager
+            destinationOfSymbolicLinkAtPath:path error:nil];
+        NSString *resolved = target.isAbsolutePath ? target
+            : [[path.stringByDeletingLastPathComponent
+                stringByAppendingPathComponent:target] stringByStandardizingPath];
+        if (!ZSIPFBInsideRoot(self.state, resolved) ||
+            ![NSFileManager.defaultManager fileExistsAtPath:resolved]) {
+            ZSIPFBAlert(self, ZSIPLoc(@"رابط رمزي", @"Symbolic Link"),
+                [NSString stringWithFormat:ZSIPLoc(@"يشير إلى: %@\nالهدف خارج IPA أو غير موجود، فلا يُفتح. يمكنك حذف الرابط أو تصديره من القائمة.",
+                                                   @"Points to: %@\nThe target is outside the IPA or missing, so it is not opened. You can delete or export the link from the menu."),
+                 target ?: @"?"]);
+            return;
+        }
+        path = resolved;
+        item = [self itemForPath:path];
+    }
+    if ([item[@"dir"] boolValue]) {
+        ZSIPFileBrowserVC *vc = [[ZSIPFileBrowserVC alloc] initWithState:self.state path:path];
+        [self.navigationController pushViewController:vc animated:YES];
+        return;
+    }
+    unsigned long long size = [item[@"size"] unsignedLongLongValue];
+    BOOL textLike = ZSIPFBIsTextPath(path) ||
+        ZSIPFBExtIn(path, @[@"plist", @"strings", @"stringsdict"]);
+    // A text extension with binary content still opens: editor falls back
+    // to Latin-1, and Hex is available from the menu for exact bytes.
+    if (textLike && !ZSIPFBIsImagePath(path)) {
+        ZSIPTextEditorVC *vc = [ZSIPTextEditorVC new];
+        vc.path = path;
+        vc.state = self.state;
+        vc.initialSearch = term;
+        [self.navigationController pushViewController:vc animated:YES];
+        return;
+    }
+    (void)size;
+    ZSIPPreviewVC *vc = [ZSIPPreviewVC new];
+    vc.path = path;
+    vc.state = self.state;
+    [self.navigationController pushViewController:vc animated:YES];
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSDictionary *item = [self visibleItems][indexPath.row];
+    if (self.selectionMode && !self.searching) {
+        if ([self.selected containsObject:item[@"path"]])
+            [self.selected removeObject:item[@"path"]];
+        else
+            [self.selected addObject:item[@"path"]];
+        [self rebuildBar];
+        [tableView reloadRowsAtIndexPaths:@[indexPath]
+                         withRowAnimation:UITableViewRowAnimationNone];
+        return;
+    }
+    NSString *term = nil;
+    if (self.searching && self.search.searchBar.selectedScopeButtonIndex >= 2)
+        term = ZSIPTrim(self.search.searchBar.text);
+    [self openItem:item searchTerm:term];
+}
+
+#pragma mark Search
+
+- (void)searchBar:(UISearchBar *)searchBar
+    selectedScopeButtonIndexDidChange:(NSInteger)selectedScope {
+    [self updateSearchResultsForSearchController:self.search];
+}
+
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    NSString *query = ZSIPTrim(searchController.searchBar.text);
+    NSInteger scope = searchController.searchBar.selectedScopeButtonIndex;
+    self.searchGeneration++;
+    NSUInteger generation = self.searchGeneration;
+    if (!query.length) {
+        self.searching = NO;
+        self.searchResults = nil;
+        [self.tableView reloadData];
+        return;
+    }
+    self.searching = YES;
+    if (scope == 0) {
+        // Current folder only, by name.
+        NSMutableArray *found = [NSMutableArray array];
+        for (NSDictionary *item in self.items)
+            if ([item[@"name"] rangeOfString:query
+                                     options:NSCaseInsensitiveSearch].location != NSNotFound)
+                [found addObject:item];
+        self.searchResults = found;
+        [self.tableView reloadData];
+        return;
+    }
+    // Recursive modes run off the main thread; a newer keystroke cancels
+    // the previous scan by generation.
+    NSString *base = (scope == 1 || scope == 3) ? self.state.rootPath : self.currentPath;
+    BOOL content = scope >= 2;
+    ZSIPFBState *state = self.state;
+    self.searchResults = @[];
+    [self.tableView reloadData];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableArray *found = [NSMutableArray array];
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSDirectoryEnumerator *e = [fm enumeratorAtPath:base];
+        NSString *rel;
+        NSUInteger scannedFiles = 0;
+        const unsigned long long contentCap = 2ULL * 1024 * 1024;
+        while ((rel = [e nextObject])) {
+            if (generation != self.searchGeneration) return;
+            @autoreleasepool {
+                NSString *full = [base stringByAppendingPathComponent:rel];
+                if (!content) {
+                    if ([rel.lastPathComponent rangeOfString:query
+                                                     options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                        [found addObject:[self itemForPath:full]];
+                        if (found.count >= 500) break;
+                    }
+                    continue;
+                }
+                // Content search: text-like files only, capped size/count.
+                BOOL isDir = NO;
+                if (![fm fileExistsAtPath:full isDirectory:&isDir] || isDir) continue;
+                if (!ZSIPFBIsTextPath(full) &&
+                    !ZSIPFBExtIn(full, @[@"plist", @"strings", @"stringsdict"])) continue;
+                unsigned long long size = [[fm attributesOfItemAtPath:full
+                                                                 error:nil][NSFileSize]
+                                           unsignedLongLongValue];
+                if (size > contentCap) continue;
+                if (++scannedFiles > 5000) break;
+                NSData *data = [NSData dataWithContentsOfFile:full];
+                if (!data) continue;
+                NSString *text = nil;
+                if (ZSIPFBExtIn(full, @[@"plist", @"strings", @"stringsdict"])) {
+                    id plist = [NSPropertyListSerialization propertyListWithData:data
+                                                                         options:NSPropertyListImmutable
+                                                                          format:nil error:nil];
+                    if (plist) {
+                        NSData *xml = [NSPropertyListSerialization
+                            dataWithPropertyList:plist format:NSPropertyListXMLFormat_v1_0
+                                         options:0 error:nil];
+                        text = xml ? [[NSString alloc] initWithData:xml
+                                                           encoding:NSUTF8StringEncoding] : nil;
+                    }
+                }
+                if (!text) text = [[NSString alloc] initWithData:data
+                                                         encoding:NSUTF8StringEncoding];
+                if (!text) continue;
+                NSRange r = [text rangeOfString:query options:NSCaseInsensitiveSearch];
+                if (r.location == NSNotFound) continue;
+                NSUInteger lineStart = r.location;
+                while (lineStart > 0 &&
+                       [text characterAtIndex:lineStart - 1] != '\n') lineStart--;
+                NSUInteger lineEnd = r.location;
+                while (lineEnd < text.length &&
+                       [text characterAtIndex:lineEnd] != '\n') lineEnd++;
+                NSString *snippet = ZSIPTrim([text substringWithRange:
+                    NSMakeRange(lineStart, MIN(lineEnd - lineStart, 160))]);
+                NSMutableDictionary *item = [[self itemForPath:full] mutableCopy];
+                item[@"snippet"] = snippet;
+                (void)state;
+                [found addObject:item];
+                if (found.count >= 300) break;
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != self.searchGeneration) return;
+            self.searchResults = found;
+            [self.tableView reloadData];
+        });
+    });
+}
+
+#pragma mark Menus / operations
+
+- (void)changed {
+    if (self.state.onChanged) self.state.onChanged();
+    if (!self.searching) [self reload];
+}
+
+- (NSString *)uniquePathIn:(NSString *)dir name:(NSString *)name {
+    NSString *candidate = [dir stringByAppendingPathComponent:name];
+    if (![NSFileManager.defaultManager fileExistsAtPath:candidate]) return candidate;
+    NSString *base = name.stringByDeletingPathExtension;
+    NSString *ext = name.pathExtension;
+    for (int i = 2; i < 1000; i++) {
+        NSString *n = ext.length ? [NSString stringWithFormat:@"%@ %d.%@", base, i, ext]
+                                 : [NSString stringWithFormat:@"%@ %d", base, i];
+        candidate = [dir stringByAppendingPathComponent:n];
+        if (![NSFileManager.defaultManager fileExistsAtPath:candidate]) return candidate;
+    }
+    return candidate;
+}
+
+- (BOOL)validName:(NSString *)name {
+    return name.length && ![name containsString:@"/"] &&
+           ![name isEqualToString:@"."] && ![name isEqualToString:@".."];
+}
+
+- (void)promptName:(NSString *)title initial:(NSString *)initial
+            action:(void (^)(NSString *name))action {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:nil
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
+        f.text = initial ?: @"";
+        f.autocorrectionType = UITextAutocorrectionTypeNo;
+        f.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    }];
+    __weak typeof(self) weakSelf = self;
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"حفظ", @"Save")
+                                           style:UIAlertActionStyleDefault
+                                         handler:^(UIAlertAction *x) {
+        NSString *name = ZSIPTrim(a.textFields.firstObject.text);
+        if (![weakSelf validName:name]) {
+            ZSIPFBAlert(weakSelf, ZSIPLoc(@"اسم غير صالح", @"Invalid Name"),
+                        ZSIPLoc(@"الاسم لا يكون فارغاً ولا يحتوي /", @"The name cannot be empty or contain /"));
+            return;
+        }
+        action(name);
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
+                                           style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)showAddMenu:(UIBarButtonItem *)sender {
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:ZSIPLoc(@"إضافة", @"Add") message:nil
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"ملف جديد", @"New File")
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *x) {
+        [weakSelf promptName:ZSIPLoc(@"ملف جديد", @"New File") initial:@""
+                      action:^(NSString *name) {
+            NSString *dest = [weakSelf.currentPath stringByAppendingPathComponent:name];
+            if ([NSFileManager.defaultManager fileExistsAtPath:dest]) {
+                ZSIPFBAlert(weakSelf, ZSIPLoc(@"موجود مسبقاً", @"Already Exists"), name);
+                return;
+            }
+            NSError *error = nil;
+            if (![@"" writeToFile:dest atomically:YES encoding:NSUTF8StringEncoding error:&error]) {
+                ZSIPFBAlert(weakSelf, ZSIPLoc(@"تعذر الإنشاء", @"Create Failed"),
+                            error.localizedDescription ?: @"");
+                return;
+            }
+            [weakSelf changed];
+            [weakSelf openItem:[weakSelf itemForPath:dest] searchTerm:nil];
+        }];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"مجلد جديد", @"New Folder")
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *x) {
+        [weakSelf promptName:ZSIPLoc(@"مجلد جديد", @"New Folder") initial:@""
+                      action:^(NSString *name) {
+            NSString *dest = [weakSelf.currentPath stringByAppendingPathComponent:name];
+            NSError *error = nil;
+            if (![NSFileManager.defaultManager createDirectoryAtPath:dest
+                                         withIntermediateDirectories:NO
+                                                          attributes:nil error:&error]) {
+                ZSIPFBAlert(weakSelf, ZSIPLoc(@"تعذر الإنشاء", @"Create Failed"),
+                            error.localizedDescription ?: @"");
+                return;
+            }
+            [weakSelf changed];
+        }];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"استيراد ملف من الملفات", @"Import File from Files")
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *x) {
+        weakSelf.importing = YES;
+        weakSelf.pendingReplacePath = nil;
+        UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+            initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+        picker.delegate = weakSelf;
+        picker.allowsMultipleSelection = YES;
+        [weakSelf presentViewController:picker animated:YES completion:nil];
+    }]];
+    if (self.state.clipboard.count) {
+        NSString *title = [NSString stringWithFormat:
+            self.state.clipboardCut ? ZSIPLoc(@"نقل هنا (%lu)", @"Move Here (%lu)")
+                                    : ZSIPLoc(@"لصق هنا (%lu)", @"Paste Here (%lu)"),
+            (unsigned long)self.state.clipboard.count];
+        [sheet addAction:[UIAlertAction actionWithTitle:title
+                                                   style:UIAlertActionStyleDefault
+                                                 handler:^(UIAlertAction *x) {
+            [weakSelf pasteClipboard];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
+                                               style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.barButtonItem = sender;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)showMoreMenu:(UIBarButtonItem *)sender {
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:ZSIPLoc(@"ملفات IPA", @"IPA Files") message:nil
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"ترتيب حسب الاسم", @"Sort by Name")
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *x) {
+        weakSelf.state.sortMode = 0; [weakSelf reload];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"ترتيب حسب الحجم", @"Sort by Size")
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *x) {
+        weakSelf.state.sortMode = 1; [weakSelf reload];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"ترتيب حسب التاريخ", @"Sort by Date")
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *x) {
+        weakSelf.state.sortMode = 2; [weakSelf reload];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"ترتيب حسب النوع", @"Sort by Type")
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *x) {
+        weakSelf.state.sortMode = 3; [weakSelf reload];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:self.selectionMode
+                        ? ZSIPLoc(@"إنهاء التحديد المتعدد", @"End Multi-Select")
+                        : ZSIPLoc(@"تحديد متعدد", @"Multi-Select")
+                                               style:UIAlertActionStyleDefault
+                                             handler:^(UIAlertAction *x) {
+        [weakSelf toggleSelectionMode];
+    }]];
+    if ([self trashHasLast]) {
+        [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"استعادة آخر حذف", @"Restore Last Deleted")
+                                                   style:UIAlertActionStyleDefault
+                                                 handler:^(UIAlertAction *x) {
+            [weakSelf restoreLastDeleted];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
+                                               style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.barButtonItem = sender;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)toggleSelectionMode {
+    self.selectionMode = !self.selectionMode;
+    [self.selected removeAllObjects];
+    [self rebuildBar];
+    [self.tableView reloadData];
+}
+
+- (void)pasteClipboard {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSError *firstError = nil;
+    for (NSString *src in [self.state.clipboard copy]) {
+        if (!ZSIPFBInsideRoot(self.state, src)) continue;
+        NSString *dest = [self uniquePathIn:self.currentPath name:src.lastPathComponent];
+        if ([dest hasPrefix:[src stringByAppendingString:@"/"]]) continue;
+        NSError *error = nil;
+        BOOL ok = self.state.clipboardCut
+            ? [fm moveItemAtPath:src toPath:dest error:&error]
+            : [fm copyItemAtPath:src toPath:dest error:&error];
+        if (!ok && !firstError) firstError = error;
+    }
+    if (self.state.clipboardCut) [self.state.clipboard removeAllObjects];
+    if (firstError)
+        ZSIPFBAlert(self, ZSIPLoc(@"تعذر اللصق", @"Paste Failed"),
+                    firstError.localizedDescription ?: @"");
+    [self changed];
+}
+
+- (BOOL)trashHasLast {
+    return [NSFileManager.defaultManager
+        fileExistsAtPath:[self.state.trashPath stringByAppendingPathComponent:@"last.plist"]];
+}
+
+- (void)moveToTrash:(NSArray<NSString *> *)paths {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    [fm removeItemAtPath:self.state.trashPath error:nil];
+    [fm createDirectoryAtPath:self.state.trashPath
+        withIntermediateDirectories:YES attributes:nil error:nil];
+    NSMutableArray *records = [NSMutableArray array];
+    for (NSString *path in paths) {
+        NSString *name = [self uniquePathIn:self.state.trashPath
+                                       name:path.lastPathComponent].lastPathComponent;
+        NSString *dest = [self.state.trashPath stringByAppendingPathComponent:name];
+        if ([fm moveItemAtPath:path toPath:dest error:nil])
+            [records addObject:@{@"trash": name, @"rel": ZSIPFBRel(self.state, path)}];
+    }
+    [records writeToFile:[self.state.trashPath stringByAppendingPathComponent:@"last.plist"]
+              atomically:YES];
+}
+
+- (void)restoreLastDeleted {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSArray *records = [NSArray arrayWithContentsOfFile:
+        [self.state.trashPath stringByAppendingPathComponent:@"last.plist"]];
+    for (NSDictionary *r in records) {
+        NSString *src = [self.state.trashPath stringByAppendingPathComponent:r[@"trash"]];
+        NSString *dest = [self.state.rootPath stringByAppendingPathComponent:r[@"rel"]];
+        if (!ZSIPFBInsideRoot(self.state, dest)) continue;
+        [fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent
+            withIntermediateDirectories:YES attributes:nil error:nil];
+        dest = [self uniquePathIn:dest.stringByDeletingLastPathComponent
+                             name:dest.lastPathComponent];
+        [fm moveItemAtPath:src toPath:dest error:nil];
+    }
+    [fm removeItemAtPath:self.state.trashPath error:nil];
+    [self changed];
+    ZSIPFBAlert(self, ZSIPLoc(@"تمت الاستعادة", @"Restored"),
+                ZSIPLoc(@"أُعيد آخر حذف إلى مكانه داخل IPA.",
+                        @"The last deleted item was restored inside the IPA."));
+}
+
+- (void)confirmDeletePaths:(NSArray<NSString *> *)paths {
+    if (!paths.count) return;
+    NSString *names = [[paths valueForKey:@"lastPathComponent"]
+                       componentsJoinedByString:@"، "];
+    UIAlertController *a = [UIAlertController
+        alertControllerWithTitle:ZSIPLoc(@"حذف من IPA؟", @"Delete from IPA?")
+                         message:[NSString stringWithFormat:
+            ZSIPLoc(@"سيُحذف: %@\nيمكنك استعادة آخر حذف من قائمة ⋯ قبل حذف آخر.",
+                    @"Will delete: %@\nYou can restore the last deletion from the ⋯ menu before deleting again."),
+            names]
+                  preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"حذف", @"Delete")
+                                           style:UIAlertActionStyleDestructive
+                                         handler:^(UIAlertAction *x) {
+        [weakSelf moveToTrash:paths];
+        [weakSelf.selected removeAllObjects];
+        [weakSelf changed];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
+                                           style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)deleteSelected {
+    [self confirmDeletePaths:[self.selected allObjects]];
+}
+
+- (NSURL *)exportURLForPath:(NSString *)path error:(NSError **)error {
+    BOOL isDir = NO;
+    [NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&isDir];
+    struct stat st;
+    BOOL isLink = lstat(path.fileSystemRepresentation, &st) == 0 && S_ISLNK(st.st_mode);
+    if (!isDir || isLink) return [NSURL fileURLWithPath:path];
+    NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"%@.zip", path.lastPathComponent]];
+    if (!ZSIPWriteIPA(path, tmp, error, nil)) return nil;
+    return [NSURL fileURLWithPath:tmp];
+}
+
+- (void)exportPaths:(NSArray<NSString *> *)paths sender:(id)sender {
+    NSMutableArray<NSURL *> *urls = [NSMutableArray array];
+    NSError *error = nil;
+    for (NSString *path in paths) {
+        NSURL *url = [self exportURLForPath:path error:&error];
+        if (url) [urls addObject:url];
+    }
+    if (!urls.count) {
+        ZSIPFBAlert(self, ZSIPLoc(@"تعذر التصدير", @"Export Failed"),
+                    error.localizedDescription ?: @"");
+        return;
+    }
+    UIActivityViewController *share = [[UIActivityViewController alloc]
+        initWithActivityItems:urls applicationActivities:nil];
+    if ([sender isKindOfClass:UIBarButtonItem.class])
+        share.popoverPresentationController.barButtonItem = sender;
+    else {
+        share.popoverPresentationController.sourceView = self.view;
+        share.popoverPresentationController.sourceRect =
+            CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+    }
+    [self presentViewController:share animated:YES completion:nil];
+}
+
+- (void)exportSelected:(UIBarButtonItem *)sender {
+    [self exportPaths:[self.selected allObjects] sender:sender];
+}
+
+- (void)showInfo:(NSDictionary *)item {
+    NSString *path = item[@"path"];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *hash = [item[@"dir"] boolValue] || [item[@"link"] boolValue]
+            ? nil : ZSIPFBSHA256(path);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSDateFormatter *fmt = [NSDateFormatter new];
+            fmt.dateStyle = NSDateFormatterMediumStyle;
+            fmt.timeStyle = NSDateFormatterShortStyle;
+            NSString *message = [NSString stringWithFormat:
+                @"%@\n%@: %@\n%@: %@%@",
+                item[@"rel"],
+                ZSIPLoc(@"الحجم", @"Size"), ZSIPFBSize([item[@"size"] unsignedLongLongValue]),
+                ZSIPLoc(@"آخر تعديل", @"Modified"), [fmt stringFromDate:item[@"date"]],
+                hash ? [NSString stringWithFormat:@"\nSHA-256:\n%@", hash] : @""];
+            UIAlertController *a = [UIAlertController
+                alertControllerWithTitle:item[@"name"] message:message
+                          preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"نسخ المسار", @"Copy Path")
+                                                   style:UIAlertActionStyleDefault
+                                                 handler:^(UIAlertAction *x) {
+                UIPasteboard.generalPasteboard.string = item[@"rel"];
+            }]];
+            if (hash)
+                [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"نسخ SHA-256", @"Copy SHA-256")
+                                                       style:UIAlertActionStyleDefault
+                                                     handler:^(UIAlertAction *x) {
+                    UIPasteboard.generalPasteboard.string = hash;
+                }]];
+            [a addAction:[UIAlertAction actionWithTitle:ZSIPLoc(@"حسناً", @"OK")
+                                                   style:UIAlertActionStyleCancel handler:nil]];
+            [weakSelf presentViewController:a animated:YES completion:nil];
+        });
+    });
+}
+
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView
+    contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
+                                        point:(CGPoint)point {
+    NSDictionary *item = [self visibleItems][indexPath.row];
+    NSString *path = item[@"path"];
+    BOOL isDir = [item[@"dir"] boolValue];
+    __weak typeof(self) weakSelf = self;
+    NSMutableArray<UIMenuElement *> *actions = [NSMutableArray array];
+    void (^add)(NSString *, NSString *, void (^)(void)) =
+        ^(NSString *title, NSString *icon, void (^handler)(void)) {
+        [actions addObject:[UIAction actionWithTitle:title
+                                                image:[UIImage systemImageNamed:icon]
+                                           identifier:nil
+                                              handler:^(__unused UIAction *a) { handler(); }]];
+    };
+    add(ZSIPLoc(@"فتح", @"Open"), @"folder", ^{
+        [weakSelf openItem:item searchTerm:nil];
+    });
+    if (!isDir) {
+        add(ZSIPLoc(@"فتح كنص", @"Open as Text"), @"doc.text", ^{
+            ZSIPTextEditorVC *vc = [ZSIPTextEditorVC new];
+            vc.path = path; vc.state = weakSelf.state;
+            [weakSelf.navigationController pushViewController:vc animated:YES];
+        });
+        add(ZSIPLoc(@"فتح Hex", @"Open Hex"), @"number", ^{
+            ZSIPHexVC *vc = [ZSIPHexVC new];
+            vc.path = path; vc.state = weakSelf.state;
+            [weakSelf.navigationController pushViewController:vc animated:YES];
+        });
+    }
+    add(isDir ? ZSIPLoc(@"تصدير كمجلد ZIP", @"Export Folder as ZIP")
+              : ZSIPLoc(@"تصدير / مشاركة", @"Export / Share"),
+        @"square.and.arrow.up", ^{
+        [weakSelf exportPaths:@[path] sender:nil];
+    });
+    add(ZSIPLoc(@"إعادة تسمية", @"Rename"), @"pencil", ^{
+        [weakSelf promptName:ZSIPLoc(@"إعادة تسمية", @"Rename") initial:item[@"name"]
+                      action:^(NSString *name) {
+            NSString *dest = [path.stringByDeletingLastPathComponent
+                              stringByAppendingPathComponent:name];
+            if ([NSFileManager.defaultManager fileExistsAtPath:dest]) {
+                ZSIPFBAlert(weakSelf, ZSIPLoc(@"موجود مسبقاً", @"Already Exists"), name);
+                return;
+            }
+            NSError *error = nil;
+            if (![NSFileManager.defaultManager moveItemAtPath:path toPath:dest error:&error]) {
+                ZSIPFBAlert(weakSelf, ZSIPLoc(@"تعذرت إعادة التسمية", @"Rename Failed"),
+                            error.localizedDescription ?: @"");
+                return;
+            }
+            [weakSelf changed];
+        }];
+    });
+    add(ZSIPLoc(@"نسخ", @"Copy"), @"doc.on.doc", ^{
+        weakSelf.state.clipboard = [NSMutableArray arrayWithObject:path];
+        weakSelf.state.clipboardCut = NO;
+        ZSIPFBAlert(weakSelf, ZSIPLoc(@"تم النسخ", @"Copied"),
+                    ZSIPLoc(@"افتح أي مجلد واضغط + ثم «لصق هنا».",
+                            @"Open any folder, tap +, then Paste Here."));
+    });
+    add(ZSIPLoc(@"قص / نقل", @"Cut / Move"), @"scissors", ^{
+        weakSelf.state.clipboard = [NSMutableArray arrayWithObject:path];
+        weakSelf.state.clipboardCut = YES;
+        ZSIPFBAlert(weakSelf, ZSIPLoc(@"تم القص", @"Cut"),
+                    ZSIPLoc(@"افتح مجلد الوجهة واضغط + ثم «نقل هنا».",
+                            @"Open the destination folder, tap +, then Move Here."));
+    });
+    add(ZSIPLoc(@"تكرار", @"Duplicate"), @"plus.square.on.square", ^{
+        NSString *dest = [weakSelf uniquePathIn:path.stringByDeletingLastPathComponent
+                                           name:path.lastPathComponent];
+        NSError *error = nil;
+        if (![NSFileManager.defaultManager copyItemAtPath:path toPath:dest error:&error]) {
+            ZSIPFBAlert(weakSelf, ZSIPLoc(@"تعذر التكرار", @"Duplicate Failed"),
+                        error.localizedDescription ?: @"");
+            return;
+        }
+        [weakSelf changed];
+    });
+    if (!isDir) {
+        add(ZSIPLoc(@"استبدال المحتوى", @"Replace Contents"), @"arrow.triangle.2.circlepath", ^{
+            weakSelf.pendingReplacePath = path;
+            weakSelf.importing = NO;
+            UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+                initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+            picker.delegate = weakSelf;
+            [weakSelf presentViewController:picker animated:YES completion:nil];
+        });
+    }
+    if (isDir) {
+        add(ZSIPLoc(@"ضغط ZIP هنا", @"Compress to ZIP Here"), @"archivebox", ^{
+            NSString *dest = [weakSelf uniquePathIn:path.stringByDeletingLastPathComponent
+                                               name:[path.lastPathComponent
+                                                     stringByAppendingPathExtension:@"zip"]];
+            NSError *error = nil;
+            if (!ZSIPWriteIPA(path, dest, &error, nil)) {
+                ZSIPFBAlert(weakSelf, ZSIPLoc(@"تعذر الضغط", @"Compress Failed"),
+                            error.localizedDescription ?: @"");
+                return;
+            }
+            [weakSelf changed];
+        });
+    }
+    if (!isDir && ZSIPFBExtIn(path, @[@"zip", @"ipa", @"jar"])) {
+        add(ZSIPLoc(@"فك الضغط هنا", @"Extract Here"), @"archivebox", ^{
+            NSString *dest = [weakSelf uniquePathIn:path.stringByDeletingLastPathComponent
+                                               name:path.lastPathComponent.stringByDeletingPathExtension];
+            NSError *error = nil;
+            if (!ZSIPExtractIPA(path, dest, &error, nil)) {
+                ZSIPFBAlert(weakSelf, ZSIPLoc(@"تعذر فك الضغط", @"Extract Failed"),
+                            error.localizedDescription ?: @"");
+                return;
+            }
+            [weakSelf changed];
+        });
+    }
+    add(ZSIPLoc(@"المعلومات وSHA-256", @"Info & SHA-256"), @"info.circle", ^{
+        [weakSelf showInfo:item];
+    });
+    UIAction *del = [UIAction actionWithTitle:ZSIPLoc(@"حذف", @"Delete")
+                                        image:[UIImage systemImageNamed:@"trash"]
+                                   identifier:nil
+                                      handler:^(__unused UIAction *a) {
+        [weakSelf confirmDeletePaths:@[path]];
+    }];
+    del.attributes = UIMenuElementAttributesDestructive;
+    [actions addObject:del];
+    return [UIContextMenuConfiguration configurationWithIdentifier:nil
+                                                   previewProvider:nil
+                                                    actionProvider:^UIMenu *(
+                                                        NSArray<UIMenuElement *> *suggested) {
+        return [UIMenu menuWithTitle:item[@"name"] children:actions];
+    }];
+}
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
+    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSDictionary *item = [self visibleItems][indexPath.row];
+    __weak typeof(self) weakSelf = self;
+    UIContextualAction *del = [UIContextualAction
+        contextualActionWithStyle:UIContextualActionStyleDestructive
+                            title:ZSIPLoc(@"حذف", @"Delete")
+                          handler:^(UIContextualAction *a, UIView *v,
+                                    void (^completion)(BOOL)) {
+        completion(NO);
+        [weakSelf confirmDeletePaths:@[item[@"path"]]];
+    }];
+    UIContextualAction *exportAction = [UIContextualAction
+        contextualActionWithStyle:UIContextualActionStyleNormal
+                            title:ZSIPLoc(@"تصدير", @"Export")
+                          handler:^(UIContextualAction *a, UIView *v,
+                                    void (^completion)(BOOL)) {
+        completion(YES);
+        [weakSelf exportPaths:@[item[@"path"]] sender:nil];
+    }];
+    exportAction.backgroundColor = UIColor.systemBlueColor;
+    UISwipeActionsConfiguration *config =
+        [UISwipeActionsConfiguration configurationWithActions:@[del, exportAction]];
+    config.performsFirstActionWithFullSwipe = NO;
+    return config;
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSError *firstError = nil;
+    if (self.pendingReplacePath) {
+        NSURL *url = urls.firstObject;
+        NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
+        NSError *error = nil;
+        if (!data || !ZSIPFBWritePreserving(self.pendingReplacePath, data, &error))
+            firstError = error;
+        self.pendingReplacePath = nil;
+    } else if (self.importing) {
+        for (NSURL *url in urls) {
+            NSString *dest = [self uniquePathIn:self.currentPath
+                                           name:url.lastPathComponent];
+            NSError *error = nil;
+            if (![fm copyItemAtPath:url.path toPath:dest error:&error] && !firstError)
+                firstError = error;
+        }
+        self.importing = NO;
+    }
+    if (firstError)
+        ZSIPFBAlert(self, ZSIPLoc(@"تعذرت العملية", @"Operation Failed"),
+                    firstError.localizedDescription ?: @"");
+    [self changed];
+}
+@end
+
+
 @interface ZSIPAToolsViewController : UITableViewController
     <UIDocumentPickerDelegate, PHPickerViewControllerDelegate>
 @property (nonatomic, copy) NSString *workRoot;
@@ -1136,6 +3002,7 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
 @property (nonatomic, assign) BOOL busy;
 @property (nonatomic, assign) BOOL librarySelectionMode;
 @property (nonatomic, strong) NSMutableSet<NSString *> *selectedLibraryPaths;
+@property (nonatomic, assign) BOOL fileBrowserDirty;
 @end
 
 @implementation ZSIPAToolsViewController
@@ -1183,9 +3050,26 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
     [super viewWillAppear:animated];
     // Pick up language changes and saved entries from a previous session.
     self.title = ZSIPLoc(@"أدوات IPA", @"IPA Tools");
+    // Pick up Info.plist edits made in the IPA file browser.
+    if (self.appPath) {
+        NSData *plistData = [NSData dataWithContentsOfFile:
+            [self.appPath stringByAppendingPathComponent:@"Info.plist"]];
+        id plist = plistData ? [NSPropertyListSerialization propertyListWithData:plistData
+            options:NSPropertyListMutableContainersAndLeaves format:nil error:nil] : nil;
+        if ([plist isKindOfClass:NSMutableDictionary.class]) self.info = plist;
+    }
     [self reloadSavedEntries];
     [self updateLibrarySelectionActions];
     [self.tableView reloadData];
+    if (self.fileBrowserDirty && !self.busy && self.appPath) {
+        self.fileBrowserDirty = NO;
+        [self runBusy:ZSIPLoc(@"جارٍ حفظ تعديلات الملفات", @"Saving file changes…")
+             progress:YES
+                 work:^BOOL(ZSIPProgressBlock progress, NSError **error) {
+            [self autoSaveWithProgress:progress];
+            return YES;
+        } done:nil];
+    }
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
@@ -1885,7 +3769,7 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
     switch ([self sectionKindAtIndex:section]) {
         case ZSIPSectionChoose: return 1;
         case ZSIPSectionApp: return 6;
-        case ZSIPSectionEdit: return 5;
+        case ZSIPSectionEdit: return 6;
         case ZSIPSectionLibraries: return self.libraries.count + 2;
         case ZSIPSectionExport: return 1;
         case ZSIPSectionSaved: return self.savedEntries.count;
@@ -2097,6 +3981,7 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
             @[ZSIPLoc(@"تعديل اسم الحزمة", @"Edit Bundle ID"), self.info[@"CFBundleIdentifier"] ?: @"", @"barcode"],
             @[ZSIPLoc(@"تعديل الإصدار", @"Edit Version"), self.info[@"CFBundleShortVersionString"] ?: @"", @"number"],
             @[ZSIPLoc(@"تعديل رقم البناء", @"Edit Build Number"), self.info[@"CFBundleVersion"] ?: @"", @"hammer"],
+            @[ZSIPLoc(@"ملفات IPA", @"IPA Files"), ZSIPLoc(@"تصفح وتعديل وتصدير وحذف وإعادة تسمية", @"Browse, edit, export, delete, rename"), @"folder.fill"],
             @[ZSIPLoc(@"تغيير صورة التطبيق", @"Change App Icon"), ZSIPLoc(@"اختيار صورة من المكتبة", @"Choose a photo"), @"photo"],
         ];
         NSArray *row = rows[indexPath.row];
@@ -2150,7 +4035,8 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
             case 1: [self editField:ZSIPLoc(@"اسم الحزمة", @"Bundle ID") value:self.info[@"CFBundleIdentifier"] key:@"bundle"]; break;
             case 2: [self editField:ZSIPLoc(@"الإصدار", @"Version") value:self.info[@"CFBundleShortVersionString"] key:@"version"]; break;
             case 3: [self editField:ZSIPLoc(@"رقم البناء", @"Build Number") value:self.info[@"CFBundleVersion"] key:@"build"]; break;
-            case 4: [self pickIcon]; break;
+            case 4: [self openIPAFiles]; break;
+            case 5: [self pickIcon]; break;
         }
     } else if (kind == ZSIPSectionLibraries) {
         if (self.librarySelectionMode) {
@@ -2499,6 +4385,30 @@ typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
         [self autoSaveWithProgress:progress];
         return YES;
     } done:nil];
+}
+
+- (void)openIPAFiles {
+    if (!self.workRoot || !self.appPath) return;
+    NSString *extracted = [self.workRoot stringByAppendingPathComponent:@"extracted"];
+    if (![NSFileManager.defaultManager fileExistsAtPath:extracted]) {
+        [self alert:ZSIPLoc(@"ملفات IPA", @"IPA Files")
+              message:ZSIPLoc(@"افتح ملف IPA أولاً", @"Open an IPA file first")];
+        return;
+    }
+    ZSIPFBState *state = [ZSIPFBState new];
+    state.rootPath = extracted;
+    state.trashPath = [self.workRoot stringByAppendingPathComponent:@".fb-trash"];
+    state.clipboard = [NSMutableArray array];
+    __weak typeof(self) weakSelf = self;
+    state.onChanged = ^{
+        // Mark immediately so export can never share a stale saved IPA;
+        // packaging itself runs when returning to IPA Tools.
+        weakSelf.fileBrowserDirty = YES;
+        [weakSelf markCurrentEntryNeedsPackage];
+    };
+    ZSIPFileBrowserVC *browser = [[ZSIPFileBrowserVC alloc] initWithState:state
+                                                                     path:extracted];
+    [self.navigationController pushViewController:browser animated:YES];
 }
 
 #pragma mark - Icon
