@@ -1253,7 +1253,6 @@ static NSString *ZSIPFBStringsPreview(NSString *path, NSUInteger maxBytes) {
 }
 
 @class ZSIPFileBrowserVC;
-@class ZSIPHexVC;
 typedef void (^ZSIPFBChangedBlock)(void);
 
 // Shared state across pushed browser levels (clipboard, trash, sort).
@@ -1267,6 +1266,18 @@ typedef void (^ZSIPFBChangedBlock)(void);
 @end
 @implementation ZSIPFBState
 @end
+
+#pragma mark Hex viewer / editor (interface; implementation below)
+
+@interface ZSIPHexVC : UIViewController
+@property (nonatomic, copy) NSString *path;
+@property (nonatomic, strong) ZSIPFBState *state;
+@property (nonatomic, strong) UITextView *textView;
+@property (nonatomic, assign) unsigned long long fileSize;
+@property (nonatomic, assign) unsigned long long offset;
+@property (nonatomic, assign) BOOL editMode;
+@end
+
 
 static BOOL ZSIPFBInsideRoot(ZSIPFBState *state, NSString *path) {
     NSString *root = state.rootPath.stringByStandardizingPath;
@@ -1564,15 +1575,6 @@ static NSString *ZSIPFBRel(ZSIPFBState *state, NSString *path) {
 @end
 
 #pragma mark Hex viewer / editor
-
-@interface ZSIPHexVC : UIViewController
-@property (nonatomic, copy) NSString *path;
-@property (nonatomic, strong) ZSIPFBState *state;
-@property (nonatomic, strong) UITextView *textView;
-@property (nonatomic, assign) unsigned long long fileSize;
-@property (nonatomic, assign) unsigned long long offset;
-@property (nonatomic, assign) BOOL editMode;
-@end
 
 @implementation ZSIPHexVC
 static const unsigned long long ZSIPHexChunk = 256ULL * 1024;
