@@ -41,7 +41,18 @@
 // (StudioEditor) owns autosave/draft and only learns about edits via
 // onTextChanged; toolbar/symbol/undo edits that skipped this looked
 // applied on screen but were never saved, so they vanished on return.
--(void)notifyTextChanged{if(self.onTextChanged)self.onTextChanged();}
+-(void)autosaveFile{
+ // Build 98: autosave while typing (standalone editor). Never
+ // overwrite a non-empty file with empty content automatically.
+ if(self.embedded||!self.dirty)return;
+ NSDictionary *at=[NSFileManager.defaultManager attributesOfItemAtPath:self.filePath error:nil];
+ if(!self.editor.text.length&&[at[NSFileSize] unsignedLongLongValue]>0)return;
+ if([self saveFile])self.statusLabel.text=[self.statusLabel.text stringByReplacingOccurrencesOfString:@"محفوظ" withString:@"حُفظ تلقائياً"];
+}
+-(void)notifyTextChanged{
+ if(self.onTextChanged)self.onTextChanged();
+ if(!self.embedded){[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(autosaveFile) object:nil];[self performSelector:@selector(autosaveFile) withObject:nil afterDelay:.8];}
+}
 -(instancetype)initWithFilePath:(NSString *)filePath projectPath:(NSString *)projectPath{if((self=[super init])){_filePath=[filePath copy];_projectPath=[projectPath copy];_undoStack=[NSMutableArray array];_redoStack=[NSMutableArray array];_matches=@[];_matchIndex=-1;_wrap=YES;_fontSize=[NSUserDefaults.standardUserDefaults floatForKey:@"IPAEditorFontSize"];if(_fontSize<10||_fontSize>28)_fontSize=14;}return self;}
 -(void)viewDidLoad{[super viewDidLoad];self.title=self.filePath.lastPathComponent;self.view.backgroundColor=ZSTheme.backgroundColor;[ZSTheme applyToViewController:self];self.view.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
  self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"حفظ" style:UIBarButtonItemStyleDone target:self action:@selector(saveFile)];

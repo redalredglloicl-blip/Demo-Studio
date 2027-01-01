@@ -19,3 +19,6 @@ UIViewController *TMCStudioRoot(void);
 UIViewController *TMCStudioSDKRegression(void);
 
 BOOL TMCStudioResumeBuild(NSString *root,UINavigationController *navigation);
+
+/// Build 98 pre-build structural diagnostics (file/line/reason, Arabic).
+NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root);

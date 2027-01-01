@@ -63,7 +63,7 @@ static NSString *ValidateProjectOptions(NSString *root, BOOL checkSources) {
     if(checkSources)for (NSString *f in c[@"sources"]) {
         NSString *path=Child(root,f); BOOL dir=NO;
         if (!path || ![NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&dir] || dir) return [@"الشفرة المصدرية Path غير موجود or Beyond Project:" stringByAppendingString:f];
-        if (![@[@"x",@"m",@"mm",@"xm",@"c",@"cpp"] containsObject:f.pathExtension.lowercaseString]) return [@"طراز الشفرة المصدرية:" stringByAppendingString:f];
+        if (![@[@"x",@"m",@"mm",@"xm",@"c",@"cpp",@"cc",@"cxx",@"swift"] containsObject:f.pathExtension.lowercaseString]) return [@"طراز الشفرة المصدرية:" stringByAppendingString:f];
     }
     return nil;
 }
@@ -882,7 +882,7 @@ static NSDictionary *StudioPendingMove;
 - (void)undoRepairConfirmed{TMCGitLease *lease __attribute__((objc_precise_lifetime))=[TMCGitLease tryWrite];if(!lease){Message(self,@"(جيت) يجهز",@"الرجاء سحب الإصلاحات في وقت لاحق..");return;}NSError *error=nil;if(!TMCUndoCompatibilityRepair(self.root,&error)){Message(self,@"لم يكتمل الانسحاب",error.localizedDescription);return;}MarkSaved(self.root);if(self.repairCompletion)self.repairCompletion();self.toolbarItems.firstObject.enabled=NO;Message(self,@"آخر إصلاح",@"الشفرة المصدريةاستعادة،رجاء إعادة بناء.");}
 - (void)fullLog{StudioText *v=[StudioText new];v.title=@"كامل قطاع البناء";v.content=self.logText?:@"لا سجل";[self presentViewController:[[TMCNavigationController alloc] initWithRootViewController:v] animated:YES completion:nil];}
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)section{return self.items.count;}
-- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)index{NSDictionary *d=self.items[index.row];UITableViewCell *c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];c.textLabel.text=d[@"message"];c.textLabel.font=[UIFont systemFontOfSize:12];c.textLabel.numberOfLines=3;c.detailTextLabel.text=[d[@"line"] integerValue]>0?[NSString stringWithFormat:@"%@ · %@:%@:%@",d[@"severity"],[(d[@"file"]?:d[@"path"]) lastPathComponent],d[@"line"],d[@"column"]]:[NSString stringWithFormat:@"%@. سجل كامل",d[@"path"]?:@"مرحلة البناء"];c.detailTextLabel.font=[UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];c.imageView.image=[UIImage systemImageNamed:[d[@"severity"] containsString:@"error"]?@"xmark.octagon.fill":@"exclamationmark.triangle.fill"];c.imageView.tintColor=[d[@"severity"] containsString:@"error"]?UIColor.secondaryLabelColor:UIColor.secondaryLabelColor;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)index{NSDictionary *d=self.items[index.row];UITableViewCell *c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];c.textLabel.text=d[@"message"];c.textLabel.font=[UIFont systemFontOfSize:12];c.textLabel.numberOfLines=3;c.detailTextLabel.text=[d[@"line"] integerValue]>0?[NSString stringWithFormat:@"%@ · %@:%@:%@",d[@"severity"],[(d[@"file"]?:d[@"path"]) lastPathComponent],d[@"line"],d[@"column"]]:[NSString stringWithFormat:@"%@. سجل كامل",d[@"path"]?:@"مرحلة البناء"];c.detailTextLabel.font=[UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];c.imageView.image=[UIImage systemImageNamed:[d[@"severity"] containsString:@"error"]?@"xmark.octagon.fill":@"exclamationmark.triangle.fill"];c.imageView.tintColor=[d[@"severity"] containsString:@"error"]?UIColor.systemRedColor:UIColor.systemOrangeColor;if([d[@"severity"] containsString:@"error"])c.textLabel.textColor=UIColor.systemRedColor;c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;}
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i{NSDictionary *d=self.items[i.row];[self.navigationController popViewControllerAnimated:YES];void (^jump)(void)=^{if(self.selection)self.selection(d);};id<UIViewControllerTransitionCoordinator> transition=self.navigationController.transitionCoordinator;if(transition)[transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context){if(!context.isCancelled)jump();}];else dispatch_async(dispatch_get_main_queue(),jump);}
 @end
 
@@ -934,6 +934,130 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
  [host.navigationController pushViewController:ZSTerminalISHTerminalControllerWithRoot(@"local-terminal",root) animated:YES];
 }
 
+// Build 98: pre-build error check for every language + dylib.
+// Honest structural checks only (balanced delimiters, unterminated
+// strings/comments, missing local imports, Logos %end, Swift macro
+// limits, Luau block ends). It never claims a full compile; the real
+// compiler still runs at build time and its diagnostics stay in
+// «تشخيص البناء». Errors are red; tapping jumps to file/line.
+static NSString *TMCStripStringsComments(NSString *text, NSString *ext, NSMutableArray *issues, NSString *rel) {
+ NSMutableString *out=[NSMutableString stringWithCapacity:text.length];
+ BOOL luau=[ext isEqual:@"luau"]||[ext isEqual:@"lua"];
+ NSUInteger i=0,n=text.length,line=1;
+ while(i<n){
+  unichar c=[text characterAtIndex:i];
+  unichar d=i+1<n?[text characterAtIndex:i+1]:0;
+  if(c=='\n'){[out appendString:@"\n"];line++;i++;continue;}
+  // comments
+  if((!luau&&c=='/'&&d=='/')||(luau&&c=='-'&&d=='-'&&!(i+2<n&&[text characterAtIndex:i+2]=='['))){
+   while(i<n&&[text characterAtIndex:i]!='\n'){[out appendString:@" "];i++;}continue;}
+  if(!luau&&c=='/'&&d=='*'){NSUInteger start=line;BOOL closed=NO;[out appendString:@"  "];i+=2;
+   while(i<n){unichar e=[text characterAtIndex:i];if(e=='*'&&i+1<n&&[text characterAtIndex:i+1]=='/'){[out appendString:@"  "];i+=2;closed=YES;break;}
+    if(e=='\n'){[out appendString:@"\n"];line++;}else[out appendString:@" "];i++;}
+   if(!closed)[issues addObject:@{@"file":rel,@"line":@(start),@"column":@1,@"severity":@"error",@"message":@"تعليق /* غير مغلق"}];
+   continue;}
+  if(luau&&c=='-'&&d=='-'&&i+2<n&&[text characterAtIndex:i+2]=='['){NSUInteger start=line;BOOL closed=NO;i+=3;[out appendString:@"   "];
+   while(i<n){unichar e=[text characterAtIndex:i];if(e==']'&&i+1<n&&[text characterAtIndex:i+1]==']'){[out appendString:@"  "];i+=2;closed=YES;break;}
+    if(e=='\n'){[out appendString:@"\n"];line++;}else[out appendString:@" "];i++;}
+   if(!closed)[issues addObject:@{@"file":rel,@"line":@(start),@"column":@1,@"severity":@"error",@"message":@"تعليق --[[ غير مغلق"}];
+   continue;}
+  // strings
+  if(c=='"'||c=='\''||(c=='`'&&([ext isEqual:@"js"]||[ext isEqual:@"ts"]))){
+   unichar q=c;NSUInteger start=line;BOOL closed=NO;[out appendString:@" "];i++;
+   while(i<n){unichar e=[text characterAtIndex:i];
+    if(e=='\\'&&i+1<n){[out appendString:@"  "];i+=2;continue;}
+    if(e==q){[out appendString:@" "];i++;closed=YES;break;}
+    if(e=='\n'){if(q=='`'){[out appendString:@"\n"];line++;i++;continue;}break;}
+    [out appendString:@" "];i++;}
+   if(!closed)[issues addObject:@{@"file":rel,@"line":@(start),@"column":@1,@"severity":@"error",@"message":@"نص غير مغلق (علامة اقتباس ناقصة)"}];
+   continue;}
+  [out appendFormat:@"%C",c];i++;
+ }
+ return out;
+}
+NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
+ NSMutableArray *issues=[NSMutableArray new];
+ if(!root.length)return issues;
+ NSSet *exts=[NSSet setWithArray:@[@"m",@"mm",@"c",@"cpp",@"cc",@"cxx",@"h",@"hh",@"hpp",@"x",@"xm",@"swift",@"js",@"ts",@"luau",@"lua"]];
+ NSDirectoryEnumerator *en=[NSFileManager.defaultManager enumeratorAtPath:root];
+ for(NSString *rel in en){
+  NSString *first=rel.pathComponents.firstObject;
+  if([first hasPrefix:@"."]||[first isEqual:@"build"]||[first isEqual:@"DerivedData"]){[en skipDescendants];continue;}
+  NSString *ext=rel.pathExtension.lowercaseString;
+  if(![exts containsObject:ext])continue;
+  NSString *path=[root stringByAppendingPathComponent:rel];
+  NSDictionary *at=[NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+  if([at[NSFileType] isEqual:NSFileTypeDirectory])continue;
+  if([at[NSFileSize] unsignedLongLongValue]>2*1024*1024)continue;
+  NSString *text=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+  if(!text){[issues addObject:@{@"file":rel,@"path":path,@"line":@1,@"column":@1,@"severity":@"error",@"message":@"تعذرت قراءة الملف كنص UTF-8"}];continue;}
+  if(!text.length&&![ext isEqual:@"h"]){[issues addObject:@{@"file":rel,@"path":path,@"line":@1,@"column":@1,@"severity":@"warning",@"message":@"ملف مصدر فارغ"}];continue;}
+  NSMutableArray *fileIssues=[NSMutableArray new];
+  NSString *clean=TMCStripStringsComments(text,ext,fileIssues,rel);
+  for(NSDictionary *d in fileIssues){NSMutableDictionary *m=[d mutableCopy];m[@"path"]=path;[issues addObject:m];}
+  // balanced delimiters
+  NSMutableArray *stack=[NSMutableArray new];NSUInteger line=1;BOOL reported=NO;
+  NSDictionary *pairs=@{@"}":@"{",@")":@"(",@"]":@"["};
+  for(NSUInteger i=0;i<clean.length&&!reported;i++){
+   unichar c=[clean characterAtIndex:i];
+   if(c=='\n'){line++;continue;}
+   NSString *ch=[NSString stringWithFormat:@"%C",c];
+   if([@[@"{",@"(",@"["] containsObject:ch])[stack addObject:@[ch,@(line)]];
+   else if(pairs[ch]){
+    if(!stack.count||![stack.lastObject[0] isEqual:pairs[ch]]){
+     [issues addObject:@{@"file":rel,@"path":path,@"line":@(line),@"column":@1,@"severity":@"error",@"message":[NSString stringWithFormat:@"قوس إغلاق %@ بلا قوس فتح مقابل",ch]}];reported=YES;}
+    else[stack removeLastObject];
+   }
+  }
+  if(!reported&&stack.count){
+   NSArray *top=stack.lastObject;
+   [issues addObject:@{@"file":rel,@"path":path,@"line":top[1],@"column":@1,@"severity":@"error",@"message":[NSString stringWithFormat:@"قوس %@ غير مغلق",top[0]]}];
+  }
+  // missing local imports
+  NSRegularExpression *imp=[NSRegularExpression regularExpressionWithPattern:@"(?m)^\\s*#(?:import|include)\\s*\"([^\"]+)\"" options:0 error:nil];
+  for(NSTextCheckingResult *m in [imp matchesInString:text options:0 range:NSMakeRange(0,text.length)]){
+   NSString *name=[text substringWithRange:[m rangeAtIndex:1]];
+   NSString *near=[[path stringByDeletingLastPathComponent] stringByAppendingPathComponent:name];
+   NSString *atRoot=[root stringByAppendingPathComponent:name];
+   if(![NSFileManager.defaultManager fileExistsAtPath:near]&&![NSFileManager.defaultManager fileExistsAtPath:atRoot]){
+    NSUInteger ln=[[text substringToIndex:m.range.location] componentsSeparatedByString:@"\n"].count;
+    [issues addObject:@{@"file":rel,@"path":path,@"line":@(ln),@"column":@1,@"severity":@"error",@"message":[NSString stringWithFormat:@"ملف مستورد غير موجود: %@",name]}];
+   }
+  }
+  // Logos blocks
+  if([ext isEqual:@"xm"]||[ext isEqual:@"x"]){
+   NSUInteger hooks=[[clean componentsSeparatedByString:@"%hook"] count]-1+[[clean componentsSeparatedByString:@"%group"] count]-1;
+   NSUInteger ends=[[clean componentsSeparatedByString:@"%end"] count]-1;
+   if(hooks>ends)[issues addObject:@{@"file":rel,@"path":path,@"line":@1,@"column":@1,@"severity":@"error",@"message":@"بلوك Logos بلا %end"}];
+  }
+  // Swift macro limits (closed Apple macro plugin)
+  if([ext isEqual:@"swift"]){
+   for(NSString *bad in @[@"@State ",@"@State(",@"@Observable",@"#Preview",@"@Model"]){
+    NSRange r=[clean rangeOfString:bad];
+    if(r.location!=NSNotFound){
+     NSUInteger ln=[[clean substringToIndex:r.location] componentsSeparatedByString:@"\n"].count;
+     [issues addObject:@{@"file":rel,@"path":path,@"line":@(ln),@"column":@1,@"severity":@"error",@"message":[NSString stringWithFormat:@"%@ غير مدعوم في الستوديو، استخدم @StateObject",[bad stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]]}];
+    }
+   }
+  }
+  // Luau block ends (structural estimate)
+  if([ext isEqual:@"luau"]||[ext isEqual:@"lua"]){
+   NSRegularExpression *kw=[NSRegularExpression regularExpressionWithPattern:@"\\b(function|if|for|while|do|repeat|end|until)\\b" options:0 error:nil];
+   NSInteger depth=0;NSUInteger lastOpen=1;
+   for(NSTextCheckingResult *m in [kw matchesInString:clean options:0 range:NSMakeRange(0,clean.length)]){
+    NSString *w=[clean substringWithRange:m.range];
+    if([w isEqual:@"end"]||[w isEqual:@"until"])depth--;
+    else{depth++;lastOpen=[[clean substringToIndex:m.range.location] componentsSeparatedByString:@"\n"].count;}
+    if(depth<0){NSUInteger ln=[[clean substringToIndex:m.range.location] componentsSeparatedByString:@"\n"].count;
+     [issues addObject:@{@"file":rel,@"path":path,@"line":@(ln),@"column":@1,@"severity":@"error",@"message":@"end زائدة بلا بلوك مقابل"}];depth=0;break;}
+   }
+   if(depth>0)[issues addObject:@{@"file":rel,@"path":path,@"line":@(lastOpen),@"column":@1,@"severity":@"error",@"message":@"بلوك Luau بلا end"}];
+  }
+  if(issues.count>=200)break;
+ }
+ return issues;
+}
+
 @interface StudioEditor : UIViewController
 @property NSString *root;
 @property NSString *filename;
@@ -980,12 +1104,14 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
 @property BOOL logVisible;
 @property UIButton *logToggleItem;
 @property UIButton *closeAllButton;
+@property UIView *resultsBadge;
+@property UIButton *resultsBanner;
 @property UITextView *logView;
 @property(weak) StudioText *logController;
 @property NSString *snapshot;
 @end
 @implementation StudioEditor
-- (void)viewDidLoad { [super viewDidLoad];ApplyTheme(self);self.title=ProjectName(self.root);self.view.backgroundColor=ZSTheme.backgroundColor;self.engine=[CompilerController new];[self.engine loadViewIfNeeded];self.engine.importedProject=self.root;self.engine.lastBuild=nil;NSString *previousBuild=[NSUserDefaults.standardUserDefaults stringForKey:[@"StudioBuild-" stringByAppendingString:self.root.lastPathComponent]];if(previousBuild)self.engine.lastBuild=[Docs() stringByAppendingPathComponent:previousBuild];self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"house"] style:UIBarButtonItemStylePlain target:self action:@selector(home)];self.navigationItem.rightBarButtonItems=@[[self makeBuildButton],[self makeTerminalButton],[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"folder"] style:UIBarButtonItemStylePlain target:self action:@selector(files)],[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] style:UIBarButtonItemStylePlain target:self action:@selector(menu)]];
+- (void)viewDidLoad { [super viewDidLoad];ApplyTheme(self);self.title=ProjectName(self.root);self.view.backgroundColor=ZSTheme.backgroundColor;self.engine=[CompilerController new];[self.engine loadViewIfNeeded];self.engine.importedProject=self.root;self.engine.lastBuild=nil;NSString *previousBuild=[NSUserDefaults.standardUserDefaults stringForKey:[@"StudioBuild-" stringByAppendingString:self.root.lastPathComponent]];if(previousBuild)self.engine.lastBuild=[Docs() stringByAppendingPathComponent:previousBuild];self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"house"] style:UIBarButtonItemStylePlain target:self action:@selector(home)];self.navigationItem.rightBarButtonItems=@[[self makeBuildButton],[self makeResultsButton],[self makeTerminalButton],[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"folder"] style:UIBarButtonItemStylePlain target:self action:@selector(files)],[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] style:UIBarButtonItemStylePlain target:self action:@selector(menu)]];
  UIStackView *s=Stack(self.view);self.layout=s;s.spacing=0;[NSLayoutConstraint activateConstraints:@[[s.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:0],[s.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:0],[s.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:0],[s.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:0]]];
  self.documentPositions=[NSMutableDictionary new];self.draftQueue=dispatch_queue_create("studio.draft",DISPATCH_QUEUE_SERIAL);self.opened=[NSMutableArray new];self.tabScroll=[UIScrollView new];self.tabScroll.showsHorizontalScrollIndicator=NO;self.tabRow=[[UIStackView alloc] initWithFrame:CGRectZero];self.tabRow.axis=UILayoutConstraintAxisHorizontal;self.tabRow.spacing=0;self.tabRow.translatesAutoresizingMaskIntoConstraints=NO;[self.tabScroll addSubview:self.tabRow];[NSLayoutConstraint activateConstraints:@[[self.tabRow.leadingAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.leadingAnchor],[self.tabRow.trailingAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.trailingAnchor],[self.tabRow.topAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.topAnchor],[self.tabRow.bottomAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.bottomAnchor],[self.tabRow.heightAnchor constraintEqualToAnchor:self.tabScroll.frameLayoutGuide.heightAnchor],[self.tabScroll.heightAnchor constraintEqualToConstant:44]]];UIView *tabBar=[UIView new];[tabBar.heightAnchor constraintEqualToConstant:44].active=YES;[s addArrangedSubview:tabBar];self.tabScroll.translatesAutoresizingMaskIntoConstraints=NO;[tabBar addSubview:self.tabScroll];self.closeAllButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.closeAllButton setImage:[UIImage systemImageNamed:@"xmark.square"] forState:UIControlStateNormal];self.closeAllButton.accessibilityLabel=@"اغلقوا جميع المتاجر";self.closeAllButton.tintColor=UIColor.secondaryLabelColor;self.closeAllButton.translatesAutoresizingMaskIntoConstraints=NO;[self.closeAllButton addTarget:self action:@selector(closeAllFiles) forControlEvents:UIControlEventTouchUpInside];[tabBar addSubview:self.closeAllButton];[NSLayoutConstraint activateConstraints:@[[self.tabScroll.leadingAnchor constraintEqualToAnchor:tabBar.leadingAnchor],[self.tabScroll.topAnchor constraintEqualToAnchor:tabBar.topAnchor],[self.tabScroll.bottomAnchor constraintEqualToAnchor:tabBar.bottomAnchor],[self.tabScroll.trailingAnchor constraintEqualToAnchor:self.closeAllButton.leadingAnchor],[self.closeAllButton.trailingAnchor constraintEqualToAnchor:tabBar.trailingAnchor],[self.closeAllButton.topAnchor constraintEqualToAnchor:tabBar.topAnchor],[self.closeAllButton.bottomAnchor constraintEqualToAnchor:tabBar.bottomAnchor],[self.closeAllButton.widthAnchor constraintEqualToConstant:44]]];
  self.tabScroll.backgroundColor=UIColor.secondarySystemBackgroundColor;
@@ -994,6 +1120,7 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
  self.saved=Label(@"محفوظ",10,NO);self.saved.numberOfLines=1;self.saved.textColor=UIColor.secondaryLabelColor;
  for(UIView *v in @[self.language,self.saved]){v.translatesAutoresizingMaskIntoConstraints=NO;[meta addSubview:v];}
  [NSLayoutConstraint activateConstraints:@[[self.language.leadingAnchor constraintEqualToAnchor:meta.leadingAnchor constant:16],[self.language.centerYAnchor constraintEqualToAnchor:meta.centerYAnchor],[self.saved.trailingAnchor constraintEqualToAnchor:meta.trailingAnchor constant:-16],[self.saved.centerYAnchor constraintEqualToAnchor:meta.centerYAnchor],[self.saved.leadingAnchor constraintGreaterThanOrEqualToAnchor:self.language.trailingAnchor constant:12]]];
+ self.resultsBanner=[UIButton buttonWithType:UIButtonTypeSystem];[self.resultsBanner setTitle:@"نجح البناء — عرض نتائج البناء" forState:UIControlStateNormal];[self.resultsBanner setImage:[UIImage systemImageNamed:@"shippingbox.fill"] forState:UIControlStateNormal];self.resultsBanner.backgroundColor=UIColor.systemGreenColor;[self.resultsBanner setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];self.resultsBanner.tintColor=UIColor.whiteColor;self.resultsBanner.titleLabel.font=[UIFont boldSystemFontOfSize:15];[self.resultsBanner.heightAnchor constraintEqualToConstant:46].active=YES;self.resultsBanner.hidden=YES;[self.resultsBanner addTarget:self action:@selector(viewBuildResults) forControlEvents:UIControlEventTouchUpInside];[s addArrangedSubview:self.resultsBanner];
  UIView *code=[UIView new];self.editorContainer=code;[s addArrangedSubview:code];NSLayoutConstraint *codeMinimum=[code.heightAnchor constraintGreaterThanOrEqualToConstant:44];codeMinimum.priority=750;codeMinimum.active=YES;
  self.emptyLabel=Label(@"اختر ملفاً للتحرير",14,NO);self.emptyLabel.textColor=UIColor.secondaryLabelColor;self.emptyLabel.textAlignment=NSTextAlignmentCenter;self.emptyLabel.translatesAutoresizingMaskIntoConstraints=NO;[code addSubview:self.emptyLabel];
  [NSLayoutConstraint activateConstraints:@[[self.emptyLabel.centerXAnchor constraintEqualToAnchor:code.centerXAnchor],[self.emptyLabel.centerYAnchor constraintEqualToAnchor:code.centerYAnchor]]];
@@ -1113,12 +1240,18 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
  dispatch_async(self.draftQueue,^{[NSFileManager.defaultManager removeItemAtPath:draft error:nil];});
  return YES;
 }
+- (void)autosave{
+ // Build 98 autosave guard: never overwrite a non-empty file with
+ // empty editor content automatically; manual save still can.
+ if(self.proEditor&&!self.proEditor.currentText.length&&self.loadedData.length){self.saved.text=@"الحفظ التلقائي متوقف: المحرر فارغ";[self flushDraft];return;}
+ if([self save]){self.saved.text=@"حُفظ تلقائياً";self.saved.textColor=UIColor.systemGreenColor;}
+}
 - (void)editorTextChanged{
- self.pendingDiagnostic=nil;self.diagnosticHint.hidden=YES;self.dirty=YES;self.saved.text=@"غير محفوظ";
+ self.pendingDiagnostic=nil;self.diagnosticHint.hidden=YES;self.dirty=YES;self.saved.text=@"جارٍ الحفظ التلقائي…";self.saved.textColor=UIColor.secondaryLabelColor;
  [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(flushDraft) object:nil];
  [self performSelector:@selector(flushDraft) withObject:nil afterDelay:.3];
- [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(save) object:nil];
- [self performSelector:@selector(save) withObject:nil afterDelay:.8];
+ [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(autosave) object:nil];
+ [self performSelector:@selector(autosave) withObject:nil afterDelay:.8];
 }
 - (void)openFile:(NSString *)f{
  if(![self save])return;
@@ -1244,7 +1377,7 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
 - (void)sourceControl{if(self.busy){Message(self,@"البناء الجاري",@"يرجى الانتظار حتى الانتهاء من البناء قبل تنفيذ عمليات غيت.");return;}[self.proEditor resignEditor];if(![self save])return;__weak typeof(self) weak=self;UIViewController *v=TMCGitController(self.root,^{StudioEditor *editor=weak;if(!editor)return;editor.diagnosticsStamp=nil;editor.cachedDiagnostics=nil;if(editor.editorVisible){if(editor.filename&&![NSFileManager.defaultManager fileExistsAtPath:Child(editor.root,editor.filename)])[editor showEmptyEditor];else[editor recheckDisk];editor.title=ProjectName(editor.root);}});[self.navigationController pushViewController:v animated:YES];}
 - (UIBarButtonItem *)makeTerminalButton{UIBarButtonItem *button=[[UIBarButtonItem alloc]initWithImage:[UIImage systemImageNamed:@"terminal"] style:UIBarButtonItemStylePlain target:self action:@selector(openLinuxTerminal)];button.accessibilityLabel=@"محطة طرفية من طراز Linux";button.accessibilityIdentifier=@"project-linux-terminal";return button;}
 - (void)openLinuxTerminal {[self endEditing];if(![self save])return;OpenLinuxProjectTerminal(self,self.root);}
-- (void)menu{[self endEditing];UIAlertController *a=[UIAlertController alertControllerWithTitle:@"عمليات المشروع" message:self.filename preferredStyle:UIAlertControllerStyleActionSheet];NSArray *titles=@[@"ملف جديد",@"إعادة تسمية الملف الحالي",@"إعدادات المشروع",@"تشخيص البناء",@"بحث واستبدال",@"مشاركة الملف الحالي",@"نتائج البناء",@"Git"];for(NSUInteger n=0;n<titles.count;n++)[a addAction:[UIAlertAction actionWithTitle:titles[n] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){if(n<2)[self fileDialog:n==1];if(n==2)[self projectSettings];if(n==3)[self diagnostics];if(n==4)[self search];if(n==5)[self shareSource];if(n==6)[self shareBuild];if(n==7)[self sourceControl];}]];[a addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];a.popoverPresentationController.barButtonItem=self.navigationItem.rightBarButtonItems.lastObject;[self presentViewController:a animated:YES completion:nil];}
+- (void)menu{[self endEditing];UIAlertController *a=[UIAlertController alertControllerWithTitle:@"عمليات المشروع" message:self.filename preferredStyle:UIAlertControllerStyleActionSheet];NSArray *titles=@[@"ملف جديد",@"إعادة تسمية الملف الحالي",@"إعدادات المشروع",@"فحص الأخطاء قبل البناء",@"تشخيص البناء",@"بحث واستبدال",@"مشاركة الملف الحالي",@"نتائج البناء",@"Git"];for(NSUInteger n=0;n<titles.count;n++)[a addAction:[UIAlertAction actionWithTitle:titles[n] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){if(n<2)[self fileDialog:n==1];if(n==2)[self projectSettings];if(n==3)[self preBuildCheck];if(n==4)[self diagnostics];if(n==5)[self search];if(n==6)[self shareSource];if(n==7)[self viewBuildResults];if(n==8)[self sourceControl];}]];[a addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];a.popoverPresentationController.barButtonItem=self.navigationItem.rightBarButtonItems.lastObject;[self presentViewController:a animated:YES completion:nil];}
 - (void)projectSettings{if(![self save])return;StudioProjectSettings *v=[[StudioProjectSettings alloc] initWithStyle:UITableViewStyleInsetGrouped];v.root=self.root;__weak typeof(self) weakSelf=self;v.completion=^{StudioEditor *editor=weakSelf;if(editor)editor.title=ProjectName(editor.root);};[self.navigationController pushViewController:v animated:YES];}
 - (void)search{[self.proEditor showSearch];}
 - (NSArray *)diagnosticItems {
@@ -1288,6 +1421,31 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
 - (void)shareSource{if(![self save])return;NSString *p=Child(self.root,self.filename);if(!p)return;[self shareURLs:@[[NSURL fileURLWithPath:p]] from:self.navigationItem.rightBarButtonItems.lastObject];}
 - (void)shareURLs:(NSArray *)urls from:(UIBarButtonItem *)bar{if(!urls.count){Message(self,@"ليس بعد",@"من فضلك أكمل البناء أولاً.");return;}UIActivityViewController *v=[[UIActivityViewController alloc] initWithActivityItems:urls applicationActivities:nil];v.popoverPresentationController.barButtonItem=bar;if(!bar){v.popoverPresentationController.sourceView=self.view;v.popoverPresentationController.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height-80,1,1);}[self presentViewController:v animated:YES completion:nil];}
 - (void)shareBuild{if(!self.engine.lastBuild){Message(self,@"ليس بعد",@"من فضلك أكمل البناء أولاً.");return;}NSMutableArray *urls=[NSMutableArray new];NSData *rd=[NSData dataWithContentsOfFile:[self.engine.lastBuild stringByAppendingPathComponent:@"report.json"]];NSDictionary *report=rd?[NSJSONSerialization JSONObjectWithData:rd options:0 error:nil]:nil;NSMutableArray *names=[@[@"report.json",@"build.log",@"symbols.json",@"provenance.json",@"filter.plist",@"control"] mutableCopy];NSArray *named=report[@"namedArtifacts"];if([named isKindOfClass:NSArray.class]&&named.count)[names addObjectsFromArray:named];else[names addObjectsFromArray:@[@"Smoke.dylib",@"MobileTweak.deb"]];for(NSString *f in names){NSString *p=[self.engine.lastBuild stringByAppendingPathComponent:f];if(p&&[NSFileManager.defaultManager fileExistsAtPath:p])[urls addObject:[NSURL fileURLWithPath:p]];}[self shareURLs:urls from:self.navigationItem.rightBarButtonItems.lastObject];}
+
+- (UIBarButtonItem *)makeResultsButton{
+ UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
+ [button setImage:[UIImage systemImageNamed:@"shippingbox"] forState:UIControlStateNormal];
+ button.accessibilityLabel=@"نتائج البناء";
+ [button addTarget:self action:@selector(viewBuildResults) forControlEvents:UIControlEventTouchUpInside];
+ UIView *badge=[UIView new];badge.backgroundColor=UIColor.systemRedColor;badge.layer.cornerRadius=5;badge.translatesAutoresizingMaskIntoConstraints=NO;badge.hidden=YES;badge.userInteractionEnabled=NO;
+ [button addSubview:badge];self.resultsBadge=badge;
+ [NSLayoutConstraint activateConstraints:@[[badge.widthAnchor constraintEqualToConstant:10],[badge.heightAnchor constraintEqualToConstant:10],[badge.topAnchor constraintEqualToAnchor:button.topAnchor constant:2],[badge.trailingAnchor constraintEqualToAnchor:button.trailingAnchor constant:-2]]];
+ return [[UIBarButtonItem alloc] initWithCustomView:button];
+}
+- (void)showPreBuildIssues:(NSArray *)issues{
+ StudioDiagnostics *v=[[StudioDiagnostics alloc] initWithStyle:UITableViewStylePlain];
+ v.root=self.root;v.items=issues;
+ v.logText=@"فحص بنيوي قبل البناء: أقواس ونصوص وتعليقات واستيرادات وبلوكات. لا يغني عن المترجم؛ أخطاء التجميع الكاملة تظهر في تشخيص البناء بعد البناء.";
+ __weak typeof(self) w=self;v.selection=^(NSDictionary *d){[w jumpToDiagnostic:d];};
+ [self.navigationController pushViewController:v animated:YES];
+ dispatch_async(dispatch_get_main_queue(),^{v.title=@"فحص الأخطاء قبل البناء";});
+}
+- (void)preBuildCheck{
+ if(![self save])return;
+ NSArray *issues=TMCPreBuildDiagnostics(self.root);
+ if(!issues.count){Message(self,@"فحص الأخطاء قبل البناء",@"لا أخطاء بنيوية ظاهرة. الفحص لا يغني عن المترجم؛ أخطاء التجميع تظهر بعد البناء في تشخيص البناء.");return;}
+ [self showPreBuildIssues:issues];
+}
 - (UIBarButtonItem *)makeBuildButton{
  __weak typeof(self) w=self;
  UIAction *build=[UIAction actionWithTitle:@"بناء" image:[UIImage systemImageNamed:@"play.fill"] identifier:nil handler:^(UIAction *a){[w build];}];
@@ -1297,7 +1455,7 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
  UIAction *results=[UIAction actionWithTitle:@"نتائج بناء الحصة" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *a){[w shareBuild];}];
  UIBarButtonItem *button=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"play.fill"] style:UIBarButtonItemStylePlain target:nil action:nil];button.accessibilityLabel=@"عمليات البناء";button.menu=[UIMenu menuWithTitle:@"عمليات البناء" children:@[build,[UIAction actionWithTitle:@"بناء الاستعداد" image:[UIImage systemImageNamed:@"stop.circle"] identifier:nil handler:^(UIAction *a){[w cancelPreparingBuild];}],clean,rebuild,view,results]];return button;
 }
-- (void)viewBuildResults{StudioBuildResults *v=[[StudioBuildResults alloc] initWithStyle:UITableViewStyleInsetGrouped];v.directory=self.engine.lastBuild;v.projectName=ProjectName(self.root);[self.navigationController pushViewController:v animated:YES];}
+- (void)viewBuildResults{if(!self.engine.lastBuild){Message(self,@"نتائج البناء",@"ابنِ المشروع أولاً، وبعدها تظهر النتائج هنا.");return;}self.resultsBadge.hidden=YES;self.resultsBanner.hidden=YES;StudioBuildResults *v=[[StudioBuildResults alloc] initWithStyle:UITableViewStyleInsetGrouped];v.directory=self.engine.lastBuild;v.projectName=ProjectName(self.root);[self.navigationController pushViewController:v animated:YES];}
 - (void)updateLogVisibility{BOOL shown=self.logVisible&&!self.keyboardVisible;self.consolePanel.hidden=!shown;[self.logToggleItem setImage:[UIImage systemImageNamed:shown?@"chevron.down.square.fill":@"terminal"]?:[UIImage systemImageNamed:shown?@"terminal.fill":@"terminal"] forState:UIControlStateNormal];self.logToggleItem.tintColor=shown?UIColor.labelColor:UIColor.secondaryLabelColor;self.logToggleItem.accessibilityLabel=shown?@"مخبأ":@"طراز Build Log";self.logToggleItem.accessibilityValue=shown?@"مخزي":@"Hidden";}
 - (void)toggleLog{
  self.logVisible=self.consolePanel.hidden;
@@ -1319,7 +1477,20 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
  if(error){Message(self,@"التنظيف الجزئي",error.localizedDescription);return NO;}[NSFileManager.defaultManager removeItemAtPath:history error:nil];[NSUserDefaults.standardUserDefaults removeObjectForKey:[@"StudioBuild-" stringByAppendingString:self.root.lastPathComponent]];
  self.snapshot=nil;self.engine.lastBuild=nil;self.engine.lastPackage=nil;self.engine.importedProject=self.root;self.jumpRevision++;self.diagnosticHint.hidden=YES;self.logTitle.text=@"سجل البناء";self.logDetail.text=@"مجمّعة من المشروع";self.logTitle.textColor=UIColor.labelColor;self.logDetail.textColor=UIColor.secondaryLabelColor;self.logIcon.tintColor=UIColor.labelColor;self.saved.text=@"تم تنظيف ذاكرة البناء";self.logVisible=NO;[self updateLogVisibility];return YES;
 }
-- (void)build{[self performQueuedBuild];}
+- (void)build{
+ if(self.busy)return;
+ if(![self save])return;
+ NSArray *issues=TMCPreBuildDiagnostics(self.root);
+ NSMutableArray *errors=[NSMutableArray new];
+ for(NSDictionary *d in issues)if([d[@"severity"] isEqual:@"error"])[errors addObject:d];
+ if(!errors.count){[self performQueuedBuild];return;}
+ NSDictionary *first=errors.firstObject;
+ UIAlertController *a=[UIAlertController alertControllerWithTitle:@"أخطاء قبل البناء" message:[NSString stringWithFormat:@"وجد الفحص %lu خطأ. أول خطأ: %@:%@ — %@",(unsigned long)errors.count,first[@"file"],first[@"line"],first[@"message"]] preferredStyle:UIAlertControllerStyleAlert];
+ [a addAction:[UIAlertAction actionWithTitle:@"عرض الأخطاء" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[self showPreBuildIssues:issues];}]];
+ [a addAction:[UIAlertAction actionWithTitle:@"بناء رغم ذلك" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){[self performQueuedBuild];}]];
+ [a addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];
+ [self presentViewController:a animated:YES completion:nil];
+}
 - (void)performQueuedBuild{
  if(self.busy||![self save])return;
  self.engine.cancelRequested=NO;
@@ -1346,7 +1517,7 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
 }
 - (void)cancelPreparingBuild{[self.snapshotProgress cancel];self.engine.cancelRequested=YES;}
 
-- (void)refreshBuild{if(self.busy&&!self.engine.hasBuilt&&self.engine.lastBuild&&![NSFileManager.defaultManager fileExistsAtPath:[self.engine.lastBuild stringByAppendingPathComponent:@"report.json"]]){self.busy=NO;[self.buildProgress finishWithSuccess:NO];ZSBuildBackgroundEnd(self.buildBackgroundTask);self.buildBackgroundTask=UIBackgroundTaskInvalid;[[TMCGitAutomation shared] buildFinished:self.root success:NO];[self.timer invalidate];self.timer=nil;self.logTitle.text=@"لم يكتمل البناء";self.logDetail.text=self.engine.console.text?:@"لم يتم حفظ تقرير البناء، تحقق من العدد المتبقي من مساحة التخزين";self.logIcon.image=[UIImage systemImageNamed:@"xmark.circle.fill"];self.logIcon.tintColor=UIColor.systemRedColor;self.logTitle.textColor=UIColor.systemRedColor;self.logDetail.textColor=UIColor.systemRedColor;self.navigationItem.rightBarButtonItems.firstObject.enabled=YES;return;}NSString *report=[self.engine.lastBuild stringByAppendingPathComponent:@"report.json"];BOOL done=!self.engine.hasBuilt&&report&&[NSFileManager.defaultManager fileExistsAtPath:report];NSString *status=self.engine.console.text?:@"البناء الجاري";if(done){NSDictionary *r=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:report] options:0 error:nil];BOOL success=[r[@"success"] boolValue];if(self.busy){[self.buildProgress finishWithSuccess:success];ZSBuildBackgroundEnd(self.buildBackgroundTask);self.buildBackgroundTask=UIBackgroundTaskInvalid;}BOOL finishedBuild=self.busy;if(finishedBuild)[[TMCGitAutomation shared] buildFinished:self.root success:success];self.logTitle.text=success?@"نجح البناء":@"فشل البناء";self.logIcon.image=[UIImage systemImageNamed:success?@"checkmark.circle.fill":@"xmark.circle.fill"];self.logIcon.tintColor=success?UIColor.systemGreenColor:UIColor.systemRedColor;if(success&&finishedBuild)[ZSTheme playCompletionFeedback];self.busy=NO;[self.proEditor setEditable:YES];self.logVisible=YES;self.logTitle.textColor=success?UIColor.systemGreenColor:UIColor.systemRedColor;[self updateLogVisibility];[self.timer invalidate];self.timer=nil;self.navigationItem.rightBarButtonItems.firstObject.enabled=YES;[NSUserDefaults.standardUserDefaults setObject:self.engine.lastBuild.lastPathComponent forKey:[@"StudioBuild-" stringByAppendingString:self.root.lastPathComponent]];NSArray *diagnostics=[self diagnosticItems];TMCRecordRebuildDiagnostics(self.root,self.engine.lastBuild,diagnostics);NSDictionary *first=nil;for(NSDictionary *d in diagnostics)if([d[@"severity"] containsString:@"error"]){first=d;break;}self.logDetail.textColor=success?UIColor.secondaryLabelColor:UIColor.systemRedColor;self.logDetail.text=success?[NSString stringWithFormat:@"%@الفردالشفرة المصدرية · %lu- العملية التي سيتم التحقق منها",r[@"sourceCount"]?:@"—",(unsigned long)diagnostics.count]:first[@"message"]?:@"فشل البناء، نقر لمعرفة لماذا";}else{self.logTitle.text=@"مجمعة على الإنترنت";self.logIcon.image=[UIImage systemImageNamed:@"gearshape.2"];self.logIcon.tintColor=UIColor.labelColor;NSArray *lines=[status componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];NSString *last=@"إعداد سلاسل الأدوات...";for(NSString *line in lines)if(line.length)last=line;self.logDetail.text=last;}if(self.logView){NSString *p=[self.engine.lastBuild stringByAppendingPathComponent:@"build.log"];[self.logController updateLog:[NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:nil]?:status];}}
+- (void)refreshBuild{if(self.busy&&!self.engine.hasBuilt&&self.engine.lastBuild&&![NSFileManager.defaultManager fileExistsAtPath:[self.engine.lastBuild stringByAppendingPathComponent:@"report.json"]]){self.busy=NO;[self.buildProgress finishWithSuccess:NO];ZSBuildBackgroundEnd(self.buildBackgroundTask);self.buildBackgroundTask=UIBackgroundTaskInvalid;[[TMCGitAutomation shared] buildFinished:self.root success:NO];[self.timer invalidate];self.timer=nil;self.logTitle.text=@"لم يكتمل البناء";self.logDetail.text=self.engine.console.text?:@"لم يتم حفظ تقرير البناء، تحقق من العدد المتبقي من مساحة التخزين";self.logIcon.image=[UIImage systemImageNamed:@"xmark.circle.fill"];self.logIcon.tintColor=UIColor.systemRedColor;self.logTitle.textColor=UIColor.systemRedColor;self.logDetail.textColor=UIColor.systemRedColor;self.navigationItem.rightBarButtonItems.firstObject.enabled=YES;return;}NSString *report=[self.engine.lastBuild stringByAppendingPathComponent:@"report.json"];BOOL done=!self.engine.hasBuilt&&report&&[NSFileManager.defaultManager fileExistsAtPath:report];NSString *status=self.engine.console.text?:@"البناء الجاري";if(done){NSDictionary *r=[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:report] options:0 error:nil];BOOL success=[r[@"success"] boolValue];if(self.busy){[self.buildProgress finishWithSuccess:success];ZSBuildBackgroundEnd(self.buildBackgroundTask);self.buildBackgroundTask=UIBackgroundTaskInvalid;}BOOL finishedBuild=self.busy;if(finishedBuild)[[TMCGitAutomation shared] buildFinished:self.root success:success];self.logTitle.text=success?@"نجح البناء":@"فشل البناء";self.logIcon.image=[UIImage systemImageNamed:success?@"checkmark.circle.fill":@"xmark.circle.fill"];self.logIcon.tintColor=success?UIColor.systemGreenColor:UIColor.systemRedColor;if(success&&finishedBuild){[ZSTheme playCompletionFeedback];self.resultsBadge.hidden=NO;self.resultsBanner.hidden=NO;}self.busy=NO;[self.proEditor setEditable:YES];self.logVisible=YES;self.logTitle.textColor=success?UIColor.systemGreenColor:UIColor.systemRedColor;[self updateLogVisibility];[self.timer invalidate];self.timer=nil;self.navigationItem.rightBarButtonItems.firstObject.enabled=YES;[NSUserDefaults.standardUserDefaults setObject:self.engine.lastBuild.lastPathComponent forKey:[@"StudioBuild-" stringByAppendingString:self.root.lastPathComponent]];NSArray *diagnostics=[self diagnosticItems];TMCRecordRebuildDiagnostics(self.root,self.engine.lastBuild,diagnostics);NSDictionary *first=nil;for(NSDictionary *d in diagnostics)if([d[@"severity"] containsString:@"error"]){first=d;break;}self.logDetail.textColor=success?UIColor.secondaryLabelColor:UIColor.systemRedColor;self.logDetail.text=success?[NSString stringWithFormat:@"%@الفردالشفرة المصدرية · %lu- العملية التي سيتم التحقق منها",r[@"sourceCount"]?:@"—",(unsigned long)diagnostics.count]:first[@"message"]?:@"فشل البناء، نقر لمعرفة لماذا";}else{self.logTitle.text=@"مجمعة على الإنترنت";self.logIcon.image=[UIImage systemImageNamed:@"gearshape.2"];self.logIcon.tintColor=UIColor.labelColor;NSArray *lines=[status componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];NSString *last=@"إعداد سلاسل الأدوات...";for(NSString *line in lines)if(line.length)last=line;self.logDetail.text=last;}if(self.logView){NSString *p=[self.engine.lastBuild stringByAppendingPathComponent:@"build.log"];[self.logController updateLog:[NSString stringWithContentsOfFile:p encoding:NSUTF8StringEncoding error:nil]?:status];}}
 - (void)logDiagnostics{[self dismissViewControllerAnimated:YES completion:^{[self diagnostics];}];}
 - (void)logResults{self.logView=nil;[self dismissViewControllerAnimated:YES completion:^{[self viewBuildResults];}];}
 - (void)logShare{NSString *path=[self.engine.lastBuild stringByAppendingPathComponent:@"build.log"];NSData *data=path?[NSData dataWithContentsOfFile:path]:nil;if(!data.length){Message(self.presentedViewController?:self,@"لا سجل",@"الرجاء تشغيل البناء أولا.");return;}NSString *dir=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];[NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];NSString *copy=[dir stringByAppendingPathComponent:@"DemoStudio-BuildLog.txt"];NSError *error=nil;if(![data writeToFile:copy options:NSDataWritingAtomic error:&error]){Message(self.presentedViewController?:self,@"قطاع التصدير",error.localizedDescription);return;}UIViewController *presenter=self.presentedViewController?:self;UIActivityViewController *share=[[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:copy]] applicationActivities:nil];share.popoverPresentationController.sourceView=presenter.view;share.popoverPresentationController.sourceRect=CGRectMake(presenter.view.bounds.size.width/2,40,1,1);[presenter presentViewController:share animated:YES completion:nil];}
@@ -1357,20 +1528,71 @@ static void OpenLinuxProjectTerminal(UIViewController *host,NSString *root){
 
 @interface StudioCreate : UITableViewController
 @property NSMutableArray<UITextField *> *fields;
-@property UISegmentedControl *kind;
+@property NSInteger selectedLanguage;
+@property NSMutableArray<UIButton *> *languageCards;
 @end
 @implementation StudioCreate
-- (void)viewDidLoad{[super viewDidLoad];ApplyTheme(self);self.title=@"مشروع جديد";self.fields=[NSMutableArray new];NSArray *values=@[@"HelloPocket",@"com.example.hellopocket",@"المطور",@"1.0.0",@"com.example.target"];NSArray *labels=@[@"اسم المشروع",@"معرّف الحزمة",@"المؤلف",@"الإصدار",@"معرّف التطبيق المستهدف"];for(NSUInteger i=0;i<values.count;i++){UITextField *f=[UITextField new];f.text=values[i];f.placeholder=labels[i];f.accessibilityLabel=labels[i];f.autocorrectionType=UITextAutocorrectionTypeNo;f.autocapitalizationType=UITextAutocapitalizationTypeNone;f.font=[UIFont systemFontOfSize:14];[self.fields addObject:f];}self.kind=[[UISegmentedControl alloc] initWithItems:@[@"Objective-C",@"Logos",@"مكتبة ديناميكية"]];self.kind.selectedSegmentIndex=0;self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"إنشاء" style:UIBarButtonItemStyleDone target:self action:@selector(createProject)];}
+- (void)viewDidLoad{[super viewDidLoad];ApplyTheme(self);self.title=@"مشروع جديد";self.fields=[NSMutableArray new];NSArray *values=@[@"HelloPocket",@"com.example.hellopocket",@"المطور",@"1.0.0",@"com.example.target"];NSArray *labels=@[@"اسم المشروع",@"معرّف الحزمة",@"المؤلف",@"الإصدار",@"معرّف التطبيق المستهدف"];for(NSUInteger i=0;i<values.count;i++){UITextField *f=[UITextField new];f.text=values[i];f.placeholder=labels[i];f.accessibilityLabel=labels[i];f.autocorrectionType=UITextAutocorrectionTypeNo;f.autocapitalizationType=UITextAutocapitalizationTypeNone;f.font=[UIFont systemFontOfSize:14];[self.fields addObject:f];}self.selectedLanguage=0;self.languageCards=[NSMutableArray new];self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc] initWithTitle:@"إنشاء" style:UIBarButtonItemStyleDone target:self action:@selector(createProject)];}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t{return 2;}
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s{return s==0?1:5;}
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s{return ZSStudioLocalized(s==0?@"نوع المشروع":@"معلومات المشروع");}
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s{return nil;}
-- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i{UITableViewCell *c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];UIView *v=nil;if(i.section==0)v=self.kind;else{UILabel *caption=Label(@[@"اسم المشروع",@"معرّف الحزمة",@"المؤلف",@"الإصدار",@"معرّف التطبيق المستهدف"][i.row],10,NO);caption.textColor=UIColor.secondaryLabelColor;UIStackView *fieldStack=[[UIStackView alloc] initWithArrangedSubviews:@[caption,self.fields[i.row]]];fieldStack.axis=UILayoutConstraintAxisVertical;fieldStack.spacing=6;v=fieldStack;}v.translatesAutoresizingMaskIntoConstraints=NO;[c.contentView addSubview:v];[NSLayoutConstraint activateConstraints:@[[v.leadingAnchor constraintEqualToAnchor:c.contentView.leadingAnchor constant:16],[v.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-16],[v.topAnchor constraintEqualToAnchor:c.contentView.topAnchor constant:12],[v.bottomAnchor constraintEqualToAnchor:c.contentView.bottomAnchor constant:-12],[v.heightAnchor constraintGreaterThanOrEqualToConstant:32]]];return c;}
-- (void)createProject{[self.view endEditing:YES];NSString *name=[self.fields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];NSString *package=self.fields[1].text,*author=self.fields[2].text,*version=self.fields[3].text,*target=self.fields[4].text;if(!NameOK(name)){Message(self,@"اسم مشروع غير صالح",@"أدخل اسم المشروع.");return;}NSRegularExpression *idRegex=[NSRegularExpression regularExpressionWithPattern:@"^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$" options:0 error:nil];if(![idRegex numberOfMatchesInString:package options:0 range:NSMakeRange(0,package.length)]||!author.length||!version.length||[version rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location!=NSNotFound||[author containsString:@"\n"]||![idRegex numberOfMatchesInString:target options:0 range:NSMakeRange(0,target.length)]){Message(self,@"معلومات المشروع غير صالحة",@"أدخل معرّف حزمة ومعرّف تطبيق مستهدف صالحين، واسم مؤلف وإصداراً.");return;}NSString *root=[Projects() stringByAppendingPathComponent:name];if([NSFileManager.defaultManager fileExistsAtPath:root]){Message(self,@"المشروع موجود بالفعل",@"اختر اسماً آخر.");return;}NSString *temp=[Projects() stringByAppendingPathComponent:[@".creating-" stringByAppendingString:NSUUID.UUID.UUIDString]];NSError *e=nil;BOOL ok=[NSFileManager.defaultManager createDirectoryAtPath:temp withIntermediateDirectories:YES attributes:nil error:&e];BOOL logos=self.kind.selectedSegmentIndex==1,lib=self.kind.selectedSegmentIndex==2;NSString *source=logos?@"Tweak.xm":@"Tweak.m";
- NSString *code=logos?@"#import <UIKit/UIKit.h>\n\n%hook UIViewController\n- (void)viewDidAppear:(BOOL)animated {\n    %orig;\n    NSLog(@\"Built on iPhone\");\n}\n%end\n":@"#import <Foundation/Foundation.h>\n\n@interface PocketGreeting : NSObject\n+ (NSString *)message;\n@end\n\n@implementation PocketGreeting\n+ (NSString *)message {\n    return @\"Hello from iPhone\";\n}\n@end\n";
- if(ok)ok=[code writeToFile:[temp stringByAppendingPathComponent:source] atomically:YES encoding:NSUTF8StringEncoding error:&e];NSString *product=[package componentsSeparatedByString:@"."].lastObject;
- NSMutableDictionary *config=[@{@"name":name,@"productName":product.length>24?[product substringToIndex:24]:product,@"sources":@[source],@"frameworks":logos?@[@"Foundation",@"UIKit",@"CydiaSubstrate"]:@[@"Foundation",@"UIKit"],@"package":@(!lib),@"optimization":GlobalOptimization()} mutableCopy];if(!lib)[config removeObjectForKey:@"package"];if(ok)ok=JSONWrite(config,[temp stringByAppendingPathComponent:@"MobileCompiler.json"],&e);
- if(ok&&!lib){NSDictionary *filter=@{@"Filter":@{@"Bundles":@[target]}};NSData *data=[NSPropertyListSerialization dataWithPropertyList:filter format:NSPropertyListXMLFormat_v1_0 options:0 error:&e];ok=data&&[data writeToFile:[temp stringByAppendingPathComponent:[name stringByAppendingString:@".plist"]] options:NSDataWritingAtomic error:&e];NSString *control=[NSString stringWithFormat:@"Package: %@\nName: %@\nVersion: %@\nArchitecture: iphoneos-arm64\nDescription: Built with Pocket Studio\nMaintainer: %@\nAuthor: %@\nSection: Tweaks\n",package,name,version,author,author];if(ok)ok=[control writeToFile:[temp stringByAppendingPathComponent:@"control"] atomically:YES encoding:NSUTF8StringEncoding error:&e];}if(ok)ok=[NSFileManager.defaultManager moveItemAtPath:temp toPath:root error:&e];if(!ok){Message(self,@"فشل في خلق",e.localizedDescription?:@"يرجى التحقق من مساحة التخزين");return;}MarkSaved(root);StudioEditor *v=[StudioEditor new];v.root=root;NSMutableArray *controllers=[self.navigationController.viewControllers mutableCopy];[controllers removeLastObject];[controllers addObject:v];[self.navigationController setViewControllers:controllers animated:YES];}
+- (void)pickLanguage:(UIButton *)sender{self.selectedLanguage=sender.tag;[self refreshLanguageCards];}
+- (void)refreshLanguageCards{for(UIButton *card in self.languageCards){BOOL on=card.tag==self.selectedLanguage;card.layer.borderWidth=on?2.5:0.6;card.layer.borderColor=(on?ZSTheme.accentColor:UIColor.separatorColor).CGColor;card.alpha=on?1:0.75;}}
+- (UIView *)languageCardsView{
+ // Build 98: same equal colored cards as the IPA language picker.
+ NSArray *names=@[@"Logos",@"Objective-C",@"Objective-C++",@"C",@"C++",@"Swift"];
+ NSArray *symbols=@[@"wand.and.stars",@"curlybraces",@"curlybraces.square",@"chevron.left.forwardslash.chevron.right",@"plus.square",@"swift"];
+ NSArray *colors=@[UIColor.systemPurpleColor,UIColor.systemBlueColor,UIColor.systemIndigoColor,UIColor.systemTealColor,UIColor.systemOrangeColor,UIColor.systemRedColor];
+ UIStackView *grid=[UIStackView new];grid.axis=UILayoutConstraintAxisVertical;grid.spacing=12;
+ [self.languageCards removeAllObjects];
+ for(NSUInteger r=0;r<3;r++){
+  UIStackView *row=[UIStackView new];row.axis=UILayoutConstraintAxisHorizontal;row.spacing=12;row.distribution=UIStackViewDistributionFillEqually;
+  for(NSUInteger j=r*2;j<r*2+2;j++){
+   UIButton *card=[UIButton buttonWithType:UIButtonTypeSystem];card.tag=(NSInteger)j;
+   card.backgroundColor=ZSTheme.cardColor;card.layer.cornerRadius=20;card.layer.cornerCurve=kCACornerCurveContinuous;
+   card.layer.shadowColor=UIColor.blackColor.CGColor;card.layer.shadowOpacity=0.10;card.layer.shadowRadius=10;card.layer.shadowOffset=CGSizeMake(0,4);
+   [card.heightAnchor constraintEqualToConstant:104].active=YES;
+   UIView *tile=[UIView new];tile.backgroundColor=colors[j];tile.layer.cornerRadius=15;tile.layer.cornerCurve=kCACornerCurveContinuous;tile.userInteractionEnabled=NO;tile.translatesAutoresizingMaskIntoConstraints=NO;
+   UIImageView *icon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbols[j] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:24 weight:UIImageSymbolWeightSemibold]]];
+   icon.tintColor=UIColor.whiteColor;icon.contentMode=UIViewContentModeCenter;icon.translatesAutoresizingMaskIntoConstraints=NO;
+   [tile addSubview:icon];[card addSubview:tile];
+   UILabel *name=[UILabel new];name.text=names[j];name.font=[UIFont boldSystemFontOfSize:16];name.textColor=UIColor.labelColor;name.textAlignment=NSTextAlignmentCenter;name.numberOfLines=2;name.userInteractionEnabled=NO;name.translatesAutoresizingMaskIntoConstraints=NO;
+   [card addSubview:name];
+   [NSLayoutConstraint activateConstraints:@[[tile.centerXAnchor constraintEqualToAnchor:card.centerXAnchor],[tile.topAnchor constraintEqualToAnchor:card.topAnchor constant:14],[tile.widthAnchor constraintEqualToConstant:50],[tile.heightAnchor constraintEqualToConstant:50],[icon.centerXAnchor constraintEqualToAnchor:tile.centerXAnchor],[icon.centerYAnchor constraintEqualToAnchor:tile.centerYAnchor],[name.topAnchor constraintEqualToAnchor:tile.bottomAnchor constant:7],[name.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:6],[name.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-6]]];
+   [card addTarget:self action:@selector(pickLanguage:) forControlEvents:UIControlEventTouchUpInside];
+   [self.languageCards addObject:card];[row addArrangedSubview:card];
+  }
+  [grid addArrangedSubview:row];
+ }
+ [self refreshLanguageCards];
+ return grid;
+}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i{UITableViewCell *c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];c.selectionStyle=UITableViewCellSelectionStyleNone;UIView *v=nil;if(i.section==0)v=[self languageCardsView];else{UILabel *caption=Label(@[@"اسم المشروع",@"معرّف الحزمة",@"المؤلف",@"الإصدار",@"معرّف التطبيق المستهدف"][i.row],10,NO);caption.textColor=UIColor.secondaryLabelColor;UIStackView *fieldStack=[[UIStackView alloc] initWithArrangedSubviews:@[caption,self.fields[i.row]]];fieldStack.axis=UILayoutConstraintAxisVertical;fieldStack.spacing=6;v=fieldStack;}v.translatesAutoresizingMaskIntoConstraints=NO;[c.contentView addSubview:v];[NSLayoutConstraint activateConstraints:@[[v.leadingAnchor constraintEqualToAnchor:c.contentView.leadingAnchor constant:16],[v.trailingAnchor constraintEqualToAnchor:c.contentView.trailingAnchor constant:-16],[v.topAnchor constraintEqualToAnchor:c.contentView.topAnchor constant:12],[v.bottomAnchor constraintEqualToAnchor:c.contentView.bottomAnchor constant:-12],[v.heightAnchor constraintGreaterThanOrEqualToConstant:32]]];return c;}
+- (void)createProject{[self.view endEditing:YES];NSString *name=[self.fields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];NSString *package=self.fields[1].text,*author=self.fields[2].text,*version=self.fields[3].text,*target=self.fields[4].text;if(!NameOK(name)){Message(self,@"اسم مشروع غير صالح",@"أدخل اسم المشروع.");return;}NSRegularExpression *idRegex=[NSRegularExpression regularExpressionWithPattern:@"^[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$" options:0 error:nil];if(![idRegex numberOfMatchesInString:package options:0 range:NSMakeRange(0,package.length)]||!author.length||!version.length||[version rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location!=NSNotFound||[author containsString:@"\n"]||![idRegex numberOfMatchesInString:target options:0 range:NSMakeRange(0,target.length)]){Message(self,@"معلومات المشروع غير صالحة",@"أدخل معرّف حزمة ومعرّف تطبيق مستهدف صالحين، واسم مؤلف وإصداراً.");return;}NSString *root=[Projects() stringByAppendingPathComponent:name];if([NSFileManager.defaultManager fileExistsAtPath:root]){Message(self,@"المشروع موجود بالفعل",@"اختر اسماً آخر.");return;}NSString *temp=[Projects() stringByAppendingPathComponent:[@".creating-" stringByAppendingString:NSUUID.UUID.UUIDString]];NSError *e=nil;BOOL ok=[NSFileManager.defaultManager createDirectoryAtPath:temp withIntermediateDirectories:YES attributes:nil error:&e];NSArray *langKeys=@[@"logos",@"objc",@"objcxx",@"c",@"cpp",@"swift"];
+ NSString *language=langKeys[(NSUInteger)self.selectedLanguage];
+ BOOL logos=[language isEqual:@"logos"];
+ NSDictionary *sourceNames=@{@"logos":@"Tweak.xm",@"objc":@"Tweak.m",@"objcxx":@"Tweak.mm",@"c":@"Tweak.c",@"cpp":@"Tweak.cpp",@"swift":@"Tweak.swift"};
+ NSString *source=sourceNames[language];
+ NSDictionary *templates=@{
+  @"logos":@"#import <UIKit/UIKit.h>\n\n%hook UIViewController\n- (void)viewDidAppear:(BOOL)animated {\n    %orig;\n    NSLog(@\"Built on iPhone\");\n}\n%end\n",
+  @"objc":@"#import <Foundation/Foundation.h>\n\n__attribute__((constructor)) static void DemoTweakInit(void) {\n    NSLog(@\"Demo dylib loaded\");\n}\n",
+  @"objcxx":@"#import <Foundation/Foundation.h>\n#include <string>\n\n__attribute__((constructor)) static void DemoTweakInit(void) {\n    std::string message = \"Demo dylib loaded\";\n    NSLog(@\"%s\", message.c_str());\n}\n",
+  @"c":@"#include <stdio.h>\n\n__attribute__((constructor)) static void DemoTweakInit(void) {\n    printf(\"Demo dylib loaded\\n\");\n}\n",
+  @"cpp":@"#include <cstdio>\n#include <string>\n\n__attribute__((constructor)) static void DemoTweakInit(void) {\n    std::string message = \"Demo dylib loaded\";\n    std::printf(\"%s\\n\", message.c_str());\n}\n",
+  @"swift":@"import Foundation\n\n@_cdecl(\"DemoTweakInit\")\npublic func demoTweakInit() {\n    NSLog(\"Demo Swift dylib loaded\")\n}\n"};
+ NSString *code=templates[language];
+ if(ok)ok=[code writeToFile:[temp stringByAppendingPathComponent:source] atomically:YES encoding:NSUTF8StringEncoding error:&e];
+ NSArray *projectSources=@[source];
+ if(ok&&[language isEqual:@"swift"]){
+  // Swift globals are lazy; a tiny ObjC constructor guarantees the
+  // Swift entry point runs when the dylib is injected/loaded.
+  NSString *initCode=@"#import <Foundation/Foundation.h>\n\nextern void DemoTweakInit(void);\n\n__attribute__((constructor)) static void DemoSwiftTweakLoad(void) {\n    DemoTweakInit();\n}\n";
+  ok=[initCode writeToFile:[temp stringByAppendingPathComponent:@"TweakInit.m"] atomically:YES encoding:NSUTF8StringEncoding error:&e];
+  if(ok)projectSources=@[source,@"TweakInit.m"];
+ }NSString *product=[package componentsSeparatedByString:@"."].lastObject;
+ NSMutableDictionary *config=[@{@"name":name,@"productName":product.length>24?[product substringToIndex:24]:product,@"sources":projectSources,@"language":language,@"frameworks":logos?@[@"Foundation",@"UIKit",@"CydiaSubstrate"]:@[@"Foundation",@"UIKit"],@"optimization":GlobalOptimization()} mutableCopy];if(ok)ok=JSONWrite(config,[temp stringByAppendingPathComponent:@"MobileCompiler.json"],&e);
+ if(ok){NSDictionary *filter=@{@"Filter":@{@"Bundles":@[target]}};NSData *data=[NSPropertyListSerialization dataWithPropertyList:filter format:NSPropertyListXMLFormat_v1_0 options:0 error:&e];ok=data&&[data writeToFile:[temp stringByAppendingPathComponent:[name stringByAppendingString:@".plist"]] options:NSDataWritingAtomic error:&e];NSString *control=[NSString stringWithFormat:@"Package: %@\nName: %@\nVersion: %@\nArchitecture: iphoneos-arm64\nDescription: Built with Pocket Studio\nMaintainer: %@\nAuthor: %@\nSection: Tweaks\n",package,name,version,author,author];if(ok)ok=[control writeToFile:[temp stringByAppendingPathComponent:@"control"] atomically:YES encoding:NSUTF8StringEncoding error:&e];}if(ok)ok=[NSFileManager.defaultManager moveItemAtPath:temp toPath:root error:&e];if(!ok){Message(self,@"فشل في خلق",e.localizedDescription?:@"يرجى التحقق من مساحة التخزين");return;}MarkSaved(root);StudioEditor *v=[StudioEditor new];v.root=root;NSMutableArray *controllers=[self.navigationController.viewControllers mutableCopy];[controllers removeLastObject];[controllers addObject:v];[self.navigationController setViewControllers:controllers animated:YES];}
 @end
 
 @interface StudioDylibAnalysis : UIViewController <UIDocumentPickerDelegate,UISearchBarDelegate,UITableViewDataSource,UITableViewDelegate>

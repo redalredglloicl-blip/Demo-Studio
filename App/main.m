@@ -21,6 +21,7 @@
 #import "SDKResources.h"
 #import "Incoming/TFIncoming.h"
 #import "GitAutomation.h"
+#import "ZSSwiftSDK.h"
 #import "LinkSupport.h"
 #import "../Vendor/MBProgressHUD/MBProgressHUD.h"
 
@@ -230,7 +231,7 @@ static NSArray<NSString *> *sourcePaths(NSString *root) {
     NSArray *names = [config[@"sources"] isKindOfClass:NSArray.class] ? config[@"sources"] : [[NSFileManager.defaultManager contentsOfDirectoryAtPath:root error:nil] sortedArrayUsingSelector:@selector(compare:)];
     for (NSString *name in names) {
         NSString *path = projectPath(root, name);
-        if (!path || ![@[@"x", @"xm", @"m", @"mm", @"c", @"cpp", @"cc", @"cxx", @"cp", @"c++"] containsObject:path.pathExtension.lowercaseString]) continue;
+        if (!path || ![@[@"x", @"xm", @"m", @"mm", @"c", @"cpp", @"cc", @"cxx", @"cp", @"c++", @"swift"] containsObject:path.pathExtension.lowercaseString]) continue;
         BOOL directory = NO;
         if ([NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&directory] && !directory) [paths addObject:path];
     }
@@ -583,7 +584,7 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
         NSMutableArray *sources = [NSMutableArray array];
         NSMutableArray *plists = [NSMutableArray array];
         for (NSString *file in files) {
-            if ([@[@"x", @"xm", @"m", @"mm", @"c", @"cpp", @"cc", @"cxx", @"cp", @"c++"] containsObject:file.pathExtension.lowercaseString]) [sources addObject:file];
+            if ([@[@"x", @"xm", @"m", @"mm", @"c", @"cpp", @"cc", @"cxx", @"cp", @"c++", @"swift"] containsObject:file.pathExtension.lowercaseString]) [sources addObject:file];
             if ([file.pathExtension.lowercaseString isEqualToString:@"plist"]) [plists addObject:file];
         }
         NSArray *configuredSources = sourcePaths(dest);
@@ -809,6 +810,15 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
             NSString *ext=inputSource.pathExtension.lowercaseString;BOOL extCxx=[inputSource.pathExtension isEqualToString:@"C"]||[@[@"mm",@"cpp",@"cc",@"cxx"] containsObject:ext];BOOL extObjc=[@[@"m",@"mm"] containsObject:ext];BOOL hasObjc=TFFileContainsAny(inputSource,@[@"@interface",@"@implementation",@"@protocol",@"@end",@"@property",@"@autoreleasepool",@"IBOutlet",@"IBAction",@"#import <"]);BOOL hasCxx=extCxx||TFFileContainsAny(inputSource,@[@"std::",@"namespace ",@"template<",@"template <",@"#include <vector>",@"#include <string>",@"#include <algorithm>",@"#include <memory>",@"#include <iostream>"]);BOOL cpp=hasCxx;BOOL objc=extObjc||hasObjc;
             NSString *language = objc ? (cpp ? @"objective-c++" : @"objective-c") : (cpp ? @"c++" : @"c");
             NSString *object = [build stringByAppendingPathComponent:[NSString stringWithFormat:@"source-%03lu.o", (unsigned long)index]];
+            if([ext isEqual:@"swift"]){
+                // Build 98 Swift dylib: official downloaded Swift SDK +
+                // in-process Swift frontend, same route as Swift IPA.
+                NSString *swiftSDK=ZSSwiftSDKManager.sharedManager.installedSDKPath;
+                NSMutableArray *swiftArgs=[NSMutableArray arrayWithObjects:@"swift-frontend",@"-c",inputSource,@"-target",[NSString stringWithFormat:@"arm64-apple-ios%@",minimum],@"-sdk",swiftSDK?:@"",@"-resource-dir",ZSSwiftResourceDirPath()?:@"",@"-module-name",@"DemoTweak",@"-Onone",@"-swift-version",@"5",@"-diagnostic-style",@"llvm",@"-no-color-diagnostics",@"-enable-cross-import-overlays",@"-parse-as-library",@"-o",object,nil];
+                [commands addObject:swiftArgs];[objects addObject:object];
+                [compileSources addObject:[originalSources[index] substringFromIndex:projectDirectory.length+1]];
+                continue;
+            }
             NSMutableArray *arguments = [@[@"clang", @"-cc1", @"-ferror-limit", @"20", @"-fdiagnostics-parseable-fixits", @"-triple",  [NSString stringWithFormat:@"%@-apple-ios%@",cpu,minimum], @"-emit-obj", @"-target-cpu", [cpu isEqual:@"arm64e"]?@"apple-a12":@"apple-a7", @"-target-feature", @"+neon", @"-target-feature", @"+fp-armv8", @"-target-abi", @"darwinpcs", @"-fgnuc-version=4.2.1", @"-mrelocation-model", @"pic", @"-pic-level", @"2", @"-fblocks", @"-isysroot", sdk, @"-internal-isystem", headers, @"-internal-isystem", [sdk stringByAppendingPathComponent:@"usr/include"], @"-I", include, @"-I", projectDirectory, @"-F", [sdk stringByAppendingPathComponent:@"System/Library/Frameworks"]] mutableCopy];
             // Direct cc1 calls bypass Darwin driver defaults. Without a frame
             // pointer, ARM64 EH falls back to DWARF FDEs that bundled LLD 14
@@ -852,6 +862,18 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
         for(id libraryValue in config[@"libraries"]){if(![libraryValue isKindOfClass:NSString.class])continue;NSString *library=[(NSString*)libraryValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];NSString *lower=library.lowercaseString;if([lower containsString:@"26.0"]||[lower containsString:@"ios 26"]||[lower containsString:@"sdk26"])TMCLog(log,"تصحيح مطلوب: القيمة «%s» في المكتبات هي إصدار SDK؛ احذفها من المكتبات؛ الأساس الوحيد SDK Demo المطوّر 16.4.\n",library.UTF8String);else{library=[[library stringByReplacingOccurrencesOfString:@"-l" withString:@""] stringByReplacingOccurrencesOfString:@".dylib" withString:@""];if([knownFrameworkNames containsObject:library])[normalizedFrameworks addObject:library];else if(library.length&&![normalizedLibraries containsObject:library])[normalizedLibraries addObject:library];}}
         for(NSString *framework in normalizedFrameworks.array){NSString *frameworkPath=[[sdk stringByAppendingPathComponent:@"System/Library/Frameworks"] stringByAppendingPathComponent:[framework stringByAppendingPathExtension:@"framework"]];BOOL exists=[NSFileManager.defaultManager fileExistsAtPath:frameworkPath];if(!exists)exists=[NSFileManager.defaultManager fileExistsAtPath:[[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"VendorFrameworks"] stringByAppendingPathComponent:[framework stringByAppendingPathExtension:@"framework"]]];if(!exists){TMCLog(log,"BUILD FAILED — الإطار «%s» غير موجود في SDK %s المحدد.\n",framework.UTF8String,sdkVersion.UTF8String);invalidFramework=YES;break;}[link addObjectsFromArray:@[@"-framework",framework]];}
         for(NSString *library in normalizedLibraries)[link addObject:[@"-l" stringByAppendingString:library]];
+        BOOL hasSwiftSource=NO;for(NSString *src in originalSources)if([src.pathExtension.lowercaseString isEqual:@"swift"])hasSwiftSource=YES;
+        if(hasSwiftSource){
+            NSString *swiftSDK=ZSSwiftSDKManager.sharedManager.installedSDKPath;
+            if(swiftSDK){
+                [link addObjectsFromArray:@[@"-L",[swiftSDK stringByAppendingPathComponent:@"usr/lib/swift"],@"-rpath",@"/usr/lib/swift"]];
+                for(NSString *library in @[@"swiftCore",@"swiftFoundation",@"swiftDispatch",@"swiftObjectiveC",@"swiftUIKit",@"swift_Concurrency",@"swiftDarwin",@"swiftos"]){
+                    NSString *dir=[swiftSDK stringByAppendingPathComponent:@"usr/lib/swift"];
+                    if([NSFileManager.defaultManager fileExistsAtPath:[[dir stringByAppendingPathComponent:[@"lib" stringByAppendingString:library]] stringByAppendingPathExtension:@"tbd"]]||[NSFileManager.defaultManager fileExistsAtPath:[[dir stringByAppendingPathComponent:[@"lib" stringByAppendingString:library]] stringByAppendingPathExtension:@"dylib"]])
+                        [link addObject:[@"-l" stringByAppendingString:library]];
+                }
+            }
+        }
         [link addObjectsFromArray:objects];
         [link addObjectsFromArray:@[@"-o", [build stringByAppendingPathComponent:dylibName]]];
         [commands addObject:link];
@@ -884,7 +906,13 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
             NSString *command = [arguments componentsJoinedByString:@" "];
             TMCLog(log, "\n$ %s\n", command.UTF8String); fflush(log);
             BOOL objectStep=progress<compileSources.count;NSString *objectPath=objectStep?objects[progress]:nil;BOOL reused=objectStep&&TMCBuildRestoreObject(inputFingerprint,arguments,projectDirectory,build,objectPath,checkpointCache);
-            int status = reused?0:runTool(arguments, input, log);
+            int status;
+            if(reused)status=0;
+            else if([arguments.firstObject isEqual:@"swift-frontend"]){
+                if(!ZSSwiftSDKManager.sharedManager.installedSDKPath){TMCLog(log,"BUILD FAILED — Swift dylib needs the official Swift SDK downloaded in Settings first\n");status=127;}
+                else{NSString *swiftOutput=nil;status=ZSRunSwiftFrontend([arguments subarrayWithRange:NSMakeRange(1,arguments.count-1)],&swiftOutput);if(swiftOutput.length)TMCLog(log,"%s",swiftOutput.UTF8String);}
+            }
+            else status=runTool(arguments, input, log);
             if(reused)TMCLog(log,"RESUMED verified object checkpoint\n");
             if(status==0&&objectStep&&!reused)TMCBuildSaveObject(inputFingerprint,arguments,projectDirectory,build,objectPath,checkpointCache);
             TMCLog(log, "\nexit=%d\n", status); fflush(log);

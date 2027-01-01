@@ -5786,7 +5786,7 @@ static NSDictionary *IPAPendingMove;
     UITextField *_nameField; UITextField *_bundleField; UITextField *_versionField; UITextField *_buildField;
     UITextField *_minimumField; UITextField *_frameworksField; UITextField *_librariesField;
     NSDictionary *_loadedFieldValues;
-    UITextView *_logView; ZSBuildProgressView *_buildProgress; UIButton *_buildButton; UIButton *_shareButton; UIButton *_previewButton; NSString *_lastIPA; UITextField *_ownerField; UITextField *_repoField; UITextField *_branchField; UITextField *_tokenField; UILabel *_githubStatus; UIImageView *_iconPreview; TFGitHubRepositories *_githubClient; NSString *_backgroundToken; BOOL _githubAuthRecovery; NSString *_githubResumeAction; NSString *_githubResumeOwner; NSString *_githubResumeRepo; NSString *_githubResumeBranch; NSMutableString *_logBuffer; BOOL _logFlushScheduled; NSString *_githubDeviceCode; NSString *_githubUserCode; BOOL _githubPolling; NSUInteger _githubPollGeneration; BOOL _githubPollInFlight; ASWebAuthenticationSession *_githubAuthSession; id _githubActiveObserver;
+    UITextView *_logView; ZSBuildProgressView *_buildProgress; UIButton *_buildButton; UIButton *_shareButton; UIButton *_previewButton; UIButton *_resultsButton; NSString *_lastIPA; UITextField *_ownerField; UITextField *_repoField; UITextField *_branchField; UITextField *_tokenField; UILabel *_githubStatus; UIImageView *_iconPreview; TFGitHubRepositories *_githubClient; NSString *_backgroundToken; BOOL _githubAuthRecovery; NSString *_githubResumeAction; NSString *_githubResumeOwner; NSString *_githubResumeRepo; NSString *_githubResumeBranch; NSMutableString *_logBuffer; BOOL _logFlushScheduled; NSString *_githubDeviceCode; NSString *_githubUserCode; BOOL _githubPolling; NSUInteger _githubPollGeneration; BOOL _githubPollInFlight; ASWebAuthenticationSession *_githubAuthSession; id _githubActiveObserver;
 }
 - (UITextField *)fieldWithTitle:(NSString *)title value:(NSString *)value stack:(UIStackView *)stack ltr:(BOOL)ltr {
     UILabel *label = [UILabel new]; label.text = title; label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]; label.textColor = UIColor.labelColor; [stack addArrangedSubview:label];
@@ -5862,6 +5862,11 @@ static NSDictionary *IPAPendingMove;
     }
     _buildProgress = [ZSBuildProgressView new]; _buildProgress.hidden = YES; [stack addArrangedSubview:_buildProgress];
     _shareButton = [self buttonWithTitle:@"مشاركة / تصدير IPA" action:@selector(shareIPA) stack:stack]; _shareButton.alpha=_shareButton.enabled?1:0.45; _shareButton.enabled = NO;
+    _resultsButton = [self buttonWithTitle:@"نتائج البناء" action:@selector(shareIPA) stack:stack];
+    _resultsButton.backgroundColor=UIColor.systemGreenColor; _resultsButton.layer.borderColor=UIColor.systemGreenColor.CGColor;
+    [_resultsButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [_resultsButton setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateDisabled];
+    _resultsButton.enabled = NO; _resultsButton.alpha = 0.45;
     UILabel *logLabel = [UILabel new]; logLabel.text = @"سجل البناء"; logLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]; logLabel.textColor=UIColor.labelColor; [stack addArrangedSubview:logLabel];
     _logView = [UITextView new]; _logView.editable = NO; _logView.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
     _logView.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor; _logView.layer.cornerRadius=12; _logView.layer.borderWidth=0.5; _logView.layer.borderColor=UIColor.separatorColor.CGColor; _logView.textColor=UIColor.labelColor; _logView.textContainerInset=UIEdgeInsetsMake(12,12,12,12); _logView.selectable = YES; _logView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive; UILongPressGestureRecognizer *copyLogGesture = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(copyLog:)]; [_logView addGestureRecognizer:copyLogGesture]; NSString *savedLog = [NSString stringWithContentsOfFile:IPABuildLogPath(self.projectPath) encoding:NSUTF8StringEncoding error:nil]; if (savedLog.length) _logView.attributedText = ZSBuildLogAttributedString(IPADisplayLogTail(savedLog), _logView.font, UIColor.labelColor); [_logView.heightAnchor constraintEqualToConstant:260].active = YES; [stack addArrangedSubview:_logView];UIButton *exportLogButton=[UIButton buttonWithType:UIButtonTypeSystem];[exportLogButton setTitle:@"تصدير السجل" forState:UIControlStateNormal];[exportLogButton addTarget:self action:@selector(exportLog) forControlEvents:UIControlEventTouchUpInside];[stack addArrangedSubview:exportLogButton];
@@ -5967,6 +5972,28 @@ static NSDictionary *IPAPendingMove;
 
 - (void)buildIPA {
     if (![self saveSettings]) return;
+    // Build 98 pre-build error check (all IPA languages).
+    NSArray *issues = TMCPreBuildDiagnostics(self.projectPath);
+    NSMutableArray *errors = [NSMutableArray new];
+    for (NSDictionary *d in issues) if ([d[@"severity"] isEqual:@"error"]) [errors addObject:d];
+    if (errors.count) {
+        NSDictionary *first = errors.firstObject;
+        NSMutableString *list = [NSMutableString string];
+        for (NSDictionary *d in [errors subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)8, errors.count))])
+            [list appendFormat:@"%@:%@ — %@\n", d[@"file"], d[@"line"], d[@"message"]];
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"أخطاء قبل البناء"
+            message:[NSString stringWithFormat:@"وجد الفحص %lu خطأ:\n%@", (unsigned long)errors.count, list]
+            preferredStyle:UIAlertControllerStyleAlert];
+        __weak typeof(self) weakSelf = self;
+        [a addAction:[UIAlertAction actionWithTitle:@"بناء رغم ذلك" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action){ [weakSelf startBuildIPA]; }]];
+        [a addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:a animated:YES completion:nil];
+        (void)first;
+        return;
+    }
+    [self startBuildIPA];
+}
+- (void)startBuildIPA {
     if (TMCBuildIsRunning()) { IPAShowAlert(self, @"بناء قيد التشغيل", @"يوجد بناء آخر قيد التشغيل. انتظر حتى ينتهي."); return; }
     if (IPALuauPreviewActive) { IPAShowAlert(self, @"المعاينة تعمل", @"لا يمكن البناء أثناء المعاينة. أغلق المعاينة أولاً."); return; }
     _buildButton.enabled = NO; _shareButton.enabled = NO; _previewButton.enabled = NO; _previewButton.alpha = 0.45; [_buildProgress startWithTitle:@"بناء IPA" stage:@"تجهيز ملفات المشروع"]; _logView.text = @""; _lastIPA = nil; [NSFileManager.defaultManager removeItemAtPath:IPABuildLogPath(self.projectPath) error:nil]; UIBackgroundTaskIdentifier backgroundTask = ZSBuildBackgroundBegin(); [self appendLog:@"بدأ البناء. قد يستمر التنفيذ لفترة محدودة بعد مغادرة التطبيق، وفقاً لما يسمح به iOS."];
@@ -5979,7 +6006,7 @@ static NSDictionary *IPAPendingMove;
         BOOL ok = IPABuildProject(projectPath, ^(NSString *line) { __strong typeof(weakSelf) strongSelf = weakSelf; if (strongSelf) [strongSelf appendLog:line]; else IPAPersistLog(projectPath, line); }, ^(NSString *stage, double fraction) { dispatch_async(dispatch_get_main_queue(), ^{ __strong typeof(weakSelf) strongSelf = weakSelf; [strongSelf->_buildProgress updateFraction:fraction stage:stage]; }); }, &output, &errorMessage); dispatch_async(dispatch_get_main_queue(), ^{ ZSBuildBackgroundEnd(backgroundTask); });
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return; strongSelf->_buildButton.enabled = YES; strongSelf->_previewButton.enabled = YES; strongSelf->_previewButton.alpha = 1; [strongSelf->_buildProgress finishWithSuccess:ok];
-            if (ok) { strongSelf->_lastIPA = output; strongSelf->_shareButton.enabled = YES; strongSelf->_shareButton.alpha=1; IPAShowAlert(strongSelf, @"اكتمل بناء IPA", [NSString stringWithFormat:@"الملف جاهز للمشاركة أو التصدير: %@", output.lastPathComponent]); }
+            if (ok) { strongSelf->_lastIPA = output; strongSelf->_shareButton.enabled = YES; strongSelf->_shareButton.alpha=1; strongSelf->_resultsButton.enabled = YES; strongSelf->_resultsButton.alpha=1; [strongSelf->_resultsButton setTitle:@"● نتائج البناء — جاهزة" forState:UIControlStateNormal]; IPAShowAlert(strongSelf, @"اكتمل بناء IPA", [NSString stringWithFormat:@"الملف جاهز للمشاركة أو التصدير: %@", output.lastPathComponent]); }
             else { [strongSelf appendLog:[NSString stringWithFormat:@"فشل البناء: %@", errorMessage ?: @"خطأ غير معروف"]]; IPAShowAlert(strongSelf, @"فشل بناء IPA", errorMessage ?: @"خطأ غير معروف"); }
         });
     }];
