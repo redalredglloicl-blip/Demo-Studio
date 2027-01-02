@@ -1108,7 +1108,6 @@ typedef NS_ENUM(NSInteger, ZSIPPickerMode) {
 };
 
 typedef NS_ENUM(NSInteger, ZSIPSectionKind) {
-    ZSIPSectionChoose,
     ZSIPSectionApp,
     ZSIPSectionEdit,
     ZSIPSectionLibraries,
@@ -2083,7 +2082,17 @@ static const unsigned long long ZSIPHexEditCap = 2ULL * 1024 * 1024;
 
 #pragma mark - Smart search inside IPA files (بحث ذكي)
 
-// Uses ZSAISendPrompt/ZSAIHasAPIKey from ZSAI.h (user key stays in Keychain).
+// Build 103: professional smart search. Direct edits (no prior approval
+// dialog) with a backup before every edit, a persistent on-disk edit log
+// that survives leaving/reopening/restart, history, favorites, example
+// chips, progress steps, result cards (confidence + reason + explain +
+// open + copy path), multi-edit in one request with per-item log/undo,
+// voice dictation (Speech framework), screenshot/file context attachment,
+// file-type filter and current-folder vs whole-IPA scope.
+// Uses ZSAISendPrompt/ZSAISendPromptWithImage/ZSAIHasAPIKey from ZSAI.h
+// (the user's own key stays in Keychain).
+
+#import <Speech/Speech.h>
 
 // Local boundary check, run before anything is sent to the AI: FairPlay /
 // decryption, paid-feature unlocking and cheating requests are refused
@@ -2107,21 +2116,83 @@ static NSString *ZSIPSmartRefusalMessage(void) {
                    @"I can't help with FairPlay decryption, unlocking paid features, or game cheating. I can search your app's files and make legitimate edits.");
 }
 
-@interface ZSIPSmartSearchVC : UITableViewController <UITextFieldDelegate>
+static NSString *ZSIPSmartTruncate(NSString *text, NSUInteger limit) {
+    if (!text.length) return @"";
+    if (text.length <= limit) return text;
+    return [[text substringToIndex:limit] stringByAppendingString:@"…"];
+}
+
+static NSString *ZSIPSmartDateText(NSNumber *epoch) {
+    if (!epoch) return @"";
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.dateStyle = NSDateFormatterMediumStyle;
+    formatter.timeStyle = NSDateFormatterShortStyle;
+    return [formatter stringFromDate:
+        [NSDate dateWithTimeIntervalSince1970:epoch.doubleValue]];
+}
+
+// Persistent store: history + favorites + edit log in Application Support
+// as JSON, so nothing is forgotten when leaving the page or restarting
+// the app. Edit entries carry the exact file, before/after text, time,
+// query and backup path, so each one can be undone later.
+static NSString *ZSIPSmartStorePath(void) {
+    NSString *base = NSSearchPathForDirectoriesInDomains(
+        NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *dir = [base stringByAppendingPathComponent:@"DemoStudio"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir
+                            withIntermediateDirectories:YES
+                                             attributes:nil error:nil];
+    return [dir stringByAppendingPathComponent:@"SmartSearchStore.json"];
+}
+
+typedef NS_ENUM(NSInteger, ZSIPSmartSection) {
+    ZSIPSmartSectionResults = 0,
+    ZSIPSmartSectionFavorites,
+    ZSIPSmartSectionHistory,
+    ZSIPSmartSectionLatestEdits,
+    ZSIPSmartSectionLog,
+    ZSIPSmartSectionEmpty,
+};
+
+@interface ZSIPSmartSearchVC : UITableViewController
+    <UITextFieldDelegate, PHPickerViewControllerDelegate,
+     UIDocumentPickerDelegate>
 - (instancetype)initWithState:(ZSIPFBState *)state;
 @property (nonatomic, strong) ZSIPFBState *state;
+// Folder the browser was showing when smart search opened (scope toggle).
+@property (nonatomic, copy) NSString *currentFolderPath;
+// YES when this instance is the full persistent edit-log page.
+@property (nonatomic, assign) BOOL logMode;
 // Opens a verified in-root path (browser supplies item/open logic);
 // match is an exact snippet to highlight in the text editor, or nil.
 @property (nonatomic, copy) void (^onOpen)(NSString *path, NSString *match);
 @property (nonatomic, strong) UITextField *queryField;
 @property (nonatomic, strong) UIButton *searchButton;
+@property (nonatomic, strong) UIButton *micButton;
+@property (nonatomic, strong) UIButton *attachButton;
+@property (nonatomic, strong) UIButton *attachmentButton;
 @property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UILabel *stepsLabel;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
+@property (nonatomic, strong) UISegmentedControl *scopeControl;
+@property (nonatomic, strong) UISegmentedControl *filterControl;
 @property (nonatomic, strong) NSArray<NSDictionary *> *results;
+@property (nonatomic, strong) NSArray<NSString *> *exampleQueries;
+@property (nonatomic, strong) NSMutableArray<NSDictionary *> *history;
+@property (nonatomic, strong) NSMutableArray<NSString *> *favorites;
+@property (nonatomic, strong) NSMutableArray<NSMutableDictionary *> *editLog;
 @property (nonatomic, assign) BOOL busy;
 @property (nonatomic, assign) NSUInteger generation;
-@property (nonatomic, copy) NSString *lastBackupPath;
-@property (nonatomic, copy) NSString *lastEditedPath;
+@property (nonatomic, copy) NSString *lastQuery;
+@property (nonatomic, strong) NSData *attachedImageJPEG;
+@property (nonatomic, copy) NSString *attachedName;
+@property (nonatomic, copy) NSString *attachedText;
+// Voice dictation
+@property (nonatomic, strong) SFSpeechRecognizer *recognizer;
+@property (nonatomic, strong) AVAudioEngine *audioEngine;
+@property (nonatomic, strong) SFSpeechAudioBufferRecognitionRequest *recognitionRequest;
+@property (nonatomic, strong) SFSpeechRecognitionTask *recognitionTask;
+@property (nonatomic, assign) BOOL recording;
 @end
 
 @implementation ZSIPSmartSearchVC
@@ -2131,41 +2202,313 @@ static NSString *ZSIPSmartRefusalMessage(void) {
     if (self) {
         _state = state;
         _results = @[];
+        _history = [NSMutableArray array];
+        _favorites = [NSMutableArray array];
+        _editLog = [NSMutableArray array];
     }
     return self;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = ZSIPLoc(@"بحث ذكي", @"Smart Search");
+    self.title = self.logMode
+        ? ZSIPLoc(@"سجل التعديلات", @"Edit Log")
+        : ZSIPLoc(@"بحث ذكي", @"Smart Search");
     self.view.backgroundColor = ZSTheme.backgroundColor;
     [ZSTheme applyToViewController:self];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 64;
+    self.tableView.estimatedRowHeight = 72;
+    [self loadStore];
+    if (!self.logMode) {
+        UIBarButtonItem *log = [[UIBarButtonItem alloc]
+            initWithImage:[UIImage systemImageNamed:@"clock.arrow.circlepath"]
+                    style:UIBarButtonItemStylePlain
+                   target:self action:@selector(showEditLog)];
+        log.accessibilityLabel = ZSIPLoc(@"سجل التعديلات", @"Edit Log");
+        self.navigationItem.rightBarButtonItem = log;
+    }
     [self buildHeader];
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // Pick up log/history changes made on the pushed log page.
+    [self loadStore];
+    [self.tableView reloadData];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    if (self.recording) [self stopVoice];
+}
+
+#pragma mark Persistent store
+
+- (void)loadStore {
+    NSData *data = [NSData dataWithContentsOfFile:ZSIPSmartStorePath()];
+    id parsed = data ? [NSJSONSerialization JSONObjectWithData:data
+                                                        options:0 error:nil] : nil;
+    NSDictionary *store = [parsed isKindOfClass:NSDictionary.class] ? parsed : @{};
+    NSMutableArray *history = [NSMutableArray array];
+    for (id item in ([store[@"history"] isKindOfClass:NSArray.class]
+                     ? store[@"history"] : @[]))
+        if ([item isKindOfClass:NSDictionary.class] &&
+            [item[@"query"] isKindOfClass:NSString.class])
+            [history addObject:item];
+    self.history = history;
+    NSMutableArray *favorites = [NSMutableArray array];
+    for (id item in ([store[@"favorites"] isKindOfClass:NSArray.class]
+                     ? store[@"favorites"] : @[]))
+        if ([item isKindOfClass:NSString.class] && [item length])
+            [favorites addObject:item];
+    self.favorites = favorites;
+    NSMutableArray *edits = [NSMutableArray array];
+    for (id item in ([store[@"edits"] isKindOfClass:NSArray.class]
+                     ? store[@"edits"] : @[]))
+        if ([item isKindOfClass:NSDictionary.class])
+            [edits addObject:[item mutableCopy]];
+    self.editLog = edits;
+    if (self.history.count) self.lastQuery = self.history.firstObject[@"query"];
+}
+
+- (void)saveStore {
+    if (self.history.count > 30)
+        [self.history removeObjectsInRange:
+            NSMakeRange(30, self.history.count - 30)];
+    if (self.editLog.count > 200)
+        [self.editLog removeObjectsInRange:
+            NSMakeRange(200, self.editLog.count - 200)];
+    NSDictionary *store = @{@"history": self.history ?: @[],
+                            @"favorites": self.favorites ?: @[],
+                            @"edits": self.editLog ?: @[]};
+    NSData *data = [NSJSONSerialization dataWithJSONObject:store
+                                                   options:0 error:nil];
+    if (data) [data writeToFile:ZSIPSmartStorePath() atomically:YES];
+}
+
+- (void)recordHistory:(NSString *)query {
+    NSMutableArray *kept = [NSMutableArray array];
+    for (NSDictionary *item in self.history)
+        if (![item[@"query"] isEqualToString:query]) [kept addObject:item];
+    [kept insertObject:@{@"query": query,
+                         @"date": @([NSDate.date timeIntervalSince1970])}
+               atIndex:0];
+    self.history = kept;
+    self.lastQuery = query;
+    [self saveStore];
+}
+
+#pragma mark Header UI
+
+- (UIButton *)chipWithTitle:(NSString *)title icon:(NSString *)icon
+                   selector:(SEL)selector tag:(NSInteger)tag {
+    UIButton *chip = [UIButton buttonWithType:UIButtonTypeSystem];
+    [chip setTitle:title forState:UIControlStateNormal];
+    if (icon.length)
+        [chip setImage:[UIImage systemImageNamed:icon]
+              forState:UIControlStateNormal];
+    chip.titleLabel.font = [UIFont systemFontOfSize:13.5
+                                             weight:UIFontWeightMedium];
+    chip.tintColor = [UIColor colorWithRed:0.42 green:0.20 blue:0.86 alpha:1.0];
+    chip.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    chip.layer.cornerRadius = 18;
+    chip.clipsToBounds = YES;
+    chip.tag = tag;
+    chip.contentEdgeInsets = UIEdgeInsetsMake(6, 14, 6, 14);
+    chip.translatesAutoresizingMaskIntoConstraints = NO;
+    [chip addTarget:self action:selector
+        forControlEvents:UIControlEventTouchUpInside];
+    return chip;
+}
+
+- (UIScrollView *)chipRowWithChips:(NSArray<UIButton *> *)chips {
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.showsHorizontalScrollIndicator = NO;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    UIStackView *row = [UIStackView new];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.spacing = 8;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:row];
+    for (UIButton *chip in chips) [row addArrangedSubview:chip];
+    [NSLayoutConstraint activateConstraints:@[
+        [row.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
+        [row.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [row.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
+        [row.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor],
+        [scroll.heightAnchor constraintEqualToConstant:40],
+    ]];
+    for (UIButton *chip in chips)
+        [chip.heightAnchor constraintEqualToConstant:36].active = YES;
+    return scroll;
+}
+
+- (UILabel *)smallLabel:(NSString *)text {
+    UILabel *label = [UILabel new];
+    label.text = text;
+    label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    label.textColor = UIColor.secondaryLabelColor;
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    return label;
+}
+
 - (void)buildHeader {
+    NSString *savedQuery = self.queryField.text;
+    NSInteger savedScope = self.scopeControl ? self.scopeControl.selectedSegmentIndex : 0;
+    NSInteger savedFilter = self.filterControl ? self.filterControl.selectedSegmentIndex : 0;
     CGFloat width = self.tableView.bounds.size.width;
     if (width < 100) width = UIScreen.mainScreen.bounds.size.width;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 232)];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, width, 300)];
+    UIStackView *stack = [UIStackView new];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 10;
+    stack.alignment = UIStackViewAlignmentFill;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:header.topAnchor constant:10],
+        [stack.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
+        [stack.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
+    ]];
+
+    if (self.logMode) {
+        UILabel *intro = [UILabel new];
+        intro.text = ZSIPLoc(@"كل تعديل نفّذه البحث الذكي محفوظ هنا بالضبط: الملف والقيمة قبل وبعد والوقت. يبقى السجل بعد الخروج وإعادة فتح التطبيق، ويمكنك التراجع عن أي تعديل أو تصدير تقرير به.",
+                              @"Every edit smart search made is kept here exactly: file, value before and after, and time. The log survives leaving and reopening the app, and you can undo any edit or export a report.");
+        intro.font = [UIFont systemFontOfSize:13];
+        intro.textColor = UIColor.secondaryLabelColor;
+        intro.numberOfLines = 0;
+        intro.translatesAutoresizingMaskIntoConstraints = NO;
+        [stack addArrangedSubview:intro];
+        [stack addArrangedSubview:[self chipRowWithChips:@[
+            [self chipWithTitle:ZSIPLoc(@"تراجع الكل", @"Undo All")
+                           icon:@"arrow.uturn.backward"
+                       selector:@selector(undoAllEdits) tag:0],
+            [self chipWithTitle:ZSIPLoc(@"تصدير تقرير التعديلات", @"Export Edit Report")
+                           icon:@"square.and.arrow.up"
+                       selector:@selector(exportReport) tag:0],
+        ]]];
+        [self finishHeader:header stack:stack width:width];
+        return;
+    }
+
     UILabel *intro = [UILabel new];
-    intro.text = ZSIPLoc(@"اكتب بالعربية ما الذي تبحث عنه داخل ملفات هذا التطبيق، وسيبحث الذكاء الاصطناعي في أسماء الملفات ومقتطفات نصية قصيرة منها. تُرسل الأسماء والمقتطفات فقط إلى خدمة الذكاء الاصطناعي التي ضبطتها في الإعدادات.",
-                          @"Describe in Arabic or English what you are looking for inside this app's files. The AI searches file names and short text snippets; only names and snippets are sent to the AI service you configured in Settings.");
+    intro.text = ZSIPLoc(@"اكتب بالعربية ما الذي تبحث عنه أو تريد تعديله داخل ملفات هذا التطبيق. إذا طلبت تعديلاً سيُنفَّذ مباشرة مع نسخة احتياطية وسجل محفوظ يمكنك التراجع منه. تُرسل أسماء الملفات ومقتطفات قصيرة فقط (وأي مرفق تختاره) إلى خدمة الذكاء الاصطناعي التي ضبطتها بمفتاحك.",
+                          @"Describe in Arabic or English what to find or change inside this app's files. If you ask for a change it is applied directly, with a backup and a saved log you can undo from. Only file names and short snippets (plus any attachment you choose) are sent to the AI service you configured with your own key.");
     intro.font = [UIFont systemFontOfSize:13];
     intro.textColor = UIColor.secondaryLabelColor;
     intro.numberOfLines = 0;
     intro.translatesAutoresizingMaskIntoConstraints = NO;
-    [header addSubview:intro];
+    [stack addArrangedSubview:intro];
 
+    // Query row: field + voice dictation + attach context.
+    UIStackView *queryRow = [UIStackView new];
+    queryRow.axis = UILayoutConstraintAxisHorizontal;
+    queryRow.spacing = 8;
+    queryRow.alignment = UIStackViewAlignmentFill;
+    queryRow.translatesAutoresizingMaskIntoConstraints = NO;
     self.queryField = [UITextField new];
     self.queryField.placeholder = ZSIPLoc(@"مثال: أين ملف اللغة العربية؟", @"Example: where is the Arabic language file?");
+    self.queryField.text = savedQuery;
     self.queryField.borderStyle = UITextBorderStyleRoundedRect;
     self.queryField.font = [UIFont systemFontOfSize:16];
     self.queryField.returnKeyType = UIReturnKeySearch;
     self.queryField.delegate = self;
     self.queryField.translatesAutoresizingMaskIntoConstraints = NO;
-    [header addSubview:self.queryField];
+    [queryRow addArrangedSubview:self.queryField];
+    self.micButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.micButton setImage:[UIImage systemImageNamed:@"mic.fill"]
+                    forState:UIControlStateNormal];
+    self.micButton.tintColor =
+        [UIColor colorWithRed:0.42 green:0.20 blue:0.86 alpha:1.0];
+    self.micButton.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    self.micButton.layer.cornerRadius = 12;
+    self.micButton.clipsToBounds = YES;
+    self.micButton.accessibilityLabel =
+        ZSIPLoc(@"إملاء صوتي", @"Voice Dictation");
+    self.micButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.micButton addTarget:self action:@selector(toggleVoice)
+             forControlEvents:UIControlEventTouchUpInside];
+    [queryRow addArrangedSubview:self.micButton];
+    self.attachButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.attachButton setImage:[UIImage systemImageNamed:@"paperclip"]
+                       forState:UIControlStateNormal];
+    self.attachButton.tintColor =
+        [UIColor colorWithRed:0.42 green:0.20 blue:0.86 alpha:1.0];
+    self.attachButton.backgroundColor = UIColor.secondarySystemBackgroundColor;
+    self.attachButton.layer.cornerRadius = 12;
+    self.attachButton.clipsToBounds = YES;
+    self.attachButton.accessibilityLabel =
+        ZSIPLoc(@"إرفاق صورة أو ملف", @"Attach Image or File");
+    self.attachButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.attachButton addTarget:self action:@selector(attachTapped)
+                forControlEvents:UIControlEventTouchUpInside];
+    [queryRow addArrangedSubview:self.attachButton];
+    [stack addArrangedSubview:queryRow];
+    [NSLayoutConstraint activateConstraints:@[
+        [queryRow.heightAnchor constraintEqualToConstant:48],
+        [self.micButton.widthAnchor constraintEqualToConstant:48],
+        [self.attachButton.widthAnchor constraintEqualToConstant:48],
+    ]];
+
+    self.attachmentButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.attachmentButton.titleLabel.font = [UIFont systemFontOfSize:13];
+    self.attachmentButton.contentHorizontalAlignment =
+        UIControlContentHorizontalAlignmentLeading;
+    self.attachmentButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.attachmentButton addTarget:self action:@selector(clearAttachment)
+                    forControlEvents:UIControlEventTouchUpInside];
+    [stack addArrangedSubview:self.attachmentButton];
+    [self updateAttachmentUI];
+
+    // Ready examples (tap fills the field; nothing runs until you search).
+    NSArray<NSArray<NSString *> *> *examples = @[
+        @[@"أين ملف اللغة العربية؟", @"Where is the Arabic language file?"],
+        @[@"أين إعدادات الإشعارات؟", @"Where are the notification settings?"],
+        @[@"ابحث عن رابط الموقع داخل الملفات", @"Find the website URL inside the files"],
+        @[@"غيّر اسم التطبيق الظاهر إلى Demo", @"Change the displayed app name to Demo"],
+        @[@"غيّر رقم الإصدار إلى 2.0", @"Change the version number to 2.0"],
+        @[@"أين ملف الألوان والمظهر؟", @"Where is the colors and appearance file?"],
+    ];
+    NSMutableArray<NSString *> *queries = [NSMutableArray array];
+    NSMutableArray<UIButton *> *chips = [NSMutableArray array];
+    NSInteger tag = 0;
+    for (NSArray<NSString *> *pair in examples) {
+        NSString *query = ZSIPLoc(pair[0], pair[1]);
+        [queries addObject:query];
+        [chips addObject:[self chipWithTitle:query icon:@"sparkles"
+                                    selector:@selector(exampleTapped:)
+                                         tag:tag++]];
+    }
+    self.exampleQueries = queries;
+    [stack addArrangedSubview:[self chipRowWithChips:chips]];
+
+    [stack addArrangedSubview:
+        [self smallLabel:ZSIPLoc(@"نطاق البحث", @"Search Scope")]];
+    self.scopeControl = [[UISegmentedControl alloc] initWithItems:@[
+        ZSIPLoc(@"كل ملفات IPA", @"Whole IPA"),
+        ZSIPLoc(@"المجلد الحالي", @"Current Folder"),
+    ]];
+    self.scopeControl.selectedSegmentIndex = savedScope;
+    self.scopeControl.translatesAutoresizingMaskIntoConstraints = NO;
+    [stack addArrangedSubview:self.scopeControl];
+    [self.scopeControl.heightAnchor constraintEqualToConstant:34].active = YES;
+
+    [stack addArrangedSubview:
+        [self smallLabel:ZSIPLoc(@"نوع الملفات", @"File Type")]];
+    self.filterControl = [[UISegmentedControl alloc] initWithItems:@[
+        ZSIPLoc(@"الكل", @"All"),
+        ZSIPLoc(@"نصوص", @"Text"),
+        ZSIPLoc(@"صور", @"Images"),
+        ZSIPLoc(@"إعدادات", @"Config"),
+        ZSIPLoc(@"أخرى", @"Other"),
+    ]];
+    self.filterControl.selectedSegmentIndex = savedFilter;
+    self.filterControl.translatesAutoresizingMaskIntoConstraints = NO;
+    [stack addArrangedSubview:self.filterControl];
+    [self.filterControl.heightAnchor constraintEqualToConstant:34].active = YES;
 
     self.searchButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.searchButton setTitle:ZSIPLoc(@"بحث ذكي", @"Smart Search")
@@ -2182,40 +2525,81 @@ static NSString *ZSIPSmartRefusalMessage(void) {
     self.searchButton.translatesAutoresizingMaskIntoConstraints = NO;
     [self.searchButton addTarget:self action:@selector(runSmartSearch)
                 forControlEvents:UIControlEventTouchUpInside];
-    [header addSubview:self.searchButton];
+    [stack addArrangedSubview:self.searchButton];
+    [self.searchButton.heightAnchor constraintEqualToConstant:50].active = YES;
 
+    self.stepsLabel = [UILabel new];
+    self.stepsLabel.font = [UIFont systemFontOfSize:13
+                                              weight:UIFontWeightSemibold];
+    self.stepsLabel.textColor = UIColor.secondaryLabelColor;
+    self.stepsLabel.textAlignment = NSTextAlignmentCenter;
+    self.stepsLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [stack addArrangedSubview:self.stepsLabel];
+    [self updateSteps:0];
+
+    UIStackView *statusRow = [UIStackView new];
+    statusRow.axis = UILayoutConstraintAxisHorizontal;
+    statusRow.spacing = 8;
+    statusRow.alignment = UIStackViewAlignmentCenter;
+    statusRow.translatesAutoresizingMaskIntoConstraints = NO;
     self.spinner = [[UIActivityIndicatorView alloc]
         initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     self.spinner.hidesWhenStopped = YES;
     self.spinner.translatesAutoresizingMaskIntoConstraints = NO;
-    [header addSubview:self.spinner];
-
+    [statusRow addArrangedSubview:self.spinner];
     self.statusLabel = [UILabel new];
     self.statusLabel.font = [UIFont systemFontOfSize:13];
     self.statusLabel.textColor = UIColor.secondaryLabelColor;
-    self.statusLabel.numberOfLines = 0;
+    self.statusLabel.numberOfLines = 2;
     self.statusLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    [header addSubview:self.statusLabel];
+    [statusRow addArrangedSubview:self.statusLabel];
+    [stack addArrangedSubview:statusRow];
+    [statusRow.heightAnchor constraintGreaterThanOrEqualToConstant:24].active = YES;
 
-    [NSLayoutConstraint activateConstraints:@[
-        [intro.topAnchor constraintEqualToAnchor:header.topAnchor constant:10],
-        [intro.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:20],
-        [intro.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-20],
-        [self.queryField.topAnchor constraintEqualToAnchor:intro.bottomAnchor constant:12],
-        [self.queryField.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
-        [self.queryField.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
-        [self.queryField.heightAnchor constraintEqualToConstant:46],
-        [self.searchButton.topAnchor constraintEqualToAnchor:self.queryField.bottomAnchor constant:10],
-        [self.searchButton.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
-        [self.searchButton.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
-        [self.searchButton.heightAnchor constraintEqualToConstant:48],
-        [self.spinner.topAnchor constraintEqualToAnchor:self.searchButton.bottomAnchor constant:12],
-        [self.spinner.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:20],
-        [self.statusLabel.centerYAnchor constraintEqualToAnchor:self.spinner.centerYAnchor],
-        [self.statusLabel.leadingAnchor constraintEqualToAnchor:self.spinner.trailingAnchor constant:8],
-        [self.statusLabel.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-20],
-    ]];
+    [stack addArrangedSubview:[self chipRowWithChips:@[
+        [self chipWithTitle:ZSIPLoc(@"سجل التعديلات", @"Edit Log")
+                       icon:@"clock.arrow.circlepath"
+                   selector:@selector(showEditLog) tag:0],
+        [self chipWithTitle:ZSIPLoc(@"تكرار آخر طلب", @"Repeat Last Request")
+                       icon:@"arrow.clockwise"
+                   selector:@selector(repeatLast) tag:0],
+        [self chipWithTitle:ZSIPLoc(@"حفظ كمفضلة", @"Save as Favorite")
+                       icon:@"star"
+                   selector:@selector(saveFavorite) tag:0],
+        [self chipWithTitle:ZSIPLoc(@"تراجع آخر تعديل", @"Undo Last Edit")
+                       icon:@"arrow.uturn.backward"
+                   selector:@selector(undoLastFromLog) tag:0],
+        [self chipWithTitle:ZSIPLoc(@"تراجع الكل", @"Undo All")
+                       icon:@"arrow.uturn.backward.circle"
+                   selector:@selector(undoAllEdits) tag:0],
+        [self chipWithTitle:ZSIPLoc(@"تصدير تقرير التعديلات", @"Export Edit Report")
+                       icon:@"square.and.arrow.up"
+                   selector:@selector(exportReport) tag:0],
+        [self chipWithTitle:ZSIPLoc(@"مسح التاريخ", @"Clear History")
+                       icon:@"trash"
+                   selector:@selector(clearHistory) tag:0],
+    ]]];
+    [self finishHeader:header stack:stack width:width];
+}
+
+- (void)finishHeader:(UIView *)header stack:(UIStackView *)stack
+               width:(CGFloat)width {
+    [header layoutIfNeeded];
+    CGSize fitting = [stack systemLayoutSizeFittingSize:
+        CGSizeMake(width - 32, UILayoutFittingCompressedSize.height)
+        withHorizontalFittingPriority:UILayoutPriorityRequired
+              verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+    header.frame = CGRectMake(0, 0, width, fitting.height + 20);
+    [stack.bottomAnchor constraintEqualToAnchor:header.bottomAnchor
+                                       constant:-10].active = YES;
     self.tableView.tableHeaderView = header;
+}
+
+- (void)exampleTapped:(UIButton *)sender {
+    if (sender.tag < 0 || sender.tag >= (NSInteger)self.exampleQueries.count)
+        return;
+    self.queryField.text = self.exampleQueries[sender.tag];
+    [self.queryField becomeFirstResponder];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
@@ -2223,19 +2607,36 @@ static NSString *ZSIPSmartRefusalMessage(void) {
     return YES;
 }
 
-- (void)setBusy:(BOOL)busy status:(NSString *)status {
+// step: 0 idle, 1 indexing, 2 searching (AI), 3 editing, 4 done.
+- (void)updateSteps:(NSInteger)step {
+    NSArray<NSString *> *names = @[
+        ZSIPLoc(@"الفهرسة", @"Indexing"),
+        ZSIPLoc(@"البحث", @"Searching"),
+        ZSIPLoc(@"التعديل", @"Editing"),
+    ];
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    for (NSInteger i = 0; i < 3; i++) {
+        NSString *mark = step == 4 || step > i + 1 ? @"✓"
+            : (step == i + 1 ? @"●" : @"○");
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", mark, names[i]]];
+    }
+    self.stepsLabel.text = [parts componentsJoinedByString:
+        ZSIPEnglish() ? @"   →   " : @"   ←   "];
+}
+
+- (void)setBusy:(BOOL)busy status:(NSString *)status step:(NSInteger)step {
     self.busy = busy;
     self.searchButton.enabled = !busy;
     self.searchButton.alpha = busy ? 0.55 : 1.0;
     if (busy) [self.spinner startAnimating]; else [self.spinner stopAnimating];
     self.statusLabel.text = status;
+    [self updateSteps:step];
 }
 
 - (void)showMessage:(NSString *)title message:(NSString *)message {
     ZSIPFBAlert(self, title, message);
 }
 
-// YES when the user saved an API key; otherwise shows set-your-key message.
 - (BOOL)aiConfiguredOrShowMessage {
     if (ZSAIHasAPIKey()) return YES;
     [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
@@ -2244,14 +2645,337 @@ static NSString *ZSIPSmartRefusalMessage(void) {
     return NO;
 }
 
+#pragma mark Voice dictation
+
+- (void)toggleVoice {
+    if (self.recording) { [self stopVoice]; return; }
+    __weak typeof(self) weakSelf = self;
+    [SFSpeechRecognizer requestAuthorization:
+        ^(SFSpeechRecognizerAuthorizationStatus status) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
+            if (status != SFSpeechRecognizerAuthorizationStatusAuthorized) {
+                [self showMessage:ZSIPLoc(@"إملاء صوتي", @"Voice Dictation")
+                          message:ZSIPLoc(@"لم يُمنح إذن التعرف على الكلام، فلا يمكن الإملاء الصوتي. يمكنك تفعيله من إعدادات الآيفون، أو الكتابة يدوياً.",
+                                           @"Speech recognition permission was not granted, so dictation is unavailable. Enable it in iPhone Settings, or type instead.")];
+                return;
+            }
+            [AVAudioSession.sharedInstance requestRecordPermission:
+                ^(BOOL granted) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    __strong typeof(weakSelf) strongSelf = weakSelf;
+                    if (!strongSelf) return;
+                    if (!granted) {
+                        [strongSelf showMessage:
+                            ZSIPLoc(@"إملاء صوتي", @"Voice Dictation")
+                            message:ZSIPLoc(@"لم يُمنح إذن الميكروفون، فلا يمكن الإملاء الصوتي. يمكنك تفعيله من إعدادات الآيفون، أو الكتابة يدوياً.",
+                                             @"Microphone permission was not granted, so dictation is unavailable. Enable it in iPhone Settings, or type instead.")];
+                        return;
+                    }
+                    [strongSelf startVoice];
+                });
+            }];
+        });
+    }];
+}
+
+- (void)startVoice {
+    NSArray<NSString *> *locales = ZSIPEnglish()
+        ? @[@"en-US", @"ar-IQ", @"ar-SA"] : @[@"ar-IQ", @"ar-SA", @"en-US"];
+    SFSpeechRecognizer *recognizer = nil;
+    for (NSString *identifier in locales) {
+        recognizer = [[SFSpeechRecognizer alloc]
+            initWithLocale:[NSLocale localeWithLocaleIdentifier:identifier]];
+        if (recognizer && recognizer.isAvailable) break;
+        recognizer = nil;
+    }
+    if (!recognizer) {
+        [self showMessage:ZSIPLoc(@"إملاء صوتي", @"Voice Dictation")
+                  message:ZSIPLoc(@"التعرف على الكلام غير متاح حالياً على هذا الجهاز أو بهذه اللغة. اكتب طلبك يدوياً.",
+                                   @"Speech recognition is not available right now on this device or in this language. Type your request instead.")];
+        return;
+    }
+    self.recognizer = recognizer;
+    AVAudioSession *session = AVAudioSession.sharedInstance;
+    NSError *error = nil;
+    [session setCategory:AVAudioSessionCategoryRecord
+                    mode:AVAudioSessionModeMeasurement
+                 options:AVAudioSessionCategoryOptionDuckOthers error:&error];
+    [session setActive:YES withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                 error:&error];
+    self.audioEngine = [AVAudioEngine new];
+    self.recognitionRequest = [SFSpeechAudioBufferRecognitionRequest new];
+    self.recognitionRequest.shouldReportPartialResults = YES;
+    __weak typeof(self) weakSelf = self;
+    self.recognitionTask = [recognizer
+        recognitionTaskWithRequest:self.recognitionRequest
+                     resultHandler:^(SFSpeechRecognitionResult *result,
+                                     NSError *taskError) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
+            if (result.bestTranscription.formattedString.length)
+                self.queryField.text =
+                    result.bestTranscription.formattedString;
+            if (taskError && self.recording) {
+                [self stopVoice];
+                self.statusLabel.text = ZSIPLoc(
+                    @"توقف الإملاء الصوتي. يمكنك المحاولة مرة أخرى أو الكتابة يدوياً.",
+                    @"Dictation stopped. Try again or type instead.");
+            } else if (result.isFinal) {
+                [self stopVoice];
+            }
+        });
+    }];
+    AVAudioInputNode *input = self.audioEngine.inputNode;
+    AVAudioFormat *format = [input outputFormatForBus:0];
+    SFSpeechAudioBufferRecognitionRequest *request = self.recognitionRequest;
+    [input installTapOnBus:0 bufferSize:1024 format:format
+                     block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+        [request appendAudioPCMBuffer:buffer];
+    }];
+    [self.audioEngine prepare];
+    if (![self.audioEngine startAndReturnError:&error]) {
+        [input removeTapOnBus:0];
+        [self.recognitionTask cancel];
+        self.recognitionTask = nil;
+        [self showMessage:ZSIPLoc(@"إملاء صوتي", @"Voice Dictation")
+                  message:error.localizedDescription ?:
+            ZSIPLoc(@"تعذر بدء الميكروفون.", @"The microphone could not start.")];
+        return;
+    }
+    self.recording = YES;
+    self.micButton.tintColor = UIColor.systemRedColor;
+    self.statusLabel.text = ZSIPLoc(
+        @"جارٍ الاستماع… تحدث الآن، واضغط الميكروفون للإيقاف.",
+        @"Listening… speak now, tap the microphone to stop.");
+}
+
+- (void)stopVoice {
+    if (self.audioEngine.isRunning) {
+        [self.audioEngine stop];
+        [self.audioEngine.inputNode removeTapOnBus:0];
+    }
+    [self.recognitionRequest endAudio];
+    [self.recognitionTask cancel];
+    self.recognitionTask = nil;
+    self.recognitionRequest = nil;
+    self.audioEngine = nil;
+    self.recording = NO;
+    self.micButton.tintColor =
+        [UIColor colorWithRed:0.42 green:0.20 blue:0.86 alpha:1.0];
+    [AVAudioSession.sharedInstance setActive:NO
+        withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+              error:nil];
+}
+
+#pragma mark Attachment context (screenshot / file)
+
+- (void)updateAttachmentUI {
+    BOOL has = self.attachedName.length > 0;
+    self.attachmentButton.hidden = !has;
+    if (has)
+        [self.attachmentButton setTitle:[NSString stringWithFormat:
+            ZSIPLoc(@"مرفق: %@ — اضغط للإزالة", @"Attached: %@ — tap to remove"),
+            self.attachedName] forState:UIControlStateNormal];
+}
+
+- (void)clearAttachment {
+    self.attachedImageJPEG = nil;
+    self.attachedText = nil;
+    self.attachedName = nil;
+    [self buildHeader];
+}
+
+- (void)attachTapped {
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:ZSIPLoc(@"إرفاق سياق", @"Attach Context")
+                         message:ZSIPLoc(@"الصورة أو نص الملف يُرسل مع طلبك إلى خدمة الذكاء الاصطناعي التي ضبطتها.",
+                                          @"The image or file text is sent with your request to the AI service you configured.")
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction
+        actionWithTitle:ZSIPLoc(@"صورة أو لقطة شاشة", @"Image or Screenshot")
+                  style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+        PHPickerConfiguration *config = [PHPickerConfiguration new];
+        config.selectionLimit = 1;
+        config.filter = PHPickerFilter.imagesFilter;
+        PHPickerViewController *picker = [[PHPickerViewController alloc]
+            initWithConfiguration:config];
+        picker.delegate = weakSelf;
+        [weakSelf presentViewController:picker animated:YES completion:nil];
+    }]];
+    [sheet addAction:[UIAlertAction
+        actionWithTitle:ZSIPLoc(@"ملف نصي", @"Text File")
+                  style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+        UIDocumentPickerViewController *picker =
+            [[UIDocumentPickerViewController alloc]
+                initForOpeningContentTypes:@[UTTypeText, UTTypeData]
+                                    asCopy:YES];
+        picker.delegate = weakSelf;
+        picker.allowsMultipleSelection = NO;
+        [weakSelf presentViewController:picker animated:YES completion:nil];
+    }]];
+    if (self.attachedName.length)
+        [sheet addAction:[UIAlertAction
+            actionWithTitle:ZSIPLoc(@"إزالة المرفق", @"Remove Attachment")
+                      style:UIAlertActionStyleDestructive
+                    handler:^(UIAlertAction *action) {
+            [weakSelf clearAttachment];
+        }]];
+    [sheet addAction:[UIAlertAction
+        actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
+                  style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.attachButton;
+    sheet.popoverPresentationController.sourceRect = self.attachButton.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)picker:(PHPickerViewController *)picker
+    didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    NSItemProvider *provider = results.firstObject.itemProvider;
+    if (!provider) return;
+    __weak typeof(self) weakSelf = self;
+    [provider loadObjectOfClass:UIImage.class
+              completionHandler:^(__kindof id<NSItemProviderReading> object,
+                                  NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self) return;
+            UIImage *image = [object isKindOfClass:UIImage.class] ? object : nil;
+            if (!image) {
+                [self showMessage:ZSIPLoc(@"إرفاق سياق", @"Attach Context")
+                          message:ZSIPLoc(@"تعذر قراءة هذه الصورة.",
+                                           @"This image could not be read.")];
+                return;
+            }
+            CGFloat maxSide = 1280;
+            CGFloat scale = MIN(1.0, maxSide /
+                MAX(image.size.width, image.size.height));
+            UIImage *scaled = image;
+            if (scale < 1.0) {
+                CGSize size = CGSizeMake(image.size.width * scale,
+                                         image.size.height * scale);
+                UIGraphicsImageRenderer *renderer =
+                    [[UIGraphicsImageRenderer alloc] initWithSize:size];
+                scaled = [renderer imageWithActions:
+                    ^(UIGraphicsImageRendererContext *context) {
+                    [image drawInRect:CGRectMake(0, 0, size.width, size.height)];
+                }];
+            }
+            self.attachedImageJPEG = UIImageJPEGRepresentation(scaled, 0.8);
+            self.attachedText = nil;
+            self.attachedName = ZSIPLoc(@"صورة / لقطة شاشة",
+                                         @"Image / screenshot");
+            [self buildHeader];
+        });
+    }];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller
+    didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    NSData *data = [NSData dataWithContentsOfURL:url];
+    if (data.length > 256 * 1024)
+        data = [data subdataWithRange:NSMakeRange(0, 256 * 1024)];
+    NSString *text = data ? [[NSString alloc] initWithData:data
+        encoding:NSUTF8StringEncoding] : nil;
+    if (!text.length) {
+        [self showMessage:ZSIPLoc(@"إرفاق سياق", @"Attach Context")
+                  message:ZSIPLoc(@"هذا الملف ليس نصاً قابلاً للقراءة، فلم يُرفق.",
+                                   @"This file is not readable text, so it was not attached.")];
+        return;
+    }
+    self.attachedText = ZSIPSmartTruncate(text, 32000);
+    self.attachedImageJPEG = nil;
+    self.attachedName = url.lastPathComponent;
+    [self buildHeader];
+}
+
+#pragma mark History / favorites actions
+
+- (void)repeatLast {
+    NSString *query = self.lastQuery.length ? self.lastQuery
+        : self.history.firstObject[@"query"];
+    if (!query.length) {
+        [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
+                  message:ZSIPLoc(@"لا يوجد طلب سابق بعد.",
+                                   @"There is no previous request yet.")];
+        return;
+    }
+    self.queryField.text = query;
+    [self runSmartSearch];
+}
+
+- (void)saveFavorite {
+    NSString *query = ZSIPTrim(self.queryField.text);
+    if (!query.length) {
+        [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
+                  message:ZSIPLoc(@"اكتب طلباً أولاً ثم احفظه كمفضلة.",
+                                   @"Write a request first, then save it as a favorite.")];
+        return;
+    }
+    if (![self.favorites containsObject:query]) {
+        [self.favorites insertObject:query atIndex:0];
+        [self saveStore];
+        [self.tableView reloadData];
+    }
+    self.statusLabel.text = ZSIPLoc(@"حُفظ الطلب في المفضلة.",
+                                     @"Saved to favorites.");
+}
+
+- (void)clearHistory {
+    if (!self.history.count) {
+        self.statusLabel.text = ZSIPLoc(@"التاريخ فارغ أصلاً.",
+                                         @"History is already empty.");
+        return;
+    }
+    UIAlertController *alert = [UIAlertController
+        alertControllerWithTitle:ZSIPLoc(@"مسح التاريخ", @"Clear History")
+                         message:ZSIPLoc(@"سيُمسح تاريخ البحث فقط. سجل التعديلات والمفضلة يبقيان كما هما.",
+                                          @"Only search history is cleared. The edit log and favorites stay as they are.")
+                  preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[UIAlertAction
+        actionWithTitle:ZSIPLoc(@"مسح التاريخ", @"Clear History")
+                  style:UIAlertActionStyleDestructive
+                handler:^(UIAlertAction *action) {
+        weakSelf.history = [NSMutableArray array];
+        weakSelf.lastQuery = nil;
+        [weakSelf saveStore];
+        [weakSelf.tableView reloadData];
+    }]];
+    [alert addAction:[UIAlertAction
+        actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
+                  style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)showEditLog {
+    ZSIPSmartSearchVC *vc = [[ZSIPSmartSearchVC alloc]
+        initWithState:self.state];
+    vc.logMode = YES;
+    vc.currentFolderPath = self.currentFolderPath;
+    vc.onOpen = self.onOpen;
+    [self.navigationController pushViewController:vc animated:YES];
+}
+
 #pragma mark Local index (async, capped)
 
 // Builds candidate dictionaries {path(rel), full, size, score, snippet}
 // from real files only. Caps: 8000 entries walked, 3000 text files read,
 // 512 KB per file, 64 MB total read, 120 candidates sent to the AI.
+// scopePath is the whole extracted root or the current folder only;
+// filter: 0 all, 1 text, 2 images, 3 config, 4 other.
 - (NSArray<NSDictionary *> *)indexCandidatesForQuery:(NSString *)query
-                                          generation:(NSUInteger)generation {
-    NSString *root = self.state.rootPath;
+                                          generation:(NSUInteger)generation
+                                           scopePath:(NSString *)scopePath
+                                              filter:(NSInteger)filter {
     NSMutableArray<NSString *> *tokens = [NSMutableArray array];
     for (NSString *token in [query.lowercaseString
              componentsSeparatedByCharactersInSet:
@@ -2260,20 +2984,30 @@ static NSString *ZSIPSmartRefusalMessage(void) {
         if (token.length >= 3) [tokens addObject:token];
 
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSDirectoryEnumerator *e = [fm enumeratorAtPath:root];
+    NSDirectoryEnumerator *e = [fm enumeratorAtPath:scopePath];
     NSMutableArray<NSDictionary *> *pool = [NSMutableArray array];
     NSUInteger walked = 0, textRead = 0;
     unsigned long long bytesRead = 0;
-    NSString *rel;
-    while ((rel = [e nextObject])) {
+    NSString *relInScope;
+    while ((relInScope = [e nextObject])) {
         if (generation != self.generation) return nil;
         if (++walked > 8000) break;
         @autoreleasepool {
-            NSString *full = [root stringByAppendingPathComponent:rel];
+            NSString *full = [scopePath stringByAppendingPathComponent:relInScope];
             BOOL isDir = NO;
             if (![fm fileExistsAtPath:full isDirectory:&isDir] || isDir) continue;
             NSDictionary *attrs = [fm attributesOfItemAtPath:full error:nil];
             if (![attrs[NSFileType] isEqualToString:NSFileTypeRegular]) continue;
+            NSString *rel = ZSIPFBRel(self.state, full);
+            BOOL config = ZSIPFBExtIn(full, @[@"plist", @"strings",
+                @"stringsdict", @"json", @"xml", @"ini", @"cfg", @"conf",
+                @"yaml", @"yml", @"toml"]);
+            BOOL textLike = ZSIPFBIsTextPath(full) || config;
+            BOOL image = ZSIPFBIsImagePath(full);
+            if (filter == 1 && !textLike) continue;
+            if (filter == 2 && !image) continue;
+            if (filter == 3 && !config) continue;
+            if (filter == 4 && (textLike || image)) continue;
             unsigned long long size = [attrs[NSFileSize] unsignedLongLongValue];
             NSString *lowerRel = rel.lowercaseString;
             NSString *lowerName = rel.lastPathComponent.lowercaseString;
@@ -2282,18 +3016,12 @@ static NSString *ZSIPSmartRefusalMessage(void) {
                 if ([lowerName containsString:token]) score += 10;
                 else if ([lowerRel containsString:token]) score += 5;
             }
-            // Structural interest so Arabic descriptions can still match
-            // English-named config/language files via the AI.
-            if (ZSIPFBExtIn(full, @[@"plist", @"strings", @"stringsdict",
-                                    @"json", @"xml", @"ini", @"cfg"]))
-                score += 3;
+            if (config) score += 3;
             if ([lowerName isEqualToString:@"info.plist"]) score += 6;
             NSUInteger depth = [rel componentsSeparatedByString:@"/"].count;
             if (depth <= 3) score += 1;
 
             NSString *snippet = @"";
-            BOOL textLike = ZSIPFBIsTextPath(full) ||
-                ZSIPFBExtIn(full, @[@"plist", @"strings", @"stringsdict"]);
             if (textLike && size <= 512 * 1024 && textRead < 3000 &&
                 bytesRead < 64ULL * 1024 * 1024) {
                 textRead++;
@@ -2364,27 +3092,42 @@ static NSString *ZSIPSmartRefusalMessage(void) {
             [list appendFormat:@" | snippet: %@", c[@"snippet"]];
         [list appendString:@"\n"];
     }
+    NSString *attachment = @"";
+    if (self.attachedText.length)
+        attachment = [NSString stringWithFormat:
+            @"\nThe user attached a text file named \"%@\" as context:\n%@\n",
+            self.attachedName ?: @"", self.attachedText];
+    else if (self.attachedImageJPEG.length)
+        attachment = @"\nThe user attached an image/screenshot as context; "
+                      "use what it shows to understand the request.\n";
     return [NSString stringWithFormat:
         @"You help search inside an iOS app's extracted files. The user "
-         "wrote (Arabic or English): \"%@\"\n"
+         "wrote (Arabic or English): \"%@\"%@"
          "Below are REAL candidate files (relative paths) with short "
          "snippets. Rank only files from this list that best match the "
          "request, at most 10, best first. Never invent a path.\n"
          "Reply with ONLY valid JSON, no markdown:\n"
          "{\"refused\":false,\"results\":[{\"path\":\"<exact path from list>\","
+         "\"confidence\":<integer 0-100, how sure this file matches>,"
          "\"reason\":\"<short reason in the user's language>\","
+         "\"explain\":\"<one or two sentences in the user's language "
+         "explaining why this file matches and what is in it>\","
          "\"match\":\"<exact short text copied from that file's snippet, or empty>\","
-         "\"edit\":null}]}\n"
-         "Only if the user explicitly asked to CHANGE something, set "
-         "\"edit\":{\"find\":\"<exact verbatim text from the snippet>\","
+         "\"edits\":[]}]}\n"
+         "Only if the user explicitly asked to CHANGE something, fill "
+         "\"edits\" with up to 5 edits per file (several files may be "
+         "edited in one request): "
+         "[{\"find\":\"<exact verbatim text from the snippet>\","
          "\"replace\":\"<new text>\",\"summary\":\"<short summary in the "
-         "user's language>\"} instead of null; otherwise edit must be null.\n"
+         "user's language>\"}]. The app applies these edits directly, so "
+         "each find must occur exactly once in its file. Otherwise edits "
+         "must be an empty array.\n"
          "If nothing matches, return {\"refused\":false,\"results\":[]}.\n"
          "If the request is about FairPlay/decryption, unlocking paid "
          "features, or cheating in games, return "
          "{\"refused\":true,\"results\":[]} and nothing else.\n"
          "Candidates:\n%@",
-        query, list];
+        query, attachment, list];
 }
 
 - (void)runSmartSearch {
@@ -2397,39 +3140,54 @@ static NSString *ZSIPSmartRefusalMessage(void) {
         return;
     }
     [self.view endEditing:YES];
+    if (self.recording) [self stopVoice];
     if (ZSIPSmartQueryIsRefused(query)) {
         self.results = @[];
         [self.tableView reloadData];
-        [self setBusy:NO status:nil];
+        [self setBusy:NO status:nil step:0];
         [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
                   message:ZSIPSmartRefusalMessage()];
         return;
     }
     if (![self aiConfiguredOrShowMessage]) return;
+    [self recordHistory:query];
+    NSString *scopePath = self.state.rootPath;
+    if (self.scopeControl.selectedSegmentIndex == 1 &&
+        self.currentFolderPath.length &&
+        ZSIPFBInsideRoot(self.state,
+                         self.currentFolderPath.stringByStandardizingPath))
+        scopePath = self.currentFolderPath;
+    NSInteger filter = self.filterControl.selectedSegmentIndex;
+    NSData *image = self.attachedImageJPEG;
     NSUInteger generation = ++self.generation;
     self.results = @[];
     [self.tableView reloadData];
     [self setBusy:YES
-           status:ZSIPLoc(@"جارٍ فهرسة ملفات التطبيق…", @"Indexing app files…")];
+           status:ZSIPLoc(@"جارٍ فهرسة ملفات التطبيق…", @"Indexing app files…")
+             step:1];
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSArray<NSDictionary *> *candidates =
-            [weakSelf indexCandidatesForQuery:query generation:generation];
+            [weakSelf indexCandidatesForQuery:query generation:generation
+                                    scopePath:scopePath filter:filter];
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) self = weakSelf;
             if (!self || generation != self.generation) return;
             if (!candidates.count) {
-                [self setBusy:NO status:nil];
+                [self setBusy:NO
+                       status:ZSIPLoc(@"ما لقيت شي مطابق", @"No matching file found")
+                         step:0];
                 [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
                           message:ZSIPLoc(@"ما لقيت شي مطابق", @"No matching file found")];
                 return;
             }
             [self setBusy:YES
-                   status:ZSIPLoc(@"جارٍ سؤال الذكاء الاصطناعي…", @"Asking the AI…")];
+                   status:ZSIPLoc(@"جارٍ سؤال الذكاء الاصطناعي…", @"Asking the AI…")
+                     step:2];
             NSString *prompt = [self promptForQuery:query candidates:candidates];
             NSSet<NSString *> *candidatePaths =
                 [NSSet setWithArray:[candidates valueForKey:@"path"]];
-            ZSAISendPrompt(prompt, nil,
+            ZSAICompletion completion =
                 ^(NSString * _Nullable text, NSString * _Nullable errorText) {
                 __strong typeof(weakSelf) strongSelf = weakSelf;
                 if (!strongSelf || generation != strongSelf.generation) return;
@@ -2437,20 +3195,27 @@ static NSString *ZSIPSmartRefusalMessage(void) {
                     ? [NSError errorWithDomain:@"ZSIPSmartSearch" code:1
                         userInfo:@{NSLocalizedDescriptionKey: errorText}]
                     : nil;
-                [strongSelf handleAIResponse:text error:error
+                [strongSelf handleAIResponse:text error:error query:query
                               candidatePaths:candidatePaths];
-            });
+            };
+            if (image.length)
+                ZSAISendPromptWithImage(prompt, nil, image, completion);
+            else
+                ZSAISendPrompt(prompt, nil, completion);
         });
     });
 }
 
 // Parses the AI JSON, then VERIFIES every returned path: it must be one
 // of the indexed candidates, resolve inside the extracted root, and
-// exist on disk. Hallucinated paths are dropped silently.
+// exist on disk. Hallucinated paths are dropped silently. Any edits the
+// user asked for are then applied DIRECTLY (no approval dialog), each
+// with its own backup and persistent log entry.
 - (void)handleAIResponse:(NSString *)response error:(NSError *)error
+                   query:(NSString *)query
           candidatePaths:(NSSet<NSString *> *)candidatePaths {
-    [self setBusy:NO status:nil];
     if (error || !response.length) {
+        [self setBusy:NO status:nil step:0];
         NSString *detail = error.localizedDescription ?: @"";
         NSString *lower = detail.lowercaseString;
         BOOL keyProblem = [lower containsString:@"api key"] ||
@@ -2477,12 +3242,14 @@ static NSString *ZSIPSmartRefusalMessage(void) {
         parsed = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     }
     if (![parsed isKindOfClass:NSDictionary.class]) {
+        [self setBusy:NO status:nil step:0];
         [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
                   message:ZSIPLoc(@"وصل رد غير مفهوم من الذكاء الاصطناعي. حاول مرة أخرى بصياغة أوضح.",
                                    @"The AI reply could not be understood. Try again with clearer wording.")];
         return;
     }
     if ([parsed[@"refused"] boolValue]) {
+        [self setBusy:NO status:nil step:0];
         [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
                   message:ZSIPSmartRefusalMessage()];
         return;
@@ -2509,115 +3276,93 @@ static NSString *ZSIPSmartRefusalMessage(void) {
         result[@"full"] = full;
         result[@"reason"] = [entry[@"reason"] isKindOfClass:NSString.class]
             ? entry[@"reason"] : @"";
+        result[@"explain"] = [entry[@"explain"] isKindOfClass:NSString.class]
+            ? entry[@"explain"] : @"";
         result[@"match"] = [entry[@"match"] isKindOfClass:NSString.class]
             ? entry[@"match"] : @"";
-        if ([entry[@"edit"] isKindOfClass:NSDictionary.class]) {
-            NSDictionary *edit = entry[@"edit"];
-            if ([edit[@"find"] isKindOfClass:NSString.class] &&
-                [edit[@"find"] length] &&
-                [edit[@"replace"] isKindOfClass:NSString.class]) {
-                result[@"edit"] = @{
-                    @"find": edit[@"find"],
-                    @"replace": edit[@"replace"],
-                    @"summary": [edit[@"summary"] isKindOfClass:NSString.class]
-                        ? edit[@"summary"] : @"",
-                };
+        double confidence = [entry[@"confidence"] isKindOfClass:NSNumber.class]
+            ? [entry[@"confidence"] doubleValue] : -1;
+        if (confidence > 0 && confidence <= 1) confidence *= 100;
+        if (confidence >= 0)
+            result[@"confidence"] = @(MIN(100, MAX(0, (NSInteger)confidence)));
+        NSMutableArray<NSDictionary *> *edits = [NSMutableArray array];
+        NSMutableArray *rawEdits = [NSMutableArray array];
+        if ([entry[@"edits"] isKindOfClass:NSArray.class])
+            [rawEdits addObjectsFromArray:entry[@"edits"]];
+        if ([entry[@"edit"] isKindOfClass:NSDictionary.class])
+            [rawEdits addObject:entry[@"edit"]];
+        for (id raw in rawEdits) {
+            if (edits.count >= 5) break;
+            if (![raw isKindOfClass:NSDictionary.class]) continue;
+            if ([raw[@"find"] isKindOfClass:NSString.class] &&
+                [raw[@"find"] length] &&
+                [raw[@"replace"] isKindOfClass:NSString.class]) {
+                [edits addObject:@{
+                    @"find": raw[@"find"],
+                    @"replace": raw[@"replace"],
+                    @"summary": [raw[@"summary"] isKindOfClass:NSString.class]
+                        ? raw[@"summary"] : @"",
+                }];
             }
         }
+        if (edits.count) result[@"edits"] = edits;
         [verified addObject:result];
     }
     self.results = verified;
-    [self.tableView reloadData];
     if (!verified.count) {
         [self setBusy:NO
-               status:ZSIPLoc(@"ما لقيت شي مطابق", @"No matching file found")];
+               status:ZSIPLoc(@"ما لقيت شي مطابق", @"No matching file found")
+                 step:0];
+        [self.tableView reloadData];
         [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
                   message:ZSIPLoc(@"ما لقيت شي مطابق. جرّب وصفاً آخر أو كلمات مختلفة.",
                                    @"No matching file found. Try a different description or other words.")];
-    } else {
+        return;
+    }
+    BOOL wantsEdits = NO;
+    for (NSDictionary *result in verified)
+        if ([result[@"edits"] count]) wantsEdits = YES;
+    if (!wantsEdits) {
         [self setBusy:NO status:[NSString stringWithFormat:
             ZSIPLoc(@"وُجدت %lu نتيجة مطابقة داخل الملفات الفعلية.",
                     @"Found %lu matching result(s) in the actual files."),
-            (unsigned long)verified.count]];
-    }
-}
-
-#pragma mark Results table
-
-- (NSInteger)tableView:(UITableView *)tableView
-    numberOfRowsInSection:(NSInteger)section {
-    return self.results.count;
-}
-
-- (NSString *)tableView:(UITableView *)tableView
-    titleForHeaderInSection:(NSInteger)section {
-    return self.results.count
-        ? ZSIPLoc(@"النتائج — اضغط أي نتيجة لفتح الملف", @"Results — tap one to open the file")
-        : nil;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView
-         cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    NSDictionary *result = self.results[indexPath.row];
-    UITableViewCell *cell = [[UITableViewCell alloc]
-        initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-    cell.textLabel.text = [(NSString *)result[@"path"] lastPathComponent];
-    cell.textLabel.numberOfLines = 1;
-    NSMutableString *detail = [NSMutableString stringWithString:result[@"path"]];
-    if ([result[@"reason"] length])
-        [detail appendFormat:@"\n%@", result[@"reason"]];
-    if (result[@"edit"])
-        [detail appendFormat:@"\n%@",
-            ZSIPLoc(@"يوجد تعديل مقترح — اضغط لعرضه قبل أي تطبيق",
-                    @"An edit is proposed — tap to review it before anything is applied")];
-    cell.detailTextLabel.text = detail;
-    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-    cell.detailTextLabel.numberOfLines = 4;
-    NSString *icon = ZSIPFBIcon(result[@"full"], NO);
-    cell.imageView.image = [UIImage systemImageNamed:icon];
-    [ZSTheme styleIconView:cell.imageView color:[ZSTheme colorForKey:icon]];
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    return cell;
-}
-
-- (void)tableView:(UITableView *)tableView
-    didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    NSDictionary *result = self.results[indexPath.row];
-    if (!result[@"edit"]) {
-        if (self.onOpen) self.onOpen(result[@"full"],
-            [result[@"match"] length] ? result[@"match"] : nil);
+            (unsigned long)verified.count] step:4];
+        [self.tableView reloadData];
         return;
     }
-    UIAlertController *sheet = [UIAlertController
-        alertControllerWithTitle:[(NSString *)result[@"path"] lastPathComponent]
-                         message:result[@"path"]
-                  preferredStyle:UIAlertControllerStyleActionSheet];
-    __weak typeof(self) weakSelf = self;
-    [sheet addAction:[UIAlertAction
-        actionWithTitle:ZSIPLoc(@"فتح الملف", @"Open File")
-                  style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction *action) {
-        if (weakSelf.onOpen) weakSelf.onOpen(result[@"full"],
-            [result[@"match"] length] ? result[@"match"] : nil);
-    }]];
-    [sheet addAction:[UIAlertAction
-        actionWithTitle:ZSIPLoc(@"عرض التعديل المقترح", @"Review Proposed Edit")
-                  style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction *action) {
-        [weakSelf reviewEditForResult:result];
-    }]];
-    [sheet addAction:[UIAlertAction
-        actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
-                  style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView =
-        [tableView cellForRowAtIndexPath:indexPath];
-    sheet.popoverPresentationController.sourceRect =
-        [tableView cellForRowAtIndexPath:indexPath].bounds;
-    [self presentViewController:sheet animated:YES completion:nil];
+    // Direct edit, as ordered: no approval dialog. Backup + persistent
+    // log + undo cover every applied item.
+    [self setBusy:YES
+           status:ZSIPLoc(@"جارٍ تنفيذ التعديل…", @"Applying the edit…")
+             step:3];
+    [self.tableView reloadData];
+    NSMutableArray<NSMutableDictionary *> *applied = [NSMutableArray array];
+    NSMutableArray<NSString *> *failures = [NSMutableArray array];
+    for (NSDictionary *result in verified)
+        for (NSDictionary *edit in result[@"edits"] ?: @[]) {
+            NSString *failure = nil;
+            NSMutableDictionary *entry =
+                [self applyEdit:edit result:result query:query
+                        failure:&failure];
+            if (entry) [applied addObject:entry];
+            else if (failure.length) [failures addObject:failure];
+        }
+    if (applied.count) {
+        [self saveStore];
+        if (self.state.onChanged) self.state.onChanged();
+    }
+    [self setBusy:NO status:applied.count
+        ? [NSString stringWithFormat:
+            ZSIPLoc(@"قام بالتعديل: %lu تعديلاً. التفاصيل في سجل التعديلات.",
+                    @"Edited: %lu change(s). Details are in the edit log."),
+            (unsigned long)applied.count]
+        : ZSIPLoc(@"لم يُطبَّق أي تعديل.", @"No edit was applied.")
+             step:4];
+    [self.tableView reloadData];
+    [self showEditOutcomeApplied:applied failures:failures];
 }
 
-#pragma mark Proposed edit: review, backup, undo
+#pragma mark Direct edit: backup, apply, persistent log
 
 - (NSString *)backupDirectory {
     // Outside the extracted tree so backups never get packaged.
@@ -2632,54 +3377,29 @@ static NSString *ZSIPSmartRefusalMessage(void) {
     return dir;
 }
 
-- (void)reviewEditForResult:(NSDictionary *)result {
-    NSDictionary *edit = result[@"edit"];
-    NSString *find = edit[@"find"];
-    NSString *replace = edit[@"replace"];
-    NSString *summary = [edit[@"summary"] length] ? edit[@"summary"]
-        : ZSIPLoc(@"تعديل مقترح من الذكاء الاصطناعي", @"Edit proposed by the AI");
-    NSString *message = [NSString stringWithFormat:
-        ZSIPLoc(@"%@\n\nالملف: %@\n\nقبل:\n%@\n\nبعد:\n%@\n\nلن يُطبَّق شيء إلا بموافقتك، وستُحفظ نسخة احتياطية يمكنك التراجع إليها.",
-                @"%@\n\nFile: %@\n\nBefore:\n%@\n\nAfter:\n%@\n\nNothing is applied without your approval, and a backup is kept so you can undo."),
-        summary, result[@"path"],
-        find.length > 400 ? [[find substringToIndex:400] stringByAppendingString:@"…"] : find,
-        replace.length > 400 ? [[replace substringToIndex:400] stringByAppendingString:@"…"] : replace];
-    UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:ZSIPLoc(@"التعديل المقترح", @"Proposed Edit")
-                         message:message
-                  preferredStyle:UIAlertControllerStyleAlert];
-    __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction
-        actionWithTitle:ZSIPLoc(@"تطبيق التعديل", @"Apply Edit")
-                  style:UIAlertActionStyleDefault
-                handler:^(UIAlertAction *action) {
-        [weakSelf applyEditForResult:result];
-    }]];
-    [alert addAction:[UIAlertAction
-        actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
-                  style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
-- (void)applyEditForResult:(NSDictionary *)result {
+// Applies one edit item. Returns the persistent log entry on success, or
+// nil with an honest failure line. Never edits without a backup.
+- (NSMutableDictionary *)applyEdit:(NSDictionary *)edit
+                            result:(NSDictionary *)result
+                             query:(NSString *)query
+                           failure:(NSString **)failure {
     NSString *full = result[@"full"];
-    NSDictionary *edit = result[@"edit"];
-    // Re-verify confinement and existence at apply time, not just display.
+    NSString *rel = result[@"path"];
     if (!ZSIPFBInsideRoot(self.state, full.stringByStandardizingPath) ||
         ![NSFileManager.defaultManager fileExistsAtPath:full]) {
-        [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
-                  message:ZSIPLoc(@"هذا الملف لم يعد موجوداً داخل التطبيق، فلم يُطبَّق أي تعديل.",
-                                   @"This file no longer exists inside the app, so no edit was applied.")];
-        return;
+        *failure = [NSString stringWithFormat:
+            ZSIPLoc(@"%@: الملف لم يعد موجوداً داخل التطبيق.",
+                    @"%@: the file no longer exists inside the app."), rel];
+        return nil;
     }
     NSData *data = [NSData dataWithContentsOfFile:full];
     NSString *text = data ? [[NSString alloc] initWithData:data
         encoding:NSUTF8StringEncoding] : nil;
     if (!text) {
-        [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
-                  message:ZSIPLoc(@"هذا الملف ليس نصاً قابلاً للتعديل بهذه الطريقة، فلم يُطبَّق أي تعديل.",
-                                   @"This file is not editable text in this way, so no edit was applied.")];
-        return;
+        *failure = [NSString stringWithFormat:
+            ZSIPLoc(@"%@: ليس نصاً قابلاً للتعديل بهذه الطريقة.",
+                    @"%@: not editable text in this way."), rel];
+        return nil;
     }
     NSString *find = edit[@"find"];
     NSRange first = [text rangeOfString:find];
@@ -2694,77 +3414,602 @@ static NSString *ZSIPSmartRefusalMessage(void) {
         scan = NSMakeRange(next, text.length - next);
     }
     if (first.location == NSNotFound || occurrences != 1) {
-        [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
-                  message:ZSIPLoc(@"النص المقترح استبداله غير موجود مرة واحدة بالضبط في الملف، فلم يُطبَّق أي تعديل حفاظاً على سلامة الملف.",
-                                   @"The text to replace does not occur exactly once in the file, so no edit was applied, to keep the file safe.")];
-        return;
+        *failure = [NSString stringWithFormat:
+            ZSIPLoc(@"%@: النص المطلوب استبداله غير موجود مرة واحدة بالضبط، فلم يُعدَّل حفاظاً على سلامة الملف.",
+                    @"%@: the text to replace does not occur exactly once, so it was not edited, to keep the file safe."),
+            rel];
+        return nil;
     }
     NSString *backupDir = [self backupDirectory];
     if (!backupDir) {
-        [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
-                  message:ZSIPLoc(@"تعذر تجهيز النسخة الاحتياطية، فلم يُطبَّق أي تعديل.",
-                                   @"The backup could not be prepared, so no edit was applied.")];
-        return;
+        *failure = [NSString stringWithFormat:
+            ZSIPLoc(@"%@: تعذر تجهيز النسخة الاحتياطية، فلم يُعدَّل.",
+                    @"%@: the backup could not be prepared, so it was not edited."),
+            rel];
+        return nil;
     }
-    NSString *stamp = [NSString stringWithFormat:@"%lld",
-        (long long)[NSDate.date timeIntervalSince1970]];
+    NSString *unique = [[NSUUID UUID].UUIDString substringToIndex:8];
     NSString *backup = [backupDir stringByAppendingPathComponent:
-        [NSString stringWithFormat:@"%@-%@", stamp, full.lastPathComponent]];
+        [NSString stringWithFormat:@"%lld-%@-%@",
+            (long long)[NSDate.date timeIntervalSince1970], unique,
+            full.lastPathComponent]];
     NSError *error = nil;
     if (![NSFileManager.defaultManager copyItemAtPath:full toPath:backup
                                                 error:&error]) {
-        [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
-                  message:error.localizedDescription ?: @""];
-        return;
+        *failure = [NSString stringWithFormat:@"%@: %@", rel,
+                    error.localizedDescription ?: @""];
+        return nil;
     }
     NSString *updated = [text stringByReplacingCharactersInRange:first
                                                       withString:edit[@"replace"]];
-    NSData *updatedData = [updated dataUsingEncoding:NSUTF8StringEncoding];
-    if (!ZSIPFBWritePreserving(full, updatedData, &error)) {
-        [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
-                  message:error.localizedDescription ?: @""];
-        return;
+    if (!ZSIPFBWritePreserving(full,
+            [updated dataUsingEncoding:NSUTF8StringEncoding], &error)) {
+        *failure = [NSString stringWithFormat:@"%@: %@", rel,
+                    error.localizedDescription ?: @""];
+        return nil;
     }
-    self.lastBackupPath = backup;
-    self.lastEditedPath = full;
-    // Marks the entry needs-package so export repackages (existing flow).
-    if (self.state.onChanged) self.state.onChanged();
+    NSMutableDictionary *entry = [@{
+        @"id": [NSUUID UUID].UUIDString,
+        @"date": @([NSDate.date timeIntervalSince1970]),
+        @"query": query ?: @"",
+        @"path": rel ?: @"",
+        @"full": full ?: @"",
+        @"root": self.state.rootPath.stringByStandardizingPath ?: @"",
+        @"before": find ?: @"",
+        @"after": edit[@"replace"] ?: @"",
+        @"summary": edit[@"summary"] ?: @"",
+        @"backup": backup,
+        @"undone": @NO,
+    } mutableCopy];
+    [self.editLog insertObject:entry atIndex:0];
+    return entry;
+}
+
+- (void)showEditOutcomeApplied:(NSArray<NSMutableDictionary *> *)applied
+                      failures:(NSArray<NSString *> *)failures {
+    NSMutableString *message = [NSMutableString string];
+    if (applied.count) {
+        [message appendString:ZSIPLoc(
+            @"قام بالتعديل. الأشياء المعدّلة بالضبط:",
+            @"Edited. Exactly what changed:")];
+        for (NSDictionary *entry in applied) {
+            [message appendFormat:@"\n\n• %@\n%@: %@\n%@: %@",
+                entry[@"path"],
+                ZSIPLoc(@"قبل", @"Before"),
+                ZSIPSmartTruncate(entry[@"before"], 160),
+                ZSIPLoc(@"بعد", @"After"),
+                ZSIPSmartTruncate(entry[@"after"], 160)];
+            if ([entry[@"summary"] length])
+                [message appendFormat:@"\n%@", entry[@"summary"]];
+        }
+        [message appendString:ZSIPLoc(
+            @"\n\nحُفظت نسخة احتياطية قبل كل تعديل، والسجل محفوظ في «سجل التعديلات» حتى بعد إعادة فتح التطبيق.",
+            @"\n\nA backup was kept before every edit, and the log is saved in Edit Log even after reopening the app.")];
+    }
+    if (failures.count) {
+        if (message.length) [message appendString:@"\n\n"];
+        [message appendString:ZSIPLoc(@"لم يُعدَّل:", @"Not edited:")];
+        for (NSString *failure in failures)
+            [message appendFormat:@"\n• %@", failure];
+    }
+    if (!message.length) return;
     UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:ZSIPLoc(@"طُبِّق التعديل", @"Edit Applied")
-                         message:ZSIPLoc(@"حُفظت نسخة احتياطية من الملف قبل التعديل، وسيُجهَّز التطبيق المعدّل عند التصدير. يمكنك التراجع الآن إن أردت.",
-                                          @"A backup of the file was kept before the edit, and the modified app will be packaged on export. You can undo now if you want.")
+        alertControllerWithTitle:applied.count
+            ? ZSIPLoc(@"قام بالتعديل", @"Edited")
+            : ZSIPLoc(@"بحث ذكي", @"Smart Search")
+                         message:message
                   preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction
-        actionWithTitle:ZSIPLoc(@"تراجع", @"Undo")
-                  style:UIAlertActionStyleDestructive
-                handler:^(UIAlertAction *action) {
-        [weakSelf undoLastEdit];
-    }]];
+    if (applied.count) {
+        [alert addAction:[UIAlertAction
+            actionWithTitle:ZSIPLoc(@"تراجع الكل", @"Undo All")
+                      style:UIAlertActionStyleDestructive
+                    handler:^(UIAlertAction *action) {
+            [weakSelf undoEntries:applied];
+        }]];
+        [alert addAction:[UIAlertAction
+            actionWithTitle:ZSIPLoc(@"سجل التعديلات", @"Edit Log")
+                      style:UIAlertActionStyleDefault
+                    handler:^(UIAlertAction *action) {
+            [weakSelf showEditLog];
+        }]];
+    }
     [alert addAction:[UIAlertAction
         actionWithTitle:ZSIPLoc(@"حسناً", @"OK")
                   style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)undoLastEdit {
-    if (!self.lastBackupPath.length || !self.lastEditedPath.length) return;
-    if (!ZSIPFBInsideRoot(self.state,
-                           self.lastEditedPath.stringByStandardizingPath)) return;
-    NSData *backup = [NSData dataWithContentsOfFile:self.lastBackupPath];
+#pragma mark Undo (per entry / last / all)
+
+- (BOOL)undoEntry:(NSMutableDictionary *)entry {
+    if ([entry[@"undone"] boolValue]) return NO;
+    NSString *full = entry[@"full"];
+    NSString *root = entry[@"root"];
+    NSString *backup = entry[@"backup"];
+    if (!full.length || !root.length || !backup.length) return NO;
+    NSString *stdFull = full.stringByStandardizingPath;
+    NSString *stdRoot = root.stringByStandardizingPath;
+    if (![stdFull hasPrefix:[stdRoot stringByAppendingString:@"/"]])
+        return NO;
+    NSData *backupData = [NSData dataWithContentsOfFile:backup];
+    if (!backupData) return NO;
     NSError *error = nil;
-    if (!backup || !ZSIPFBWritePreserving(self.lastEditedPath, backup, &error)) {
-        [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
-                  message:error.localizedDescription ?:
-            ZSIPLoc(@"تعذر التراجع.", @"Undo failed.")];
+    if (!ZSIPFBWritePreserving(full, backupData, &error)) return NO;
+    entry[@"undone"] = @YES;
+    entry[@"undoneDate"] = @([NSDate.date timeIntervalSince1970]);
+    return YES;
+}
+
+- (void)undoEntries:(NSArray<NSMutableDictionary *> *)entries {
+    NSUInteger undone = 0, failed = 0;
+    BOOL touchesCurrent = NO;
+    for (NSMutableDictionary *entry in entries) {
+        if ([entry[@"undone"] boolValue]) continue;
+        if ([self undoEntry:entry]) {
+            undone++;
+            if ([entry[@"root"] isEqualToString:
+                    self.state.rootPath.stringByStandardizingPath])
+                touchesCurrent = YES;
+        } else failed++;
+    }
+    [self saveStore];
+    if (touchesCurrent && self.state.onChanged) self.state.onChanged();
+    [self.tableView reloadData];
+    if (!undone && !failed) {
+        [self showMessage:ZSIPLoc(@"سجل التعديلات", @"Edit Log")
+                  message:ZSIPLoc(@"لا يوجد تعديل يمكن التراجع عنه.",
+                                   @"There is no edit to undo.")];
         return;
     }
-    self.lastBackupPath = nil;
-    self.lastEditedPath = nil;
-    if (self.state.onChanged) self.state.onChanged();
-    [self showMessage:ZSIPLoc(@"بحث ذكي", @"Smart Search")
-              message:ZSIPLoc(@"تم التراجع واستُعيد الملف كما كان قبل التعديل.",
-                               @"Undone — the file is back to how it was before the edit.")];
+    NSMutableString *message = [NSMutableString stringWithFormat:
+        ZSIPLoc(@"تم التراجع عن %lu تعديلاً واستُعيدت الملفات كما كانت قبلها.",
+                @"Undid %lu edit(s); files are back to how they were before them."),
+        (unsigned long)undone];
+    if (failed)
+        [message appendFormat:ZSIPLoc(
+            @"\nتعذر التراجع عن %lu (النسخة الاحتياطية أو الملف غير موجود).",
+            @"\nCould not undo %lu (backup or file missing)."),
+            (unsigned long)failed];
+    [self showMessage:ZSIPLoc(@"سجل التعديلات", @"Edit Log") message:message];
+}
+
+- (void)undoLastFromLog {
+    [self loadStore];
+    for (NSMutableDictionary *entry in self.editLog)
+        if (![entry[@"undone"] boolValue]) {
+            [self undoEntries:@[entry]];
+            return;
+        }
+    [self showMessage:ZSIPLoc(@"سجل التعديلات", @"Edit Log")
+              message:ZSIPLoc(@"لا يوجد تعديل يمكن التراجع عنه.",
+                               @"There is no edit to undo.")];
+}
+
+- (void)undoAllEdits {
+    [self loadStore];
+    NSMutableArray *pending = [NSMutableArray array];
+    for (NSMutableDictionary *entry in self.editLog)
+        if (![entry[@"undone"] boolValue]) [pending addObject:entry];
+    if (!pending.count) {
+        [self showMessage:ZSIPLoc(@"سجل التعديلات", @"Edit Log")
+                  message:ZSIPLoc(@"لا يوجد تعديل يمكن التراجع عنه.",
+                                   @"There is no edit to undo.")];
+        return;
+    }
+    [self undoEntries:pending];
+}
+
+- (void)exportReport {
+    [self loadStore];
+    if (!self.editLog.count) {
+        [self showMessage:ZSIPLoc(@"سجل التعديلات", @"Edit Log")
+                  message:ZSIPLoc(@"لا توجد تعديلات بعد لتصدير تقرير بها.",
+                                   @"There are no edits yet to export a report for.")];
+        return;
+    }
+    NSMutableString *report = [NSMutableString stringWithFormat:@"%@\n%@\n",
+        ZSIPLoc(@"تقرير تعديلات البحث الذكي — Demo Studio",
+                @"Smart Search Edit Report — Demo Studio"),
+        ZSIPSmartDateText(@([NSDate.date timeIntervalSince1970]))];
+    for (NSDictionary *entry in self.editLog) {
+        [report appendFormat:
+            @"\n----------------------------------------\n%@: %@\n%@: %@\n%@: %@\n%@: %@\n%@:\n%@\n%@:\n%@\n%@: %@\n",
+            ZSIPLoc(@"الوقت", @"Time"), ZSIPSmartDateText(entry[@"date"]),
+            ZSIPLoc(@"الطلب", @"Request"), entry[@"query"] ?: @"",
+            ZSIPLoc(@"الملف", @"File"), entry[@"path"] ?: @"",
+            ZSIPLoc(@"الملخص", @"Summary"), entry[@"summary"] ?: @"",
+            ZSIPLoc(@"قبل", @"Before"), entry[@"before"] ?: @"",
+            ZSIPLoc(@"بعد", @"After"), entry[@"after"] ?: @"",
+            ZSIPLoc(@"الحالة", @"Status"),
+            [entry[@"undone"] boolValue]
+                ? ZSIPLoc(@"تم التراجع عنه", @"Undone")
+                : ZSIPLoc(@"مطبّق", @"Applied")];
+    }
+    NSString *path = [NSTemporaryDirectory()
+        stringByAppendingPathComponent:@"DemoStudio-Edit-Report.txt"];
+    NSError *error = nil;
+    if (![report writeToFile:path atomically:YES
+                    encoding:NSUTF8StringEncoding error:&error]) {
+        [self showMessage:ZSIPLoc(@"سجل التعديلات", @"Edit Log")
+                  message:error.localizedDescription ?: @""];
+        return;
+    }
+    UIActivityViewController *share = [[UIActivityViewController alloc]
+        initWithActivityItems:@[[NSURL fileURLWithPath:path]]
+        applicationActivities:nil];
+    share.popoverPresentationController.sourceView = self.view;
+    share.popoverPresentationController.sourceRect =
+        CGRectMake(self.view.bounds.size.width / 2, 80, 1, 1);
+    [self presentViewController:share animated:YES completion:nil];
+}
+
+#pragma mark Table sections
+
+- (NSArray<NSNumber *> *)smartSections {
+    if (self.logMode) return @[@(ZSIPSmartSectionLog)];
+    NSMutableArray<NSNumber *> *sections = [NSMutableArray array];
+    if (self.results.count) [sections addObject:@(ZSIPSmartSectionResults)];
+    if (self.favorites.count) [sections addObject:@(ZSIPSmartSectionFavorites)];
+    if (self.history.count) [sections addObject:@(ZSIPSmartSectionHistory)];
+    if (self.editLog.count) [sections addObject:@(ZSIPSmartSectionLatestEdits)];
+    if (!sections.count) [sections addObject:@(ZSIPSmartSectionEmpty)];
+    return sections;
+}
+
+- (ZSIPSmartSection)sectionKind:(NSInteger)section {
+    NSArray<NSNumber *> *sections = [self smartSections];
+    return section < (NSInteger)sections.count
+        ? (ZSIPSmartSection)sections[section].integerValue
+        : ZSIPSmartSectionEmpty;
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return [self smartSections].count;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView
+    numberOfRowsInSection:(NSInteger)section {
+    switch ([self sectionKind:section]) {
+        case ZSIPSmartSectionResults: return self.results.count;
+        case ZSIPSmartSectionFavorites: return self.favorites.count;
+        case ZSIPSmartSectionHistory: return MIN(self.history.count, 10);
+        case ZSIPSmartSectionLatestEdits: return MIN(self.editLog.count, 5);
+        case ZSIPSmartSectionLog: return self.editLog.count;
+        case ZSIPSmartSectionEmpty: return 1;
+    }
+    return 0;
+}
+
+- (NSString *)tableView:(UITableView *)tableView
+    titleForHeaderInSection:(NSInteger)section {
+    switch ([self sectionKind:section]) {
+        case ZSIPSmartSectionResults:
+            return ZSIPLoc(@"النتائج — اضغط أي نتيجة لفتح الملف أو شرحها",
+                           @"Results — tap one to open or explain it");
+        case ZSIPSmartSectionFavorites:
+            return ZSIPLoc(@"المفضلة", @"Favorites");
+        case ZSIPSmartSectionHistory:
+            return ZSIPLoc(@"تاريخ البحث", @"Search History");
+        case ZSIPSmartSectionLatestEdits:
+            return ZSIPLoc(@"آخر التعديلات — السجل الكامل في «سجل التعديلات»",
+                           @"Latest Edits — full log in Edit Log");
+        case ZSIPSmartSectionLog:
+            return self.editLog.count
+                ? ZSIPLoc(@"كل التعديلات المحفوظة", @"All Saved Edits")
+                : ZSIPLoc(@"لا توجد تعديلات بعد", @"No edits yet");
+        case ZSIPSmartSectionEmpty:
+            return nil;
+    }
+    return nil;
+}
+
+- (UITableViewCell *)baseCell:(NSString *)title detail:(NSString *)detail
+                         icon:(NSString *)icon {
+    UITableViewCell *cell = [[UITableViewCell alloc]
+        initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.textLabel.text = title;
+    cell.textLabel.numberOfLines = 2;
+    cell.detailTextLabel.text = detail;
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    cell.detailTextLabel.numberOfLines = 6;
+    if (icon.length) {
+        cell.imageView.image = [UIImage systemImageNamed:icon];
+        [ZSTheme styleIconView:cell.imageView color:[ZSTheme colorForKey:icon]];
+    }
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    return cell;
+}
+
+- (UITableViewCell *)editEntryCell:(NSDictionary *)entry {
+    NSString *title = [(NSString *)entry[@"path"] lastPathComponent];
+    if ([entry[@"undone"] boolValue])
+        title = [title stringByAppendingFormat:@" — %@",
+                 ZSIPLoc(@"تم التراجع", @"Undone")];
+    NSMutableString *detail = [NSMutableString stringWithFormat:@"%@\n%@",
+        ZSIPSmartDateText(entry[@"date"]), entry[@"path"] ?: @""];
+    if ([entry[@"summary"] length])
+        [detail appendFormat:@"\n%@", entry[@"summary"]];
+    [detail appendFormat:@"\n%@: %@\n%@: %@",
+        ZSIPLoc(@"قبل", @"Before"), ZSIPSmartTruncate(entry[@"before"], 120),
+        ZSIPLoc(@"بعد", @"After"), ZSIPSmartTruncate(entry[@"after"], 120)];
+    return [self baseCell:title detail:detail icon:@"pencil.circle.fill"];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView
+         cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    switch ([self sectionKind:indexPath.section]) {
+        case ZSIPSmartSectionResults: {
+            NSDictionary *result = self.results[indexPath.row];
+            NSMutableString *detail =
+                [NSMutableString stringWithString:result[@"path"]];
+            if (result[@"confidence"])
+                [detail appendFormat:@"\n%@: %@%%",
+                    ZSIPLoc(@"الثقة", @"Confidence"), result[@"confidence"]];
+            if ([result[@"reason"] length])
+                [detail appendFormat:@"\n%@", result[@"reason"]];
+            if ([result[@"edits"] count])
+                [detail appendFormat:@"\n%@",
+                    ZSIPLoc(@"قام بالتعديل — اضغط لعرض الفرق قبل/بعد",
+                            @"Edited — tap to see the before/after diff")];
+            UITableViewCell *cell = [self baseCell:
+                [(NSString *)result[@"path"] lastPathComponent]
+                detail:detail icon:ZSIPFBIcon(result[@"full"], NO)];
+            return cell;
+        }
+        case ZSIPSmartSectionFavorites:
+            return [self baseCell:self.favorites[indexPath.row]
+                           detail:ZSIPLoc(@"اضغط للبحث بها مرة أخرى",
+                                           @"Tap to search with it again")
+                             icon:@"star.fill"];
+        case ZSIPSmartSectionHistory: {
+            NSDictionary *item = self.history[indexPath.row];
+            return [self baseCell:item[@"query"]
+                           detail:ZSIPSmartDateText(item[@"date"])
+                             icon:@"clock"];
+        }
+        case ZSIPSmartSectionLatestEdits:
+        case ZSIPSmartSectionLog:
+            return [self editEntryCell:self.editLog[indexPath.row]];
+        case ZSIPSmartSectionEmpty: {
+            UITableViewCell *cell = [self baseCell:
+                ZSIPLoc(@"ابحث بالعربية داخل ملفات التطبيق",
+                        @"Search this app's files in Arabic or English")
+                detail:ZSIPLoc(@"جرّب مثالاً جاهزاً بالأعلى، أو اكتب طلبك، أو تحدث بالميكروفون. تاريخ البحث والمفضلة وسجل التعديلات ستظهر هنا وتبقى محفوظة.",
+                                @"Try a ready example above, type your request, or speak with the microphone. History, favorites and the edit log will appear here and stay saved.")
+                  icon:@"sparkles"];
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            return cell;
+        }
+    }
+    return [self baseCell:@"" detail:nil icon:nil];
+}
+
+- (BOOL)tableView:(UITableView *)tableView
+    canEditRowAtIndexPath:(NSIndexPath *)indexPath {
+    ZSIPSmartSection kind = [self sectionKind:indexPath.section];
+    return kind == ZSIPSmartSectionHistory ||
+           kind == ZSIPSmartSectionFavorites;
+}
+
+- (void)tableView:(UITableView *)tableView
+    commitEditingStyle:(UITableViewCellEditingStyle)editingStyle
+     forRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (editingStyle != UITableViewCellEditingStyleDelete) return;
+    ZSIPSmartSection kind = [self sectionKind:indexPath.section];
+    if (kind == ZSIPSmartSectionHistory &&
+        indexPath.row < (NSInteger)self.history.count)
+        [self.history removeObjectAtIndex:indexPath.row];
+    else if (kind == ZSIPSmartSectionFavorites &&
+             indexPath.row < (NSInteger)self.favorites.count)
+        [self.favorites removeObjectAtIndex:indexPath.row];
+    else return;
+    [self saveStore];
+    [tableView reloadData];
+}
+
+- (void)explainResult:(NSDictionary *)result {
+    NSMutableString *message = [NSMutableString stringWithString:result[@"path"]];
+    if (result[@"confidence"])
+        [message appendFormat:@"\n%@: %@%%",
+            ZSIPLoc(@"الثقة", @"Confidence"), result[@"confidence"]];
+    if ([result[@"reason"] length])
+        [message appendFormat:@"\n\n%@", result[@"reason"]];
+    if ([result[@"explain"] length])
+        [message appendFormat:@"\n\n%@", result[@"explain"]];
+    if (![result[@"reason"] length] && ![result[@"explain"] length])
+        [message appendFormat:@"\n\n%@", ZSIPLoc(
+            @"لم يقدم الذكاء الاصطناعي شرحاً إضافياً لهذه النتيجة.",
+            @"The AI gave no extra explanation for this result.")];
+    if ([result[@"match"] length])
+        [message appendFormat:@"\n\n%@:\n%@",
+            ZSIPLoc(@"النص المطابق داخل الملف", @"Matching text in the file"),
+            ZSIPSmartTruncate(result[@"match"], 300)];
+    [self showMessage:[(NSString *)result[@"path"] lastPathComponent]
+              message:message];
+}
+
+- (void)showDiffForResult:(NSDictionary *)result {
+    NSMutableString *message = [NSMutableString stringWithString:result[@"path"]];
+    BOOL any = NO;
+    for (NSDictionary *entry in self.editLog) {
+        if (![entry[@"path"] isEqualToString:result[@"path"]]) continue;
+        any = YES;
+        [message appendFormat:@"\n\n%@\n%@: %@\n%@: %@",
+            ZSIPSmartDateText(entry[@"date"]),
+            ZSIPLoc(@"قبل", @"Before"),
+            ZSIPSmartTruncate(entry[@"before"], 300),
+            ZSIPLoc(@"بعد", @"After"),
+            ZSIPSmartTruncate(entry[@"after"], 300)];
+        if ([entry[@"undone"] boolValue])
+            [message appendFormat:@"\n%@", ZSIPLoc(@"تم التراجع عنه", @"Undone")];
+    }
+    if (!any)
+        [message appendFormat:@"\n\n%@", ZSIPLoc(
+            @"لا يوجد تعديل محفوظ لهذا الملف في السجل.",
+            @"No saved edit for this file in the log.")];
+    [self showMessage:ZSIPLoc(@"الفرق قبل / بعد", @"Before / After Diff")
+              message:message];
+}
+
+- (void)resultActions:(NSDictionary *)result sourceView:(UIView *)sourceView {
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:[(NSString *)result[@"path"] lastPathComponent]
+                         message:result[@"path"]
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction
+        actionWithTitle:ZSIPLoc(@"فتح الملف", @"Open File")
+                  style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+        if (weakSelf.onOpen) weakSelf.onOpen(result[@"full"],
+            [result[@"match"] length] ? result[@"match"] : nil);
+    }]];
+    [sheet addAction:[UIAlertAction
+        actionWithTitle:ZSIPLoc(@"شرح النتيجة", @"Explain Result")
+                  style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+        [weakSelf explainResult:result];
+    }]];
+    if ([result[@"edits"] count])
+        [sheet addAction:[UIAlertAction
+            actionWithTitle:ZSIPLoc(@"عرض الفرق قبل / بعد", @"Show Before / After Diff")
+                      style:UIAlertActionStyleDefault
+                    handler:^(UIAlertAction *action) {
+            [weakSelf showDiffForResult:result];
+        }]];
+    [sheet addAction:[UIAlertAction
+        actionWithTitle:ZSIPLoc(@"نسخ المسار", @"Copy Path")
+                  style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+        UIPasteboard.generalPasteboard.string = result[@"path"];
+        weakSelf.statusLabel.text = ZSIPLoc(@"نُسخ المسار.", @"Path copied.");
+    }]];
+    [sheet addAction:[UIAlertAction
+        actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
+                  style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = sourceView ?: self.view;
+    sheet.popoverPresentationController.sourceRect =
+        sourceView ? sourceView.bounds
+                   : CGRectMake(self.view.bounds.size.width / 2, 80, 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)editEntryActions:(NSMutableDictionary *)entry
+              sourceView:(UIView *)sourceView {
+    UIAlertController *sheet = [UIAlertController
+        alertControllerWithTitle:[(NSString *)entry[@"path"] lastPathComponent]
+                         message:[NSString stringWithFormat:@"%@\n%@",
+                             ZSIPSmartDateText(entry[@"date"]), entry[@"path"]]
+                  preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) weakSelf = self;
+    [sheet addAction:[UIAlertAction
+        actionWithTitle:ZSIPLoc(@"عرض الفرق قبل / بعد", @"Show Before / After Diff")
+                  style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+        [weakSelf showMessage:ZSIPLoc(@"الفرق قبل / بعد", @"Before / After Diff")
+                      message:[NSString stringWithFormat:
+            @"%@\n\n%@: %@\n\n%@:\n%@\n\n%@:\n%@",
+            entry[@"path"],
+            ZSIPLoc(@"الطلب", @"Request"), entry[@"query"] ?: @"",
+            ZSIPLoc(@"قبل", @"Before"), entry[@"before"] ?: @"",
+            ZSIPLoc(@"بعد", @"After"), entry[@"after"] ?: @""]];
+    }]];
+    if (![entry[@"undone"] boolValue])
+        [sheet addAction:[UIAlertAction
+            actionWithTitle:ZSIPLoc(@"تراجع هذا التعديل", @"Undo This Edit")
+                      style:UIAlertActionStyleDestructive
+                    handler:^(UIAlertAction *action) {
+            [weakSelf undoEntries:@[entry]];
+        }]];
+    if (self.onOpen && [entry[@"full"] length] &&
+        ZSIPFBInsideRoot(self.state,
+                         [(NSString *)entry[@"full"] stringByStandardizingPath]))
+        [sheet addAction:[UIAlertAction
+            actionWithTitle:ZSIPLoc(@"فتح الملف", @"Open File")
+                      style:UIAlertActionStyleDefault
+                    handler:^(UIAlertAction *action) {
+            if (weakSelf.onOpen) weakSelf.onOpen(entry[@"full"],
+                [entry[@"after"] length] ? entry[@"after"] : nil);
+        }]];
+    [sheet addAction:[UIAlertAction
+        actionWithTitle:ZSIPLoc(@"نسخ المسار", @"Copy Path")
+                  style:UIAlertActionStyleDefault
+                handler:^(UIAlertAction *action) {
+        UIPasteboard.generalPasteboard.string = entry[@"path"];
+    }]];
+    [sheet addAction:[UIAlertAction
+        actionWithTitle:ZSIPLoc(@"إلغاء", @"Cancel")
+                  style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = sourceView ?: self.view;
+    sheet.popoverPresentationController.sourceRect =
+        sourceView ? sourceView.bounds
+                   : CGRectMake(self.view.bounds.size.width / 2, 80, 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)tableView:(UITableView *)tableView
+    didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    UIView *cell = [tableView cellForRowAtIndexPath:indexPath];
+    switch ([self sectionKind:indexPath.section]) {
+        case ZSIPSmartSectionResults:
+            [self resultActions:self.results[indexPath.row] sourceView:cell];
+            break;
+        case ZSIPSmartSectionFavorites:
+            self.queryField.text = self.favorites[indexPath.row];
+            [self runSmartSearch];
+            break;
+        case ZSIPSmartSectionHistory:
+            self.queryField.text = self.history[indexPath.row][@"query"];
+            [self runSmartSearch];
+            break;
+        case ZSIPSmartSectionLatestEdits:
+        case ZSIPSmartSectionLog:
+            [self editEntryActions:self.editLog[indexPath.row]
+                        sourceView:cell];
+            break;
+        case ZSIPSmartSectionEmpty:
+            break;
+    }
+}
+
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView
+    contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath
+                                        point:(CGPoint)point {
+    if ([self sectionKind:indexPath.section] != ZSIPSmartSectionResults)
+        return nil;
+    NSDictionary *result = self.results[indexPath.row];
+    __weak typeof(self) weakSelf = self;
+    return [UIContextMenuConfiguration
+        configurationWithIdentifier:nil previewProvider:nil
+        actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
+        UIAction *open = [UIAction
+            actionWithTitle:ZSIPLoc(@"فتح الملف", @"Open File")
+                      image:[UIImage systemImageNamed:@"doc.text"]
+                 identifier:nil
+                    handler:^(__unused UIAction *action) {
+            if (weakSelf.onOpen) weakSelf.onOpen(result[@"full"],
+                [result[@"match"] length] ? result[@"match"] : nil);
+        }];
+        UIAction *explain = [UIAction
+            actionWithTitle:ZSIPLoc(@"شرح النتيجة", @"Explain Result")
+                      image:[UIImage systemImageNamed:@"text.bubble"]
+                 identifier:nil
+                    handler:^(__unused UIAction *action) {
+            [weakSelf explainResult:result];
+        }];
+        UIAction *copy = [UIAction
+            actionWithTitle:ZSIPLoc(@"نسخ المسار", @"Copy Path")
+                      image:[UIImage systemImageNamed:@"doc.on.doc"]
+                 identifier:nil
+                    handler:^(__unused UIAction *action) {
+            UIPasteboard.generalPasteboard.string = result[@"path"];
+        }];
+        return [UIMenu menuWithTitle:result[@"path"]
+                            children:@[open, explain, copy]];
+    }];
 }
 
 @end
@@ -3202,6 +4447,7 @@ static NSString *ZSIPSmartRefusalMessage(void) {
 
 - (void)showSmartSearch {
     ZSIPSmartSearchVC *vc = [[ZSIPSmartSearchVC alloc] initWithState:self.state];
+    vc.currentFolderPath = self.currentPath;
     __weak typeof(self) weakSelf = self;
     vc.onOpen = ^(NSString *path, NSString *match) {
         // Reuse the existing open/editor-at-match flow for verified paths.
@@ -4589,7 +5835,8 @@ static NSString *ZSIPSmartRefusalMessage(void) {
 - (NSArray<NSNumber *> *)sectionKinds {
     NSMutableArray<NSNumber *> *kinds = [NSMutableArray array];
     if (!self.appPath) {
-        [kinds addObjectsFromArray:@[@(ZSIPSectionChoose), @(ZSIPSectionPreview)]];
+        // No duplicate choose row: the hero banner button is the entry.
+        [kinds addObject:@(ZSIPSectionPreview)];
     } else {
         [kinds addObjectsFromArray:@[@(ZSIPSectionApp), @(ZSIPSectionEdit),
                                      @(ZSIPSectionLibraries), @(ZSIPSectionExport)]];
@@ -4601,7 +5848,7 @@ static NSString *ZSIPSmartRefusalMessage(void) {
 - (ZSIPSectionKind)sectionKindAtIndex:(NSInteger)section {
     NSArray<NSNumber *> *kinds = [self sectionKinds];
     return section < (NSInteger)kinds.count ? (ZSIPSectionKind)kinds[section].integerValue
-                                           : ZSIPSectionChoose;
+                                           : ZSIPSectionPreview;
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
@@ -4610,7 +5857,6 @@ static NSString *ZSIPSmartRefusalMessage(void) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch ([self sectionKindAtIndex:section]) {
-        case ZSIPSectionChoose: return nil;
         case ZSIPSectionPreview: return ZSIPLoc(@"ما الذي يمكنك فعله بعد اختيار الملف؟", @"What You Can Do After Choosing a File");
         case ZSIPSectionApp: return ZSIPLoc(@"التطبيق", @"App");
         case ZSIPSectionEdit: return ZSIPLoc(@"تعديل", @"Edit");
@@ -4623,7 +5869,6 @@ static NSString *ZSIPSmartRefusalMessage(void) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch ([self sectionKindAtIndex:section]) {
-        case ZSIPSectionChoose: return 1;
         case ZSIPSectionApp: return 6;
         case ZSIPSectionEdit: return 6;
         case ZSIPSectionLibraries: return self.libraries.count + 2;
@@ -4748,7 +5993,6 @@ static NSString *ZSIPSmartRefusalMessage(void) {
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     ZSIPSectionKind kind = [self sectionKindAtIndex:indexPath.section];
-    if (kind == ZSIPSectionChoose) return 64;
     if (kind == ZSIPSectionPreview) return 58;
     return UITableViewAutomaticDimension;
 }
@@ -4817,23 +6061,6 @@ static NSString *ZSIPSmartRefusalMessage(void) {
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     ZSIPSectionKind kind = [self sectionKindAtIndex:indexPath.section];
     if (kind == ZSIPSectionSaved) return [self savedEntryCell:self.savedEntries[indexPath.row]];
-    if (kind == ZSIPSectionChoose) {
-        UITableViewCell *cell = [self cellWithTitle:ZSIPLoc(@"اختيار ملف IPA", @"Choose IPA File")
-            subtitle:ZSIPLoc(@"اختر أي تطبيق بصيغة IPA لبدء الفحص والتعديل", @"Choose any IPA app to start inspecting and editing")
-            icon:@"shippingbox.fill" accessory:YES];
-        UIColor *purple = [UIColor colorWithRed:0.42 green:0.20 blue:0.86 alpha:1.0];
-        cell.backgroundColor = purple;
-        cell.textLabel.textColor = UIColor.whiteColor;
-        cell.textLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
-        cell.detailTextLabel.textColor = [UIColor.whiteColor colorWithAlphaComponent:0.88];
-        cell.imageView.tintColor = UIColor.whiteColor;
-        cell.imageView.backgroundColor =
-            [UIColor colorWithRed:0.30 green:0.12 blue:0.66 alpha:1.0];
-        cell.imageView.layer.cornerRadius = 10;
-        cell.imageView.clipsToBounds = YES;
-        cell.tintColor = UIColor.whiteColor;
-        return cell;
-    }
     if (kind == ZSIPSectionPreview) {
         NSArray *rows = @[
             @[ZSIPLoc(@"تعديل معلومات التطبيق", @"Edit App Info"),
@@ -4938,7 +6165,7 @@ static NSString *ZSIPSmartRefusalMessage(void) {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (self.busy) return;
     ZSIPSectionKind kind = [self sectionKindAtIndex:indexPath.section];
-    if (kind == ZSIPSectionChoose || kind == ZSIPSectionPreview) { [self pickIPA]; return; }
+    if (kind == ZSIPSectionPreview) { [self pickIPA]; return; }
     if (kind == ZSIPSectionSaved) {
         [self savedEntryActions:self.savedEntries[indexPath.row]];
         return;

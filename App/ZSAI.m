@@ -4013,13 +4013,19 @@ UIViewController *ZSAIChatController(NSString *projectPath, NSString *projectNam
 }
 
 void ZSAISendPrompt(NSString *prompt, NSString *systemPrompt, ZSAICompletion completion) {
+    ZSAISendPromptWithImage(prompt, systemPrompt, nil, completion);
+}
+
+void ZSAISendPromptWithImage(NSString *prompt, NSString *systemPrompt,
+                             NSData *imageJPEG, ZSAICompletion completion) {
     if (!completion) return;
     ZSAIProvider provider = ZSAICurrentProvider();
     // Reuses the exact configured provider/model/base URL and the Keychain
     // key; the key itself never leaves this file. Completion is delivered
     // on the main queue by ZSAISendRequest.
     ZSAISendRequest(provider, ZSAIModelForProvider(provider), ZSAIBaseURL(),
-                    ZSAIAPIKey(provider), systemPrompt, @[], prompt ?: @"", nil,
+                    ZSAIAPIKey(provider), systemPrompt, @[], prompt ?: @"",
+                    imageJPEG,
                     ^(NSString *reply, NSString *errorText) {
         completion(reply, errorText);
     });

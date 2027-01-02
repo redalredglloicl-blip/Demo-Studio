@@ -175,7 +175,7 @@ info = {
     'CFBundleExecutable': 'DemoStudio', 'CFBundleIdentifier': args.bundle_id,
     'CFBundleName': 'Demo Studio', 'CFBundleDisplayName': 'Demo Studio',
     'CFBundleDevelopmentRegion': 'ar', 'CFBundleLocalizations': ['ar', 'en'],
-    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.3.6', 'CFBundleVersion': '318',
+    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.3.7', 'CFBundleVersion': '319',
     'CFBundleDocumentTypes': [{'CFBundleTypeName':'Demo Studio Files','CFBundleTypeRole':'Editor','LSHandlerRank':'Alternate','LSItemContentTypes':['public.data','public.archive','public.source-code']}],
     'CFBundleURLTypes': [{'CFBundleURLName':'Demo Studio Incoming','CFBundleURLSchemes':['demostudio',GOOGLE_OAUTH_REVERSED_ID]}],
     'ZSGoogleOAuthClientID': GOOGLE_OAUTH_CLIENT_ID,
@@ -193,6 +193,8 @@ info = {
         },
     },
     'MinimumOSVersion': '15.0', 'UIDeviceFamily': [1, 2],
+    'NSMicrophoneUsageDescription': 'Demo Studio uses the microphone only when you tap voice dictation in smart search, to turn your speech into a search request.',
+    'NSSpeechRecognitionUsageDescription': 'Demo Studio uses speech recognition only when you tap voice dictation in smart search, to turn your speech into a search request.',
     'NSAppTransportSecurity': {'NSAllowsArbitraryLoads': True},
     'UILaunchScreen': {}, 'NSSupportsLiveActivities': True,
     'NSSupportsLiveActivitiesFrequentUpdates': True, 'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
@@ -434,7 +436,7 @@ for _src in _luau_sources:
                    ['-c', str(_src), '-o', str(_obj)], check=True)
     cmd.append(str(_obj))
 cmd.extend(str(p) for p in sorted((ROOT / 'App/Incoming').glob('*.m')))
-cmd.extend([str(classdumplib), '-framework', 'PhotosUI', '-framework', 'AuthenticationServices', '-framework', 'ImageIO'])
+cmd.extend([str(classdumplib), '-framework', 'PhotosUI', '-framework', 'AuthenticationServices', '-framework', 'ImageIO', '-framework', 'Speech'])
 if args.sdk_root:
     # Xcode 16's module loader predates DarwinFoundation's SDK 26 module map.
     # Textual public headers work with this Objective-C app without SDK edits.
@@ -496,7 +498,7 @@ share.mkdir(parents=True, exist_ok=True)
 share_info = {
  'CFBundleExecutable':'DemoStudioShare','CFBundleIdentifier':args.bundle_id + '.share',
  'CFBundleName':'Demo Studio','CFBundleDisplayName':'Demo Studio','CFBundlePackageType':'XPC!',
- 'CFBundleShortVersionString':'1.3.6','CFBundleVersion':info['CFBundleVersion'],
+ 'CFBundleShortVersionString':'1.3.7','CFBundleVersion':info['CFBundleVersion'],
  'MinimumOSVersion':'15.0','UIDeviceFamily':[1,2],
  'CFBundleSupportedPlatforms':info['CFBundleSupportedPlatforms'],
  'DTSDKName':info['DTSDKName'],'DTPlatformVersion':info['DTPlatformVersion'],
@@ -524,7 +526,7 @@ activity_ext.mkdir(parents=True, exist_ok=True)
 activity_info = {
  'CFBundleExecutable':'DemoStudioLiveActivity','CFBundleIdentifier':args.bundle_id + '.activity',
  'CFBundleName':'Demo Studio','CFBundleDisplayName':'Demo Studio','CFBundlePackageType':'XPC!',
- 'CFBundleShortVersionString':'1.3.6','CFBundleVersion':info['CFBundleVersion'],
+ 'CFBundleShortVersionString':'1.3.7','CFBundleVersion':info['CFBundleVersion'],
  'MinimumOSVersion':'16.1','UIDeviceFamily':[1,2],
  'CFBundleSupportedPlatforms':info['CFBundleSupportedPlatforms'],
  'DTSDKName':info['DTSDKName'],'DTPlatformVersion':info['DTPlatformVersion'],

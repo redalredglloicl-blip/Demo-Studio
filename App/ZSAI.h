@@ -24,6 +24,13 @@ void ZSAISendPrompt(NSString *prompt,
                     NSString *_Nullable systemPrompt,
                     ZSAICompletion completion);
 
+/// Same as ZSAISendPrompt with one JPEG image attached as context
+/// (screenshot/photo), using the same provider image plumbing as chat.
+void ZSAISendPromptWithImage(NSString *prompt,
+                             NSString *_Nullable systemPrompt,
+                             NSData *_Nullable imageJPEG,
+                             ZSAICompletion completion);
+
 /// YES when an API key is saved for the currently selected provider.
 BOOL ZSAIHasAPIKey(void);
 
