@@ -4741,6 +4741,14 @@ static BOOL IPALuauPreviewActive = NO;
     _code.autocorrectionType = UITextAutocorrectionTypeNo; _code.autocapitalizationType = UITextAutocapitalizationTypeNone;
     _code.backgroundColor = UIColor.clearColor; _code.tintColor = UIColor.systemGreenColor;
     _code.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    _code.alwaysBounceVertical = YES;
+    UIToolbar *codeDoneBar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44)];
+    codeDoneBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    UIBarButtonItem *codeDone = [[UIBarButtonItem alloc] initWithTitle:@"تم — إغلاق الكيبورد" style:UIBarButtonItemStyleDone target:self action:@selector(closeKeyboard)];
+    codeDone.image = [UIImage systemImageNamed:@"keyboard.chevron.compact.down"];
+    codeDoneBar.items = @[[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil], codeDone];
+    [codeDoneBar sizeToFit];
+    _code.inputAccessoryView = codeDoneBar;
     _code.textContainerInset = UIEdgeInsetsMake(14, 12, 14, 12);
     NSString *src = [NSString stringWithContentsOfFile:[self.projectPath stringByAppendingPathComponent:@"main.luau"] encoding:NSUTF8StringEncoding error:nil] ?: @"";
     _code.text = src; // highlight lazily when panel opens (faster preview)
@@ -5045,7 +5053,7 @@ static BOOL IPALuauPreviewActive = NO;
     }];
 }
 @end
-@interface IPAFileEditorViewController : UIViewController
+@interface IPAFileEditorViewController : UIViewController <UIGestureRecognizerDelegate>
 @property (nonatomic, copy) NSString *filePath;
 @end
 @implementation IPAFileEditorViewController { UITextView *_textView; }
@@ -5057,8 +5065,36 @@ static BOOL IPALuauPreviewActive = NO;
     _textView.font = [UIFont monospacedSystemFontOfSize:14 weight:UIFontWeightRegular]; _textView.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
     _textView.autocorrectionType = UITextAutocorrectionTypeNo; _textView.autocapitalizationType = UITextAutocapitalizationTypeNone;
     _textView.text = [NSString stringWithContentsOfFile:self.filePath encoding:NSUTF8StringEncoding error:nil] ?: @"";
+    _textView.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    _textView.alwaysBounceVertical = YES;
+    UIToolbar *doneBar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44)];
+    doneBar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    UIBarButtonItem *doneItem = [[UIBarButtonItem alloc] initWithTitle:@"تم — إغلاق الكيبورد" style:UIBarButtonItemStyleDone target:self action:@selector(dismissKeyboard)];
+    doneItem.image = [UIImage systemImageNamed:@"keyboard.chevron.compact.down"];
+    doneBar.items = @[[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil], doneItem];
+    [doneBar sizeToFit];
+    _textView.inputAccessoryView = doneBar;
     [self.view addSubview:_textView];
+    UITapGestureRecognizer *blankTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissKeyboard)];
+    blankTap.cancelsTouchesInView = NO;
+    blankTap.delegate = self;
+    [self.view addGestureRecognizer:blankTap];
 }
+- (void)dismissKeyboard { [self.view endEditing:YES]; }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
+    for (UIView *v = touch.view; v; v = v.superview) {
+        if ([v isKindOfClass:UITextView.class]) {
+            UITextView *text = (UITextView *)v;
+            if (!text.isFirstResponder) return NO;
+            CGRect used = [text.layoutManager usedRectForTextContainer:text.textContainer];
+            CGPoint point = [touch locationInView:text];
+            return point.y > CGRectGetMaxY(used) + text.textContainerInset.top + 18;
+        }
+        if ([v isKindOfClass:UIControl.class]) return NO;
+    }
+    return YES;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b { return YES; }
 - (void)preBuildCheckFile {
     [_textView.text writeToFile:self.filePath atomically:YES encoding:NSUTF8StringEncoding error:nil];
     NSString *root = self.filePath.stringByDeletingLastPathComponent;

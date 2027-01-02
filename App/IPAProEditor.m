@@ -16,7 +16,7 @@
  return [super canPerformAction:action withSender:sender];
 }
 @end
-@interface IPAProEditorViewController () <UITextViewDelegate,UITextFieldDelegate>
+@interface IPAProEditorViewController () <UITextViewDelegate,UITextFieldDelegate,UIGestureRecognizerDelegate>
 @property(nonatomic)UITextView *editor;
 @property(nonatomic)UITextView *gutter;
 @property(nonatomic)UIScrollView *toolbar;
@@ -84,12 +84,19 @@
  self.gutter.frame=CGRectMake(0,top,46,bottom-top);self.editor.frame=CGRectMake(46,top,w-46,bottom-top);
  self.statusLabel.frame=CGRectMake(0,bottom,w,30);}
 -(void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];if(!self.dirty)return;if(self.embedded)[self notifyTextChanged];else[self saveFile];}
--(void)installSymbolBar{UILabel *hint=nil;(void)hint;UIScrollView *bar=[[UIScrollView alloc] initWithFrame:CGRectMake(0,0,self.view.bounds.size.width,44)];bar.backgroundColor=[ZSTheme cardColor];bar.showsHorizontalScrollIndicator=NO;bar.delaysContentTouches=NO;bar.canCancelContentTouches=YES;
+-(void)installSymbolBar{UILabel *hint=nil;(void)hint;CGFloat barWidth=self.view.bounds.size.width;UIView *container=[[UIView alloc] initWithFrame:CGRectMake(0,0,barWidth,44)];container.backgroundColor=[ZSTheme cardColor];container.autoresizingMask=UIViewAutoresizingFlexibleWidth;UIScrollView *bar=[[UIScrollView alloc] initWithFrame:CGRectMake(0,0,barWidth-84,44)];bar.autoresizingMask=UIViewAutoresizingFlexibleWidth;bar.backgroundColor=[ZSTheme cardColor];bar.showsHorizontalScrollIndicator=NO;bar.delaysContentTouches=NO;bar.canCancelContentTouches=YES;[container addSubview:bar];
  NSArray *symbols=@[@"{",@"}",@"[",@"]",@"(",@")",@"@",@"\"",@"'",@";",@":",@"=",@"<",@">",@"/",@"*",@"+",@"-",@"_",@".",@",",@"#",@"$",@"%",@"&",@"|",@"!",@"?",@"\\"];
  CGFloat x=6;for(NSString *s in symbols){UIButton *b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:s forState:UIControlStateNormal];b.titleLabel.font=[UIFont monospacedSystemFontOfSize:17 weight:UIFontWeightMedium];b.tintColor=[ZSTheme accentColor];b.backgroundColor=[ZSTheme cardColor];b.layer.cornerRadius=7;b.frame=CGRectMake(x,5,38,34);x+=44;[b addTarget:self action:@selector(symbolTapped:) forControlEvents:UIControlEventTouchUpInside];[bar addSubview:b];}
- UIButton *hide=[UIButton buttonWithType:UIButtonTypeSystem];[hide setTitle:@"إخفاء" forState:UIControlStateNormal];hide.tintColor=UIColor.secondaryLabelColor;hide.frame=CGRectMake(x,5,62,34);[hide addTarget:self action:@selector(hideKeyboard) forControlEvents:UIControlEventTouchUpInside];[bar addSubview:hide];x+=68;
- bar.contentSize=CGSizeMake(x,44);self.editor.inputAccessoryView=bar;}
+ bar.contentSize=CGSizeMake(x,44);
+ // Clear, always-visible close button pinned beside the symbol bar
+ // (previously it hid at the far end of the scrolling symbols).
+ UIButton *hide=[UIButton buttonWithType:UIButtonTypeSystem];[hide setTitle:@"تم" forState:UIControlStateNormal];[hide setImage:[UIImage systemImageNamed:@"keyboard.chevron.compact.down"] forState:UIControlStateNormal];hide.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];hide.tintColor=[ZSTheme accentColor];hide.frame=CGRectMake(barWidth-80,5,76,34);hide.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin;[hide addTarget:self action:@selector(hideKeyboard) forControlEvents:UIControlEventTouchUpInside];[container addSubview:hide];
+ self.editor.inputAccessoryView=container;
+ UIToolbar *doneBar=[[UIToolbar alloc] initWithFrame:CGRectMake(0,0,barWidth,44)];doneBar.autoresizingMask=UIViewAutoresizingFlexibleWidth;doneBar.items=@[[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil],[[UIBarButtonItem alloc] initWithTitle:@"تم — إغلاق الكيبورد" style:UIBarButtonItemStyleDone target:self action:@selector(hideKeyboard)]];[doneBar sizeToFit];self.searchField.inputAccessoryView=doneBar;self.replaceField.inputAccessoryView=doneBar;
+ UITapGestureRecognizer *blankTap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(hideKeyboard)];blankTap.cancelsTouchesInView=NO;blankTap.delegate=self;[self.view addGestureRecognizer:blankTap];}
 -(void)hideKeyboard{[self.view endEditing:YES];}
+-(BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch{for(UIView *v=touch.view;v;v=v.superview){if([v isKindOfClass:UITextView.class]){UITextView *text=(UITextView *)v;if(!text.isFirstResponder)return NO;CGRect used=[text.layoutManager usedRectForTextContainer:text.textContainer];CGPoint point=[touch locationInView:text];return point.y>CGRectGetMaxY(used)+text.textContainerInset.top+18;}if([v isKindOfClass:UITextField.class])return NO;if([v isKindOfClass:UIControl.class])return NO;}return YES;}
+-(BOOL)gestureRecognizer:(UIGestureRecognizer *)a shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)b{return YES;}
 -(void)symbolTapped:(UIButton *)sender{if(!sender.currentTitle.length)return;[self insertText:sender.currentTitle];[self.editor becomeFirstResponder];}
 -(void)applyFont{UIFont *font=[UIFont monospacedSystemFontOfSize:self.fontSize weight:UIFontWeightRegular];self.editor.font=font;self.gutter.font=font;[NSUserDefaults.standardUserDefaults setFloat:self.fontSize forKey:@"IPAEditorFontSize"];}
 -(void)traitCollectionDidChange:(UITraitCollection *)p{[super traitCollectionDidChange:p];[self highlight];}

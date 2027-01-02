@@ -1270,7 +1270,7 @@ typedef void (^ZSIPFBChangedBlock)(void);
 
 #pragma mark Hex viewer / editor (interface; implementation below)
 
-@interface ZSIPHexVC : UIViewController
+@interface ZSIPHexVC : UIViewController <UIGestureRecognizerDelegate>
 @property (nonatomic, copy) NSString *path;
 @property (nonatomic, strong) ZSIPFBState *state;
 @property (nonatomic, strong) UITextView *textView;
@@ -1295,9 +1295,49 @@ static NSString *ZSIPFBRel(ZSIPFBState *state, NSString *path) {
     return std.lastPathComponent;
 }
 
+#pragma mark Keyboard dismissal (all IPA editors)
+
+// Clear Done button above the keyboard so it can always be closed,
+// even when the editor fills the whole screen (plist editor included).
+static UIToolbar *ZSIPKeyboardDoneBar(id target, SEL action) {
+    UIToolbar *bar = [[UIToolbar alloc]
+        initWithFrame:CGRectMake(0, 0, UIScreen.mainScreen.bounds.size.width, 44)];
+    bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    UIBarButtonItem *space = [[UIBarButtonItem alloc]
+        initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace
+                             target:nil action:nil];
+    UIBarButtonItem *done = [[UIBarButtonItem alloc]
+        initWithTitle:ZSIPLoc(@"تم — إغلاق الكيبورد", @"Done — Close Keyboard")
+                style:UIBarButtonItemStyleDone target:target action:action];
+    done.image = [UIImage systemImageNamed:@"keyboard.chevron.compact.down"];
+    bar.items = @[space, done];
+    [bar sizeToFit];
+    return bar;
+}
+
+// Tap on blank area below the text (or outside controls) closes the
+// keyboard; taps on text keep placing the cursor/selection.
+static BOOL ZSIPBlankTapShouldDismiss(UITouch *touch) {
+    for (UIView *v = touch.view; v; v = v.superview) {
+        if ([v isKindOfClass:UITextView.class]) {
+            UITextView *text = (UITextView *)v;
+            if (!text.isFirstResponder) return NO;
+            CGRect used = [text.layoutManager
+                usedRectForTextContainer:text.textContainer];
+            CGPoint point = [touch locationInView:text];
+            return point.y > CGRectGetMaxY(used) +
+                             text.textContainerInset.top + 18;
+        }
+        if ([v isKindOfClass:UITextField.class]) return NO;
+        if ([v isKindOfClass:UIControl.class]) return NO;
+        if ([v isKindOfClass:UITableViewCell.class]) return NO;
+    }
+    return YES;
+}
+
 #pragma mark Text / plist editor
 
-@interface ZSIPTextEditorVC : UIViewController <UITextViewDelegate>
+@interface ZSIPTextEditorVC : UIViewController <UITextViewDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, copy) NSString *path;
 @property (nonatomic, strong) ZSIPFBState *state;
 @property (nonatomic, copy) NSString *initialSearch;
@@ -1325,7 +1365,19 @@ static NSString *ZSIPFBRel(ZSIPFBState *state, NSString *path) {
     self.textView.smartQuotesType = UITextSmartQuotesTypeNo;
     self.textView.smartDashesType = UITextSmartDashesTypeNo;
     self.textView.delegate = self;
+    // Keyboard must always be closable: swipe down interactively, tap
+    // blank area, or the clear Done bar above the keyboard.
+    self.textView.keyboardDismissMode =
+        UIScrollViewKeyboardDismissModeInteractive;
+    self.textView.alwaysBounceVertical = YES;
+    self.textView.inputAccessoryView =
+        ZSIPKeyboardDoneBar(self, @selector(dismissKeyboard));
     [self.view addSubview:self.textView];
+    UITapGestureRecognizer *blankTap = [[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(dismissKeyboard)];
+    blankTap.cancelsTouchesInView = NO;
+    blankTap.delegate = self;
+    [self.view addGestureRecognizer:blankTap];
 
     UIBarButtonItem *save = [[UIBarButtonItem alloc]
         initWithTitle:ZSIPLoc(@"حفظ", @"Save") style:UIBarButtonItemStyleDone
@@ -1338,6 +1390,19 @@ static NSString *ZSIPFBRel(ZSIPFBState *state, NSString *path) {
                 style:UIBarButtonItemStylePlain target:self action:@selector(showMenu:)];
     self.navigationItem.rightBarButtonItems = @[save, find, menu];
     [self loadFile];
+}
+
+- (void)dismissKeyboard { [self.view endEditing:YES]; }
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
+    shouldReceiveTouch:(UITouch *)touch {
+    return ZSIPBlankTapShouldDismiss(touch);
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:
+        (UIGestureRecognizer *)b {
+    return YES;
 }
 
 - (void)loadFile {
@@ -1597,9 +1662,32 @@ static const unsigned long long ZSIPHexEditCap = 2ULL * 1024 * 1024;
     self.textView.editable = NO;
     self.textView.autocorrectionType = UITextAutocorrectionTypeNo;
     self.textView.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    self.textView.keyboardDismissMode =
+        UIScrollViewKeyboardDismissModeInteractive;
+    self.textView.alwaysBounceVertical = YES;
+    self.textView.inputAccessoryView =
+        ZSIPKeyboardDoneBar(self, @selector(dismissKeyboard));
     [self.view addSubview:self.textView];
+    UITapGestureRecognizer *blankTap = [[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(dismissKeyboard)];
+    blankTap.cancelsTouchesInView = NO;
+    blankTap.delegate = self;
+    [self.view addGestureRecognizer:blankTap];
     [self rebuildBar];
     [self showChunk];
+}
+
+- (void)dismissKeyboard { [self.view endEditing:YES]; }
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
+    shouldReceiveTouch:(UITouch *)touch {
+    return ZSIPBlankTapShouldDismiss(touch);
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:
+        (UIGestureRecognizer *)b {
+    return YES;
 }
 
 - (void)rebuildBar {
@@ -1850,6 +1938,7 @@ static const unsigned long long ZSIPHexEditCap = 2ULL * 1024 * 1024;
     tv.backgroundColor = ZSTheme.backgroundColor;
     tv.textColor = UIColor.labelColor;
     tv.editable = NO;
+    tv.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
     tv.text = text;
     [self.view addSubview:tv];
     return tv;
@@ -2156,7 +2245,7 @@ typedef NS_ENUM(NSInteger, ZSIPSmartSection) {
 
 @interface ZSIPSmartSearchVC : UITableViewController
     <UITextFieldDelegate, PHPickerViewControllerDelegate,
-     UIDocumentPickerDelegate>
+     UIDocumentPickerDelegate, UIGestureRecognizerDelegate>
 - (instancetype)initWithState:(ZSIPFBState *)state;
 @property (nonatomic, strong) ZSIPFBState *state;
 // Folder the browser was showing when smart search opened (scope toggle).
@@ -2218,6 +2307,13 @@ typedef NS_ENUM(NSInteger, ZSIPSmartSection) {
     [ZSTheme applyToViewController:self];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 72;
+    self.tableView.keyboardDismissMode =
+        UIScrollViewKeyboardDismissModeInteractive;
+    UITapGestureRecognizer *blankTap = [[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(dismissKeyboard)];
+    blankTap.cancelsTouchesInView = NO;
+    blankTap.delegate = self;
+    [self.view addGestureRecognizer:blankTap];
     [self loadStore];
     if (!self.logMode) {
         UIBarButtonItem *log = [[UIBarButtonItem alloc]
@@ -2416,6 +2512,8 @@ typedef NS_ENUM(NSInteger, ZSIPSmartSection) {
     self.queryField.font = [UIFont systemFontOfSize:16];
     self.queryField.returnKeyType = UIReturnKeySearch;
     self.queryField.delegate = self;
+    self.queryField.inputAccessoryView =
+        ZSIPKeyboardDoneBar(self, @selector(dismissKeyboard));
     self.queryField.translatesAutoresizingMaskIntoConstraints = NO;
     [queryRow addArrangedSubview:self.queryField];
     self.micButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -2604,6 +2702,19 @@ typedef NS_ENUM(NSInteger, ZSIPSmartSection) {
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     [self runSmartSearch];
+    return YES;
+}
+
+- (void)dismissKeyboard { [self.view endEditing:YES]; }
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture
+    shouldReceiveTouch:(UITouch *)touch {
+    return ZSIPBlankTapShouldDismiss(touch);
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)a
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:
+        (UIGestureRecognizer *)b {
     return YES;
 }
 
