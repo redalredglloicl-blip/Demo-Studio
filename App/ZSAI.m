@@ -6,7 +6,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <CommonCrypto/CommonDigest.h>
 
-// Demo Studio Build 100 — AI section.
+// Demo Studio Build 102 — AI section.
 // Honest limits: no bundled API key and no offline model. Every request
 // needs the user's own key (Keychain) and an internet connection.
 
@@ -23,7 +23,8 @@ typedef void (^ZSAIFileBlock)(NSString *relativePath);
 
 @interface ZSAIChatViewController : UIViewController
     <UITableViewDataSource, UITableViewDelegate, UITextViewDelegate,
-     PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
+     PHPickerViewControllerDelegate, UIDocumentPickerDelegate,
+     UIGestureRecognizerDelegate>
 @property (nonatomic, copy) NSString *projectPath;
 @property (nonatomic, copy) NSString *projectName;
 @property (nonatomic, strong) NSMutableDictionary *group;
@@ -50,6 +51,12 @@ typedef void (^ZSAIFileBlock)(NSString *relativePath);
 @property (nonatomic, strong) NSTimer *streamTimer;
 @property (nonatomic, assign) NSInteger animateRow;
 @property (nonatomic, strong) UIView *inputWrap;
+@property (nonatomic, strong) UIView *inputBar;
+@property (nonatomic, strong) UIView *topBar;
+@property (nonatomic, strong) UIView *emptyCard;
+@property (nonatomic, strong) UILabel *emptyHint;
+@property (nonatomic, strong) NSArray<UIButton *> *emptySuggestions;
+@property (nonatomic, assign) BOOL keyboardVisible;
 @property (nonatomic, strong) UIStackView *emptyStack;
 @property (nonatomic, assign) BOOL emptyAnimated;
 @property (nonatomic, assign) BOOL sendWasEnabled;
@@ -458,32 +465,89 @@ static BOOL ZSAIIsProjectDir(NSString *path) {
            [fm fileExistsAtPath:[path stringByAppendingPathComponent:@"IPAProject.json"]];
 }
 
-// Projects live in Documents (usually Documents/المشاريع/<name>), so scan 2 levels.
+// Project kind: IPA projects carry IPAProject.json and live under
+// Documents/IPAProjects (see ZSAccount's project roots); dylib/tweak
+// projects carry MobileCompiler.json under Documents/المشاريع. A manifest
+// that explicitly says otherwise wins over the folder guess.
+static NSString *ZSAIProjectKind(NSString *path) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if ([fm fileExistsAtPath:[path stringByAppendingPathComponent:@"IPAProject.json"]]) {
+        return @"ipa";
+    }
+    NSData *data = [NSData dataWithContentsOfFile:
+                    [path stringByAppendingPathComponent:@"MobileCompiler.json"]];
+    id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if ([json isKindOfClass:NSDictionary.class]) {
+        for (NSString *key in @[@"type", @"kind", @"product", @"productType", @"target"]) {
+            id value = json[key];
+            if (![value isKindOfClass:NSString.class]) continue;
+            NSString *lower = [value lowercaseString];
+            if ([lower containsString:@"ipa"] || [lower isEqual:@"app"]) return @"ipa";
+            if ([lower containsString:@"dylib"] || [lower containsString:@"tweak"]) return @"dylib";
+        }
+    }
+    if ([path.stringByDeletingLastPathComponent.lastPathComponent isEqual:@"IPAProjects"]) {
+        return @"ipa";
+    }
+    return @"dylib";
+}
+
+static NSString *ZSAIProjectKindLabel(NSString *kind) {
+    return [kind isEqual:@"ipa"] ? ZSAILoc(@"مشروع IPA", @"IPA project")
+                                 : ZSAILoc(@"مشروع Dylib", @"Dylib project");
+}
+
+// Snapshot-<UUID> / Build-<UUID> folders in Documents are build copies of a
+// project, not projects themselves; listing them duplicates every project.
+static BOOL ZSAIIsSnapshotOrBuildDir(NSString *name) {
+    return [name hasPrefix:@"Snapshot-"] || [name hasPrefix:@"Build-"];
+}
+
+// Projects live in Documents/المشاريع (dylib) and Documents/IPAProjects
+// (IPA), sometimes one grouping folder deeper, so scan both roots two
+// levels deep plus Documents itself two levels deep for older layouts.
+// Found projects are never descended into.
 static NSArray<NSDictionary *> *ZSAIScanProjects(void) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *docs = ZSAIDocumentsPath();
     NSMutableDictionary<NSString *, NSDictionary *> *found = [NSMutableDictionary dictionary];
-    NSMutableArray<NSString *> *level1 = [NSMutableArray array];
-    for (NSString *name in [fm contentsOfDirectoryAtPath:docs error:nil] ?: @[]) {
-        if ([name hasPrefix:@"."]) continue;
-        [level1 addObject:[docs stringByAppendingPathComponent:name]];
-    }
-    NSMutableArray<NSString *> *candidates = [level1 mutableCopy];
-    for (NSString *dir in level1) {
-        BOOL isDir = NO;
-        if (![fm fileExistsAtPath:dir isDirectory:&isDir] || !isDir) continue;
-        for (NSString *name in [fm contentsOfDirectoryAtPath:dir error:nil] ?: @[]) {
-            if ([name hasPrefix:@"."]) continue;
-            [candidates addObject:[dir stringByAppendingPathComponent:name]];
+    NSArray<NSString *> *roots = @[docs,
+                                   [docs stringByAppendingPathComponent:@"المشاريع"],
+                                   [docs stringByAppendingPathComponent:@"IPAProjects"]];
+    for (NSString *root in roots) {
+        NSMutableArray<NSString *> *queue = [NSMutableArray arrayWithObject:root];
+        NSMutableDictionary<NSString *, NSNumber *> *depth = [NSMutableDictionary dictionary];
+        depth[root] = @0;
+        while (queue.count) {
+            NSString *dir = queue.firstObject;
+            [queue removeObjectAtIndex:0];
+            NSInteger level = depth[dir].integerValue;
+            if (level > 0 && ZSAIIsProjectDir(dir)) {
+                NSString *key = dir.stringByStandardizingPath;
+                if (!found[key]) {
+                    found[key] = @{@"path": key,
+                                   @"name": ZSAIProjectDisplayName(key),
+                                   @"kind": ZSAIProjectKind(key)};
+                }
+                continue; // never descend into a project
+            }
+            if (level >= 2) continue;
+            for (NSString *name in [fm contentsOfDirectoryAtPath:dir error:nil] ?: @[]) {
+                if ([name hasPrefix:@"."] || ZSAIIsSnapshotOrBuildDir(name)) continue;
+                NSString *child = [dir stringByAppendingPathComponent:name];
+                BOOL isDir = NO;
+                if (![fm fileExistsAtPath:child isDirectory:&isDir] || !isDir) continue;
+                if (!depth[child]) {
+                    depth[child] = @(level + 1);
+                    [queue addObject:child];
+                }
+            }
         }
     }
-    for (NSString *path in candidates) {
-        if (!ZSAIIsProjectDir(path)) continue;
-        NSString *key = path.stringByStandardizingPath;
-        found[key] = @{@"path": key, @"name": ZSAIProjectDisplayName(key)};
-    }
     return [found.allValues sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        return [a[@"name"] localizedStandardCompare:b[@"name"]];
+        NSComparisonResult byName = [a[@"name"] localizedStandardCompare:b[@"name"]];
+        if (byName != NSOrderedSame) return byName;
+        return [a[@"kind"] compare:b[@"kind"]];
     }];
 }
 
@@ -996,6 +1060,279 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
     return nil;
 }
 
+
+#pragma mark - Balance / quota (honest: real numbers only, never invented)
+
+// Researched 2027-01-02:
+// - OpenAI: no supported remaining-balance endpoint for a normal key.
+//   The legacy undocumented /v1/dashboard/billing/credit_grants sometimes
+//   still answers (total_available/used/granted); /v1/organization/costs
+//   reports spend only and needs an Admin key (sk-admin-…).
+// - Claude: no balance API. Admin keys can read cost reports (spend
+//   only); the balance itself lives in the Console billing page.
+// - Gemini: no balance/quota API for an API key at all; AI Studio pages
+//   are the only source.
+// - OpenAI-compatible: DeepSeek GET {origin}/user/balance (documented),
+//   OpenRouter GET {base}/key (limit_remaining; null = explicitly no
+//   per-key limit), some gateways mirror credit_grants.
+// «لانهائي»/Unlimited is shown ONLY when the provider explicitly reports
+// no limit; anything unknown is «غير متاح من المزود».
+
+typedef void (^ZSAIBalanceBlock)(NSString *text);
+
+static NSNumber *ZSAINumberValue(id value) {
+    if ([value isKindOfClass:NSNumber.class]) return value;
+    if ([value isKindOfClass:NSString.class]) {
+        NSString *trimmed = ZSAITrim(value);
+        if (!trimmed.length) return nil;
+        NSNumberFormatter *formatter = [NSNumberFormatter new];
+        formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        formatter.numberStyle = NSNumberFormatterDecimalStyle;
+        return [formatter numberFromString:trimmed];
+    }
+    return nil;
+}
+
+static NSString *ZSAIMoneyText(NSNumber *amount, NSString *currency) {
+    NSNumberFormatter *formatter = [NSNumberFormatter new];
+    formatter.numberStyle = NSNumberFormatterCurrencyStyle;
+    formatter.currencyCode = currency.length ? currency : @"USD";
+    formatter.locale = [NSLocale localeWithLocaleIdentifier:ZSAIIsEnglish() ? @"en" : @"ar"];
+    return [formatter stringFromNumber:amount] ?: amount.stringValue;
+}
+
+static NSString *ZSAIBalanceUnavailable(NSString *reason) {
+    return [NSString stringWithFormat:ZSAILoc(@"الرصيد: غير متاح من المزود. %@",
+                                              @"Balance: not available from the provider. %@"),
+            reason ?: @""];
+}
+
+static void ZSAIGETJSON(NSString *urlString, NSDictionary<NSString *, NSString *> *headers,
+                        void (^completion)(NSDictionary *_Nullable json, NSInteger status)) {
+    NSURL *url = [NSURL URLWithString:urlString];
+    if (!url || !url.host.length) { completion(nil, 0); return; }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.HTTPMethod = @"GET";
+    request.timeoutInterval = 30;
+    [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
+    for (NSString *field in headers) [request setValue:headers[field] forHTTPHeaderField:field];
+    NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    config.timeoutIntervalForRequest = 30;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:config];
+    [[session dataTaskWithRequest:request
+                completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        [session finishTasksAndInvalidate];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class]
+                ? ((NSHTTPURLResponse *)response).statusCode : 0;
+            id json = (!error && data.length)
+                ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+            completion([json isKindOfClass:NSDictionary.class] ? json : nil, status);
+        });
+    }] resume];
+}
+
+// Parses the known balance shapes. Returns display text, or nil when the
+// payload is not a shape we honestly understand.
+static NSString *ZSAIParseBalanceJSON(NSDictionary *json) {
+    if (!json) return nil;
+    NSDictionary *data = [json[@"data"] isKindOfClass:NSDictionary.class] ? json[@"data"] : json;
+
+    // Explicit unlimited, only when the provider says so itself.
+    if ([data[@"is_unlimited"] respondsToSelector:@selector(boolValue)] &&
+        [data[@"is_unlimited"] boolValue]) {
+        return ZSAILoc(@"الرصيد: لانهائي (المزود يفيد بعدم وجود حد).",
+                       @"Balance: Unlimited (the provider reports no limit).");
+    }
+    for (NSString *key in @[@"remaining", @"balance", @"total_available", @"limit_remaining"]) {
+        id value = data[key];
+        if ([value isKindOfClass:NSString.class]) {
+            NSString *lower = [ZSAITrim(value) lowercaseString];
+            if ([lower isEqual:@"unlimited"] || [lower isEqual:@"infinite"] ||
+                [lower isEqual:@"inf"] || [lower isEqual:@"∞"]) {
+                return ZSAILoc(@"الرصيد: لانهائي (المزود يفيد بعدم وجود حد).",
+                               @"Balance: Unlimited (the provider reports no limit).");
+            }
+        }
+    }
+
+    // DeepSeek: {is_available, balance_infos:[{currency,total_balance,…}]}
+    NSArray *infos = [json[@"balance_infos"] isKindOfClass:NSArray.class]
+        ? json[@"balance_infos"] : nil;
+    if (infos.count) {
+        NSMutableArray<NSString *> *parts = [NSMutableArray array];
+        for (id entry in infos) {
+            if (![entry isKindOfClass:NSDictionary.class]) continue;
+            NSNumber *total = ZSAINumberValue(entry[@"total_balance"]);
+            if (!total) continue;
+            [parts addObject:ZSAIMoneyText(total,
+                [entry[@"currency"] isKindOfClass:NSString.class] ? entry[@"currency"] : @"USD")];
+        }
+        if (parts.count) {
+            BOOL available = ![json[@"is_available"] respondsToSelector:@selector(boolValue)] ||
+                             [json[@"is_available"] boolValue];
+            return [NSString stringWithFormat:ZSAILoc(@"الرصيد المتبقي: %@%@",
+                                                      @"Remaining balance: %@%@"),
+                    [parts componentsJoinedByString:@" + "],
+                    available ? @"" : ZSAILoc(@" (غير كافٍ لطلبات جديدة)",
+                                              @" (not sufficient for new requests)")];
+        }
+        return nil;
+    }
+
+    // OpenRouter key: {data:{limit, limit_remaining, usage,…}} — a null
+    // limit_remaining is the provider explicitly reporting no per-key cap.
+    if ([data objectForKey:@"limit_remaining"] &&
+        [data objectForKey:@"usage"]) {
+        id remaining = data[@"limit_remaining"];
+        NSNumber *usage = ZSAINumberValue(data[@"usage"]);
+        if (remaining == NSNull.null) {
+            return [NSString stringWithFormat:ZSAILoc(
+                @"حد هذا المفتاح: لانهائي (المزود يفيد بعدم وجود حد للمفتاح). المستخدَم: %@.",
+                @"This key's limit: Unlimited (the provider reports no per-key cap). Used: %@."),
+                usage ? ZSAIMoneyText(usage, @"USD") : @"—"];
+        }
+        NSNumber *remainingNumber = ZSAINumberValue(remaining);
+        if (remainingNumber) {
+            return [NSString stringWithFormat:ZSAILoc(
+                @"المتبقي من حد هذا المفتاح: %@. المستخدَم: %@.",
+                @"Remaining on this key's limit: %@. Used: %@."),
+                ZSAIMoneyText(remainingNumber, @"USD"),
+                usage ? ZSAIMoneyText(usage, @"USD") : @"—"];
+        }
+        return nil;
+    }
+
+    // Legacy credit_grants: {total_granted, total_used, total_available}
+    NSNumber *available = ZSAINumberValue(data[@"total_available"]);
+    if (available) {
+        NSNumber *used = ZSAINumberValue(data[@"total_used"]);
+        NSNumber *granted = ZSAINumberValue(data[@"total_granted"]);
+        if (used && granted) {
+            return [NSString stringWithFormat:ZSAILoc(
+                @"الرصيد المتبقي: %@ (استُخدم %@ من %@).",
+                @"Remaining balance: %@ (used %@ of %@)."),
+                ZSAIMoneyText(available, @"USD"), ZSAIMoneyText(used, @"USD"),
+                ZSAIMoneyText(granted, @"USD")];
+        }
+        return [NSString stringWithFormat:ZSAILoc(@"الرصيد المتبقي: %@.",
+                                                  @"Remaining balance: %@."),
+                ZSAIMoneyText(available, @"USD")];
+    }
+
+    // OpenRouter credits: {data:{total_credits,total_usage}}
+    NSNumber *credits = ZSAINumberValue(data[@"total_credits"]);
+    NSNumber *creditUsage = ZSAINumberValue(data[@"total_usage"]);
+    if (credits && creditUsage) {
+        return [NSString stringWithFormat:ZSAILoc(
+            @"الرصيد المتبقي: %@ (استُخدم %@ من %@).",
+            @"Remaining balance: %@ (used %@ of %@)."),
+            ZSAIMoneyText(@(credits.doubleValue - creditUsage.doubleValue), @"USD"),
+            ZSAIMoneyText(creditUsage, @"USD"), ZSAIMoneyText(credits, @"USD")];
+    }
+    return nil;
+}
+
+static void ZSAIFetchBalance(ZSAIProvider provider, NSString *baseURL, NSString *apiKey,
+                             ZSAIBalanceBlock completion) {
+    if (!apiKey.length) {
+        completion(ZSAIBalanceUnavailable(ZSAILoc(
+            @"لا يوجد مفتاح محفوظ لهذا المزود بعد.",
+            @"No key is saved for this provider yet.")));
+        return;
+    }
+    if (provider == ZSAIProviderClaude) {
+        completion(ZSAIBalanceUnavailable(ZSAILoc(
+            @"Claude لا يوفر أي واجهة برمجية لقراءة الرصيد بالمفتاح العادي؛ الرصيد يظهر فقط في صفحة الفوترة في Claude Console.",
+            @"Claude offers no API to read the balance with a normal key; the balance is shown only on the Billing page in the Claude Console.")));
+        return;
+    }
+    if (provider == ZSAIProviderGemini) {
+        completion(ZSAIBalanceUnavailable(ZSAILoc(
+            @"Gemini لا يوفر أي واجهة برمجية لقراءة الرصيد أو الحصة المتبقية بمفتاح API؛ تظهر فقط في صفحات الاستخدام والفوترة في Google AI Studio.",
+            @"Gemini offers no API to read the remaining balance or quota with an API key; it is shown only on the Usage and Billing pages in Google AI Studio.")));
+        return;
+    }
+    NSDictionary *bearer = @{@"Authorization": [@"Bearer " stringByAppendingString:apiKey]};
+    if (provider == ZSAIProviderOpenAI) {
+        // Best effort: the legacy grants endpoint; then, for Admin keys
+        // only, the official costs endpoint (spend, clearly labelled).
+        ZSAIGETJSON(@"https://api.openai.com/v1/dashboard/billing/credit_grants", bearer,
+                    ^(NSDictionary *json, NSInteger status) {
+            NSString *text = status >= 200 && status < 300 ? ZSAIParseBalanceJSON(json) : nil;
+            if (text) { completion(text); return; }
+            if (![apiKey hasPrefix:@"sk-admin-"]) {
+                completion(ZSAIBalanceUnavailable(ZSAILoc(
+                    @"OpenAI لا يوفر واجهة رسمية لقراءة الرصيد المتبقي بالمفتاح العادي؛ يظهر الرصيد في صفحة الفوترة في platform.openai.com.",
+                    @"OpenAI provides no official API to read the remaining balance with a normal key; the balance is shown on the Billing page at platform.openai.com.")));
+                return;
+            }
+            NSTimeInterval start = NSDate.date.timeIntervalSince1970 - 30 * 24 * 3600;
+            NSString *url = [NSString stringWithFormat:
+                @"https://api.openai.com/v1/organization/costs?start_time=%lld&limit=31",
+                (long long)start];
+            ZSAIGETJSON(url, bearer, ^(NSDictionary *costs, NSInteger costStatus) {
+                double spent = 0;
+                BOOL found = NO;
+                NSArray *buckets = [costs[@"data"] isKindOfClass:NSArray.class]
+                    ? costs[@"data"] : @[];
+                for (id bucket in buckets) {
+                    if (![bucket isKindOfClass:NSDictionary.class]) continue;
+                    NSArray *results = [bucket[@"results"] isKindOfClass:NSArray.class]
+                        ? bucket[@"results"] : @[];
+                    for (id result in results) {
+                        if (![result isKindOfClass:NSDictionary.class]) continue;
+                        NSDictionary *amount = [result[@"amount"] isKindOfClass:NSDictionary.class]
+                            ? result[@"amount"] : nil;
+                        NSNumber *value = ZSAINumberValue(amount[@"value"]);
+                        if (value) { spent += value.doubleValue; found = YES; }
+                    }
+                }
+                if (costStatus >= 200 && costStatus < 300 && found) {
+                    completion([NSString stringWithFormat:ZSAILoc(
+                        @"الرصيد المتبقي: غير متاح من المزود. المصروف في آخر 30 يوماً (بمفتاح Admin): %@.",
+                        @"Remaining balance: not available from the provider. Spent in the last 30 days (Admin key): %@."),
+                        ZSAIMoneyText(@(spent), @"USD")]);
+                } else {
+                    completion(ZSAIBalanceUnavailable(ZSAILoc(
+                        @"تعذرت قراءة المصروف بمفتاح Admin أيضاً؛ تحقق من الرصيد في صفحة الفوترة في platform.openai.com.",
+                        @"Spend could not be read with the Admin key either; check the balance on the Billing page at platform.openai.com.")));
+                }
+            });
+        });
+        return;
+    }
+    // OpenAI-compatible custom: try the documented/known shapes on the
+    // user's own host only, in order, and stop at the first real answer.
+    NSString *base = baseURL.length ? baseURL : @"https://api.openai.com/v1";
+    while ([base hasSuffix:@"/"]) base = [base substringToIndex:base.length - 1];
+    NSURL *baseParsed = [NSURL URLWithString:base];
+    NSString *origin = baseParsed.scheme.length && baseParsed.host.length
+        ? [NSString stringWithFormat:@"%@://%@", baseParsed.scheme, baseParsed.host] : base;
+    NSArray<NSString *> *candidates = @[
+        [origin stringByAppendingString:@"/user/balance"],                 // DeepSeek
+        [base stringByAppendingString:@"/key"],                            // OpenRouter
+        [base stringByAppendingString:@"/credits"],                        // OpenRouter
+        [base stringByAppendingString:@"/dashboard/billing/credit_grants"],
+    ];
+    __block void (^tryNext)(NSUInteger) = nil;
+    void (^attempt)(NSUInteger) = ^(NSUInteger index) {
+        if (index >= candidates.count) {
+            completion(ZSAIBalanceUnavailable(ZSAILoc(
+                @"هذا المزود المتوافق لا يعرض رصيداً عبر النقاط المعروفة (DeepSeek /user/balance أو OpenRouter /key أو credit_grants). تحقق من رصيدك في لوحة المزود.",
+                @"This compatible provider exposes no balance through the known endpoints (DeepSeek /user/balance, OpenRouter /key, or credit_grants). Check your balance in the provider's dashboard.")));
+            return;
+        }
+        ZSAIGETJSON(candidates[index], bearer, ^(NSDictionary *json, NSInteger status) {
+            NSString *text = status >= 200 && status < 300 ? ZSAIParseBalanceJSON(json) : nil;
+            if (text) completion(text);
+            else tryNext(index + 1);
+        });
+    };
+    tryNext = attempt;
+    attempt(0);
+}
+
 #pragma mark - Settings
 
 @interface ZSAISettingsViewController : UIViewController <UITextFieldDelegate>
@@ -1007,6 +1344,10 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIActivityIndicatorView *spinner;
 @property (nonatomic, strong) UIButton *testButton;
+@property (nonatomic, strong) UILabel *balanceLabel;
+@property (nonatomic, strong) UILabel *balanceCheckedLabel;
+@property (nonatomic, strong) UIButton *balanceButton;
+@property (nonatomic, strong) NSMutableSet<NSNumber *> *balanceCheckedProviders;
 @property (nonatomic, assign) ZSAIProvider provider;
 @property (nonatomic, strong) UIStackView *stackView;
 @property (nonatomic, assign) BOOL didAnimateIn;
@@ -1173,6 +1514,20 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
     [stack addArrangedSubview:testHint];
     [stack addArrangedSubview:clearButton];
 
+    self.balanceLabel = ZSAILabel(@"", 15, NO, nil);
+    self.balanceCheckedLabel = ZSAILabel(@"", 13, NO, UIColor.secondaryLabelColor);
+    self.balanceButton = ZSAIButton(ZSAILoc(@"تحديث الرصيد", @"Refresh Balance"),
+                                    @"arrow.clockwise", NO, self, @selector(balanceTapped));
+    UIStackView *balanceStack = [UIStackView new];
+    balanceStack.axis = UILayoutConstraintAxisVertical;
+    balanceStack.spacing = 8;
+    [balanceStack addArrangedSubview:self.balanceLabel];
+    [balanceStack addArrangedSubview:self.balanceCheckedLabel];
+    [balanceStack addArrangedSubview:self.balanceButton];
+    [stack addArrangedSubview:[self sectionWithIcon:@"wallet.pass.fill" colorKey:@"ai-balance"
+                                              title:ZSAILoc(@"الرصيد والحصة", @"Balance & Quota")
+                                            content:balanceStack]];
+
     UIStackView *statusRow = [UIStackView new];
     statusRow.axis = UILayoutConstraintAxisHorizontal;
     statusRow.spacing = 10;
@@ -1225,6 +1580,11 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
               initialSpringVelocity:0.4 options:UIViewAnimationOptionCurveEaseInOut
                          animations:apply completion:nil];
     } else apply();
+    [self showCachedBalance];
+    if (ZSAIAPIKey(self.provider).length &&
+        ![self.balanceCheckedProviders containsObject:@(self.provider)]) {
+        [self refreshBalance];
+    }
     self.statusLabel.textColor = UIColor.secondaryLabelColor;
     self.statusLabel.text = ZSAIAPIKey(self.provider).length
         ? [NSString stringWithFormat:ZSAILoc(@"يوجد مفتاح محفوظ لمزود %@.",
@@ -1309,6 +1669,61 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
         self.statusLabel.text = ZSAILoc(@"حُذف المفتاح.", @"Key deleted.");
     }]];
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (NSString *)balanceDefaultsKey:(NSString *)suffix {
+    return [NSString stringWithFormat:@"ZSAIBalance.%@.%@",
+            ZSAIProviderAccount(self.provider), suffix];
+}
+
+- (void)showCachedBalance {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *cached = [defaults stringForKey:[self balanceDefaultsKey:@"text"]];
+    double checked = [defaults doubleForKey:[self balanceDefaultsKey:@"checked"]];
+    self.balanceLabel.text = cached.length ? cached
+        : ZSAILoc(@"الرصيد: لم يُفحص بعد. اضغط «تحديث الرصيد».",
+                  @"Balance: not checked yet. Tap Refresh Balance.");
+    if (checked > 0) {
+        NSDateFormatter *formatter = [NSDateFormatter new];
+        formatter.dateStyle = NSDateFormatterMediumStyle;
+        formatter.timeStyle = NSDateFormatterShortStyle;
+        formatter.locale = [NSLocale localeWithLocaleIdentifier:ZSAIIsEnglish() ? @"en" : @"ar"];
+        self.balanceCheckedLabel.text = [NSString stringWithFormat:
+            ZSAILoc(@"آخر فحص: %@", @"Last checked: %@"),
+            [formatter stringFromDate:[NSDate dateWithTimeIntervalSince1970:checked]]];
+    } else {
+        self.balanceCheckedLabel.text = @"";
+    }
+}
+
+- (void)balanceTapped {
+    [self.view endEditing:YES];
+    if (![self saveCurrentFields]) return;
+    [self refreshBalance];
+}
+
+- (void)refreshBalance {
+    if (!self.balanceCheckedProviders) self.balanceCheckedProviders = [NSMutableSet set];
+    [self.balanceCheckedProviders addObject:@(self.provider)];
+    ZSAIProvider provider = self.provider;
+    self.balanceButton.enabled = NO;
+    self.balanceLabel.text = ZSAILoc(@"جارٍ فحص الرصيد عند المزود…",
+                                     @"Checking the balance with the provider…");
+    __weak typeof(self) weakSelf = self;
+    ZSAIFetchBalance(provider, ZSAIBaseURL(), ZSAIAPIKey(provider), ^(NSString *text) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        NSString *account = ZSAIProviderAccount(provider);
+        [defaults setObject:text ?: @"" forKey:
+            [NSString stringWithFormat:@"ZSAIBalance.%@.text", account]];
+        [defaults setDouble:NSDate.date.timeIntervalSince1970 forKey:
+            [NSString stringWithFormat:@"ZSAIBalance.%@.checked", account]];
+        if (self.provider == provider) {
+            self.balanceButton.enabled = YES;
+            [self showCachedBalance];
+        }
+    });
 }
 
 - (void)testTapped {
@@ -1396,6 +1811,8 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
         NSPredicate *predicate = [NSPredicate predicateWithBlock:
             ^BOOL(NSDictionary *item, NSDictionary *bindings) {
                 return [item[@"name"] rangeOfString:query
+                                            options:NSCaseInsensitiveSearch].location != NSNotFound ||
+                       [ZSAIProjectKindLabel(item[@"kind"]) rangeOfString:query
                                             options:NSCaseInsensitiveSearch].location != NSNotFound;
             }];
         self.visible = [self.projects filteredArrayUsingPredicate:predicate];
@@ -1428,10 +1845,15 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
         [ZSTheme styleIconView:cell.imageView color:[ZSTheme colorForKey:@"ai-general"]];
     } else {
         NSDictionary *project = self.visible[indexPath.row];
+        BOOL isIPA = [project[@"kind"] isEqual:@"ipa"];
         cell.textLabel.text = project[@"name"];
-        cell.detailTextLabel.text = [project[@"path"] lastPathComponent];
-        cell.imageView.image = [UIImage systemImageNamed:@"folder.fill"];
-        [ZSTheme styleIconView:cell.imageView color:[ZSTheme colorForKey:project[@"name"]]];
+        cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ • %@",
+                                     ZSAIProjectKindLabel(project[@"kind"]),
+                                     [project[@"path"] lastPathComponent]];
+        cell.imageView.image = [UIImage systemImageNamed:isIPA ? @"shippingbox.fill"
+                                                                : @"puzzlepiece.extension.fill"];
+        [ZSTheme styleIconView:cell.imageView
+                         color:isIPA ? ZSAIAccent() : [ZSTheme colorForKey:project[@"name"]]];
     }
     cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     return cell;
@@ -1721,12 +2143,199 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
 
 @end
 
+
+#pragma mark - Code blocks (fenced ```lang ... ``` rendered isolated)
+
+/// Splits message text into prose / code segments:
+/// [{kind: prose|code, text:…, language:…}]. An unterminated fence (a
+/// reply still streaming in) treats the rest as code, so the block never
+/// flashes as raw backticks.
+static NSArray<NSDictionary *> *ZSAIParseCodeSegments(NSString *text) {
+    NSMutableArray<NSDictionary *> *segments = [NSMutableArray array];
+    if (!text.length) return segments;
+    NSMutableArray<NSString *> *prose = [NSMutableArray array];
+    NSMutableArray<NSString *> *code = nil;
+    NSString *language = @"";
+    void (^flushProse)(void) = ^{
+        NSString *joined = ZSAITrim([prose componentsJoinedByString:@"\n"]);
+        if (joined.length) [segments addObject:@{@"kind": @"prose", @"text": joined}];
+        [prose removeAllObjects];
+    };
+    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+        NSString *trimmed = ZSAITrim(line);
+        BOOL fence = [trimmed hasPrefix:@"```"] || [trimmed hasPrefix:@"~~~"];
+        if (code) {
+            if (fence) {
+                [segments addObject:@{@"kind": @"code",
+                                      @"text": [code componentsJoinedByString:@"\n"],
+                                      @"language": language ?: @""}];
+                code = nil;
+                language = @"";
+            } else {
+                [code addObject:line];
+            }
+        } else if (fence) {
+            flushProse();
+            NSString *rest = ZSAITrim([trimmed substringFromIndex:3]);
+            // Language is the first word after the fence, if any.
+            language = rest.length ? [rest componentsSeparatedByCharactersInSet:
+                                      NSCharacterSet.whitespaceCharacterSet].firstObject : @"";
+            code = [NSMutableArray array];
+        } else {
+            [prose addObject:line];
+        }
+    }
+    if (code) {
+        [segments addObject:@{@"kind": @"code",
+                              @"text": [code componentsJoinedByString:@"\n"],
+                              @"language": language ?: @""}];
+    } else {
+        flushProse();
+    }
+    return segments;
+}
+
+/// Prose with `inline code` styled monospaced on a purple wash. The
+/// backticks themselves are removed; unbalanced backticks stay literal.
+static NSAttributedString *ZSAIProseAttributed(NSString *text, UIColor *color) {
+    UIFont *font = [UIFont systemFontOfSize:16];
+    NSDictionary *plain = @{NSFontAttributeName: font,
+                            NSForegroundColorAttributeName: color};
+    NSDictionary *inlineCode = @{
+        NSFontAttributeName: [UIFont monospacedSystemFontOfSize:14.5 weight:UIFontWeightMedium],
+        NSForegroundColorAttributeName: color,
+        NSBackgroundColorAttributeName: [ZSAIAccent() colorWithAlphaComponent:0.18],
+    };
+    NSMutableAttributedString *result = [NSMutableAttributedString new];
+    NSUInteger index = 0;
+    while (index < text.length) {
+        NSRange open = [text rangeOfString:@"`" options:0
+                                     range:NSMakeRange(index, text.length - index)];
+        if (open.location == NSNotFound) break;
+        NSRange close = [text rangeOfString:@"`" options:0
+                                      range:NSMakeRange(open.location + 1,
+                                                        text.length - open.location - 1)];
+        if (close.location == NSNotFound) break;
+        NSString *inside = [text substringWithRange:
+                            NSMakeRange(open.location + 1, close.location - open.location - 1)];
+        if (!inside.length || [inside containsString:@"\n"]) {
+            // Not inline code: emit through the opening backtick literally.
+            [result appendAttributedString:[[NSAttributedString alloc]
+                initWithString:[text substringWithRange:
+                                NSMakeRange(index, open.location + 1 - index)]
+                    attributes:plain]];
+            index = open.location + 1;
+            continue;
+        }
+        if (open.location > index) {
+            [result appendAttributedString:[[NSAttributedString alloc]
+                initWithString:[text substringWithRange:
+                                NSMakeRange(index, open.location - index)]
+                    attributes:plain]];
+        }
+        [result appendAttributedString:[[NSAttributedString alloc]
+            initWithString:inside attributes:inlineCode]];
+        index = close.location + 1;
+    }
+    if (index < text.length) {
+        [result appendAttributedString:[[NSAttributedString alloc]
+            initWithString:[text substringFromIndex:index] attributes:plain]];
+    }
+    return result;
+}
+
+@interface ZSAICodeCopyButton : UIButton
+@property (nonatomic, copy) NSString *codeText;
+@end
+
+@implementation ZSAICodeCopyButton
+@end
+
+/// One isolated dark code block: language label + copy button (copies ONLY
+/// this block's code) over LTR monospaced code that wraps safely, so long
+/// lines never push the bubble off screen.
+static UIView *ZSAICodeBlockView(NSString *code, NSString *language) {
+    UIView *block = [UIView new];
+    block.backgroundColor = [UIColor colorWithRed:0.07 green:0.07 blue:0.11 alpha:0.96];
+    block.layer.cornerRadius = 14;
+    block.layer.cornerCurve = kCACornerCurveContinuous;
+    block.layer.borderWidth = 1;
+    block.layer.borderColor = [ZSAIAccent() colorWithAlphaComponent:0.35].CGColor;
+    block.clipsToBounds = YES;
+    block.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+
+    UILabel *languageLabel = ZSAILabel(language.length ? language : ZSAILoc(@"كود", @"Code"),
+                                       12, YES, [UIColor.whiteColor colorWithAlphaComponent:0.75]);
+    languageLabel.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+    languageLabel.textAlignment = NSTextAlignmentLeft;
+
+    ZSAICodeCopyButton *copyButton = [ZSAICodeCopyButton buttonWithType:UIButtonTypeSystem];
+    copyButton.codeText = code ?: @"";
+    UIButtonConfiguration *config = [UIButtonConfiguration plainButtonConfiguration];
+    config.image = [UIImage systemImageNamed:@"doc.on.doc"];
+    config.title = ZSAILoc(@"نسخ", @"Copy");
+    config.imagePadding = 4;
+    config.baseForegroundColor = [UIColor.whiteColor colorWithAlphaComponent:0.9];
+    config.contentInsets = NSDirectionalEdgeInsetsMake(4, 8, 4, 8);
+    copyButton.configuration = config;
+    copyButton.accessibilityLabel = ZSAILoc(@"نسخ الكود", @"Copy code");
+    __weak ZSAICodeCopyButton *weakButton = copyButton;
+    [copyButton addAction:[UIAction actionWithHandler:^(__kindof UIAction *action) {
+        UIPasteboard.generalPasteboard.string = weakButton.codeText ?: @"";
+        UIButtonConfiguration *done = weakButton.configuration;
+        done.image = [UIImage systemImageNamed:@"checkmark"];
+        done.title = ZSAILoc(@"تم النسخ", @"Copied");
+        weakButton.configuration = done;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.4 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            UIButtonConfiguration *restore = weakButton.configuration;
+            restore.image = [UIImage systemImageNamed:@"doc.on.doc"];
+            restore.title = ZSAILoc(@"نسخ", @"Copy");
+            weakButton.configuration = restore;
+        });
+    }] forControlEvents:UIControlEventTouchUpInside];
+
+    UILabel *codeLabel = [UILabel new];
+    codeLabel.text = code.length ? code : @" ";
+    codeLabel.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightRegular];
+    codeLabel.textColor = UIColor.whiteColor;
+    codeLabel.numberOfLines = 0;
+    codeLabel.lineBreakMode = NSLineBreakByCharWrapping;
+    codeLabel.textAlignment = NSTextAlignmentLeft;
+    codeLabel.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+    [codeLabel setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                               forAxis:UILayoutConstraintAxisHorizontal];
+
+    UIStackView *header = [UIStackView new];
+    header.axis = UILayoutConstraintAxisHorizontal;
+    header.spacing = 8;
+    header.alignment = UIStackViewAlignmentCenter;
+    header.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+    [header addArrangedSubview:languageLabel];
+    [header addArrangedSubview:copyButton];
+
+    UIStackView *stack = [UIStackView new];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = 6;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [stack addArrangedSubview:header];
+    [stack addArrangedSubview:codeLabel];
+    [block addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.topAnchor constraintEqualToAnchor:block.topAnchor constant:8],
+        [stack.leadingAnchor constraintEqualToAnchor:block.leadingAnchor constant:12],
+        [stack.trailingAnchor constraintEqualToAnchor:block.trailingAnchor constant:-12],
+        [stack.bottomAnchor constraintEqualToAnchor:block.bottomAnchor constant:-10],
+    ]];
+    return block;
+}
+
 #pragma mark - Message cells
 
 @interface ZSAIMessageCell : UITableViewCell
 @property (nonatomic, strong) UIView *bubble;
 @property (nonatomic, strong) UILabel *roleLabel;
-@property (nonatomic, strong) UILabel *bodyLabel;
+@property (nonatomic, strong) UIStackView *contentStack;
 @property (nonatomic, strong) UILabel *attachmentLabel;
 @property (nonatomic, strong) UIView *editCard;
 @property (nonatomic, strong) UILabel *editTitleLabel;
@@ -1762,11 +2371,13 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
     [self.bubble addSubview:stack];
 
     self.roleLabel = ZSAILabel(@"", 12, YES, UIColor.secondaryLabelColor);
-    self.bodyLabel = ZSAILabel(@"", 16, NO, nil);
-    self.bodyLabel.textAlignment = NSTextAlignmentNatural;
+    self.contentStack = [UIStackView new];
+    self.contentStack.axis = UILayoutConstraintAxisVertical;
+    self.contentStack.spacing = 8;
+    self.contentStack.alignment = UIStackViewAlignmentFill;
     self.attachmentLabel = ZSAILabel(@"", 13, NO, UIColor.secondaryLabelColor);
     [stack addArrangedSubview:self.roleLabel];
-    [stack addArrangedSubview:self.bodyLabel];
+    [stack addArrangedSubview:self.contentStack];
     [stack addArrangedSubview:self.attachmentLabel];
 
     self.editCard = [UIView new];
@@ -1832,10 +2443,31 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
                                            : ZSAILoc(@"الذكاء الاصطناعي", @"AI"));
     self.roleLabel.textColor = isUser ? [UIColor.whiteColor colorWithAlphaComponent:0.85]
                                       : ZSAIAccent();
-    self.bodyLabel.text = overrideText ?: ([message[@"text"] isKindOfClass:NSString.class] ? message[@"text"] : @"");
-    self.bodyLabel.textColor = isUser ? UIColor.whiteColor
-                                      : (isError ? UIColor.systemRedColor : UIColor.labelColor);
-    self.bodyLabel.hidden = !self.bodyLabel.text.length && isEdit;
+    NSString *bodyText = overrideText ?: ([message[@"text"] isKindOfClass:NSString.class]
+                                          ? message[@"text"] : @"");
+    UIColor *bodyColor = isUser ? UIColor.whiteColor
+                                : (isError ? UIColor.systemRedColor : UIColor.labelColor);
+    // Rebuild prose/code segments: fenced code gets its own dark block
+    // with a copy button; everything else stays prose in the bubble.
+    for (UIView *old in [self.contentStack.arrangedSubviews copy]) {
+        [self.contentStack removeArrangedSubview:old];
+        [old removeFromSuperview];
+    }
+    NSArray<NSDictionary *> *segments = ZSAIParseCodeSegments(bodyText);
+    for (NSDictionary *segment in segments) {
+        if ([segment[@"kind"] isEqual:@"code"]) {
+            [self.contentStack addArrangedSubview:
+                ZSAICodeBlockView(segment[@"text"], segment[@"language"])];
+        } else {
+            UILabel *prose = ZSAILabel(@"", 16, NO, bodyColor);
+            prose.attributedText = ZSAIProseAttributed(segment[@"text"], bodyColor);
+            prose.textAlignment = NSTextAlignmentNatural;
+            [prose setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                                   forAxis:UILayoutConstraintAxisHorizontal];
+            [self.contentStack addArrangedSubview:prose];
+        }
+    }
+    self.contentStack.hidden = !segments.count;
     NSString *attachment = [message[@"attachmentName"] isKindOfClass:NSString.class]
         ? message[@"attachmentName"] : nil;
     self.attachmentLabel.hidden = !attachment.length;
@@ -2086,6 +2718,7 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
 
     // Top bar: project chip + mode + fix-errors.
     UIView *topBar = [UIView new];
+    self.topBar = topBar;
     topBar.translatesAutoresizingMaskIntoConstraints = NO;
     ZSAIApplyGlass(topBar, 22);
     ZSAIApplySoftShadow(topBar);
@@ -2186,6 +2819,7 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
 
     // Input bar.
     UIView *inputBar = [UIView new];
+    self.inputBar = inputBar;
     inputBar.translatesAutoresizingMaskIntoConstraints = NO;
     ZSAIApplyGlass(inputBar, 28);
     ZSAIApplySoftShadow(inputBar);
@@ -2283,11 +2917,81 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
     [self buildEmptyView];
     [self refreshEmptyView];
     [self updateSendButton];
+    // The composer (and attachment bar) must ALWAYS stay above the empty
+    // card: build 101 added the empty view last, so its card covered the
+    // composer once the keyboard lifted it, and typing was impossible.
+    [self.view bringSubviewToFront:self.attachmentBar];
+    [self.view bringSubviewToFront:self.inputBar];
+
+    // Tap any empty area to dismiss the keyboard. cancelsTouchesInView=NO
+    // plus the delegate filter below keep buttons, scrolling, text
+    // selection and copy fully working.
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(dismissKeyboardTapped:)];
+    tap.cancelsTouchesInView = NO;
+    tap.delegate = self;
+    [self.view addGestureRecognizer:tap];
+
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(keyboardWillShow:)
+                   name:UIKeyboardWillShowNotification object:nil];
+    [center addObserver:self selector:@selector(keyboardWillHide:)
+                   name:UIKeyboardWillHideNotification object:nil];
+}
+
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)dismissKeyboardTapped:(UITapGestureRecognizer *)recognizer {
+    [self.view endEditing:YES];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+       shouldReceiveTouch:(UITouch *)touch {
+    // Never steal taps from controls (send/attach/suggestions/copy/undo),
+    // the composer, the top bar, or the attachment bar.
+    for (UIView *view = touch.view; view && view != self.view; view = view.superview) {
+        if ([view isKindOfClass:UIControl.class]) return NO;
+        if (view == self.inputBar || view == self.topBar ||
+            view == self.attachmentBar) return NO;
+    }
+    return YES;
+}
+
+- (void)keyboardWillShow:(NSNotification *)note {
+    self.keyboardVisible = YES;
+    [self setEmptyCardCompact:YES];
+}
+
+- (void)keyboardWillHide:(NSNotification *)note {
+    self.keyboardVisible = NO;
+    [self setEmptyCardCompact:NO];
+}
+
+/// With the keyboard up, the empty card shrinks to icon + title so it can
+/// never reach the composer; the hint and suggestion buttons return when
+/// the keyboard goes away.
+- (void)setEmptyCardCompact:(BOOL)compact {
+    if (self.emptyView.hidden) return;
+    void (^apply)(void) = ^{
+        self.emptyHint.hidden = compact;
+        for (UIButton *button in self.emptySuggestions) button.hidden = compact;
+        [self.view layoutIfNeeded];
+    };
+    if (UIAccessibilityIsReduceMotionEnabled()) { apply(); return; }
+    [UIView animateWithDuration:0.3 delay:0 usingSpringWithDamping:0.9
+          initialSpringVelocity:0.4 options:UIViewAnimationOptionCurveEaseInOut
+                     animations:apply completion:nil];
 }
 
 - (void)buildEmptyView {
     self.emptyView = [UIView new];
     self.emptyView.translatesAutoresizingMaskIntoConstraints = NO;
+    // Clipped to the table area (which ends above the composer), so the
+    // card can never paint over — or intercept touches meant for — the
+    // composer, even while the keyboard is moving it.
+    self.emptyView.clipsToBounds = YES;
     [self.view addSubview:self.emptyView];
     UIStackView *stack = [UIStackView new];
     self.emptyStack = stack;
@@ -2296,13 +3000,28 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
     stack.alignment = UIStackViewAlignmentCenter;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     UIView *emptyCard = [UIView new];
+    self.emptyCard = emptyCard;
     emptyCard.translatesAutoresizingMaskIntoConstraints = NO;
     ZSAIApplyGlass(emptyCard, 28);
     ZSAIApplySoftShadow(emptyCard);
     [self.emptyView addSubview:emptyCard];
     [emptyCard addSubview:stack];
+    NSLayoutConstraint *cardCenter = [emptyCard.centerYAnchor
+        constraintEqualToAnchor:self.emptyView.centerYAnchor];
+    cardCenter.priority = UILayoutPriorityDefaultHigh - 1;
+    NSLayoutConstraint *cardTop = [emptyCard.topAnchor
+        constraintGreaterThanOrEqualToAnchor:self.emptyView.topAnchor constant:8];
+    NSLayoutConstraint *cardBottom = [emptyCard.bottomAnchor
+        constraintLessThanOrEqualToAnchor:self.emptyView.bottomAnchor constant:-8];
+    cardTop.priority = UILayoutPriorityRequired - 1;
+    cardBottom.priority = UILayoutPriorityRequired - 1;
     [NSLayoutConstraint activateConstraints:@[
-        [emptyCard.centerYAnchor constraintEqualToAnchor:self.emptyView.centerYAnchor],
+        cardCenter,
+        // Bounds: the card stays inside the empty area, which ends above
+        // the composer (and is clipped there regardless). Center is only
+        // a preference; bounds yield before the card's own stack pins.
+        cardTop,
+        cardBottom,
         [emptyCard.leadingAnchor constraintEqualToAnchor:self.emptyView.leadingAnchor],
         [emptyCard.trailingAnchor constraintEqualToAnchor:self.emptyView.trailingAnchor],
         [stack.topAnchor constraintEqualToAnchor:emptyCard.topAnchor constant:24],
@@ -2333,6 +3052,7 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
         14, NO, UIColor.secondaryLabelColor);
     hint.textAlignment = NSTextAlignmentCenter;
     hint.translatesAutoresizingMaskIntoConstraints = NO;
+    self.emptyHint = hint;
     [stack addArrangedSubview:hint]; // hierarchy first, then constrain (see title above)
     [hint.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor].active = YES;
     NSArray *suggestions = self.projectPath
@@ -2342,10 +3062,13 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
         : @[ZSAILoc(@"اشرح لي مفهوماً برمجياً", @"Explain a programming concept"),
             ZSAILoc(@"اكتب مثال كود بسيط", @"Write a simple code example"),
             ZSAILoc(@"ساعدني في إصلاح خطأ", @"Help me fix an error")];
+    NSMutableArray<UIButton *> *suggestionButtons = [NSMutableArray array];
     for (NSString *suggestion in suggestions) {
         UIButton *button = ZSAIButton(suggestion, nil, NO, self, @selector(suggestionTapped:));
         [stack addArrangedSubview:button];
+        [suggestionButtons addObject:button];
     }
+    self.emptySuggestions = suggestionButtons;
     [NSLayoutConstraint activateConstraints:@[
         [self.emptyView.topAnchor constraintEqualToAnchor:self.tableView.topAnchor],
         [self.emptyView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:24],
@@ -3287,4 +4010,25 @@ UIViewController *ZSAIChatController(NSString *projectPath, NSString *projectNam
                                                    projectName:projectName
                                                         chatId:nil
                                                      createNew:NO];
+}
+
+void ZSAISendPrompt(NSString *prompt, NSString *systemPrompt, ZSAICompletion completion) {
+    if (!completion) return;
+    ZSAIProvider provider = ZSAICurrentProvider();
+    // Reuses the exact configured provider/model/base URL and the Keychain
+    // key; the key itself never leaves this file. Completion is delivered
+    // on the main queue by ZSAISendRequest.
+    ZSAISendRequest(provider, ZSAIModelForProvider(provider), ZSAIBaseURL(),
+                    ZSAIAPIKey(provider), systemPrompt, @[], prompt ?: @"", nil,
+                    ^(NSString *reply, NSString *errorText) {
+        completion(reply, errorText);
+    });
+}
+
+BOOL ZSAIHasAPIKey(void) {
+    return ZSAIAPIKey(ZSAICurrentProvider()).length > 0;
+}
+
+NSString *ZSAICurrentProviderName(void) {
+    return ZSAIProviderTitle(ZSAICurrentProvider());
 }
