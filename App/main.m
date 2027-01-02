@@ -814,7 +814,15 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
                 // Build 98 Swift dylib: official downloaded Swift SDK +
                 // in-process Swift frontend, same route as Swift IPA.
                 NSString *swiftSDK=ZSSwiftSDKManager.sharedManager.installedSDKPath;
-                NSMutableArray *swiftArgs=[NSMutableArray arrayWithObjects:@"swift-frontend",@"-c",inputSource,@"-target",[NSString stringWithFormat:@"arm64-apple-ios%@",minimum],@"-sdk",swiftSDK?:@"",@"-resource-dir",ZSSwiftResourceDirPath()?:@"",@"-module-name",@"DemoTweak",@"-Onone",@"-swift-version",@"5",@"-diagnostic-style",@"llvm",@"-no-color-diagnostics",@"-enable-cross-import-overlays",@"-parse-as-library",@"-o",object,nil];
+                // Build 99 fix: mirror working Swift IPA route — writable
+                // persistent module cache. Without it the frontend tried
+                // ~/.cache/clang/ModuleCache under the container root and
+                // failed SwiftShims with Operation not permitted, then
+                // reported SDK/compiler mismatch rebuilding Swift module.
+                NSString *appSupport=NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject;
+                NSString *swiftModuleCache=[[appSupport stringByAppendingPathComponent:@"DemoStudio"] stringByAppendingPathComponent:@"SwiftModuleCache-27.3"];
+                [NSFileManager.defaultManager createDirectoryAtPath:swiftModuleCache withIntermediateDirectories:YES attributes:nil error:nil];
+                NSMutableArray *swiftArgs=[NSMutableArray arrayWithObjects:@"swift-frontend",@"-c",inputSource,@"-target",[NSString stringWithFormat:@"arm64-apple-ios%@",minimum],@"-sdk",swiftSDK?:@"",@"-resource-dir",ZSSwiftResourceDirPath()?:@"",@"-module-name",@"DemoTweak",@"-Onone",@"-swift-version",@"5",@"-module-cache-path",swiftModuleCache,@"-diagnostic-style",@"llvm",@"-no-color-diagnostics",@"-enable-cross-import-overlays",@"-parse-as-library",@"-o",object,nil];
                 [commands addObject:swiftArgs];[objects addObject:object];
                 [compileSources addObject:[originalSources[index] substringFromIndex:projectDirectory.length+1]];
                 continue;

@@ -175,7 +175,7 @@ info = {
     'CFBundleExecutable': 'DemoStudio', 'CFBundleIdentifier': args.bundle_id,
     'CFBundleName': 'Demo Studio', 'CFBundleDisplayName': 'Demo Studio',
     'CFBundleDevelopmentRegion': 'ar', 'CFBundleLocalizations': ['ar', 'en'],
-    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.3.2', 'CFBundleVersion': '314',
+    'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '1.3.3', 'CFBundleVersion': '315',
     'CFBundleDocumentTypes': [{'CFBundleTypeName':'Demo Studio Files','CFBundleTypeRole':'Editor','LSHandlerRank':'Alternate','LSItemContentTypes':['public.data','public.archive','public.source-code']}],
     'CFBundleURLTypes': [{'CFBundleURLName':'Demo Studio Incoming','CFBundleURLSchemes':['demostudio',GOOGLE_OAUTH_REVERSED_ID]}],
     'ZSGoogleOAuthClientID': GOOGLE_OAUTH_CLIENT_ID,
@@ -356,7 +356,7 @@ cmd = ['xcrun', '--sdk', sdk, 'clang', '-arch', arch, '-isysroot', sysroot,
        '-Wl,-needed_framework,libLLVM',
        # /usr/lib/swift: the Swift manager object links @rpath/libswift*.dylib;
        # without this rpath dyld kills the app before main() on launch.
-       '-Wl,-rpath,@executable_path/Frameworks', '-Wl,-rpath,/usr/lib/swift', str(ROOT / 'App/main.m'), str(ROOT / 'App/Build/TMCBuildCheckpoint.m'), str(ROOT / 'App/Build/TFScreenAwake.m'), str(ROOT / 'App/Build/ZSBuildBackground.m'), str(ROOT / 'App/RuntimeDiagnostics.m'), str(ROOT / 'App/ArchiveImport.m'), str(ROOT / 'App/TheosMakefile.m'), str(ROOT / 'App/DebPackage.m'), str(ROOT / 'App/OutputNaming.m'), str(ROOT / 'App/CompatibilityRepair.m'), str(ROOT / 'App/ZSTheme.m'), str(ROOT / 'App/ZSAccount.m'), str(ROOT / 'App/ZSFirebase.m'), str(ROOT / 'App/ZSAdmin.m'), str(ROOT / 'App/Studio.m'), str(ROOT / 'App/StudioLanguage.m'), str(ROOT / 'App/IPAStudio.m'), str(ROOT / 'App/ZSSwiftSDK.m'), str(ROOT / 'App/IPATools.m'), str(ROOT / 'App/IPAProEditor.m'), str(ROOT / 'App/ProjectSafety.m'), str(ROOT / 'App/ProjectTrash.m'), str(ROOT / 'App/GlassSupport.m'), str(ROOT / 'App/GitService.m'), str(ROOT / 'App/GitUI.m'), str(ROOT / 'App/GitHubRepositories.m'), str(ROOT / 'App/GitPATGuide.m'), str(ROOT / 'App/LinkSupport.m'), str(ROOT / 'App/GitAutomation.m'), str(ROOT / 'App/GitDiffView.m'), str(gitlib), str(ROOT / 'Vendor/MBProgressHUD/MBProgressHUD.m'), str(activity_object), '-o', str(app / 'DemoStudio')]
+       '-Wl,-rpath,@executable_path/Frameworks', '-Wl,-rpath,/usr/lib/swift', str(ROOT / 'App/main.m'), str(ROOT / 'App/Build/TMCBuildCheckpoint.m'), str(ROOT / 'App/Build/TFScreenAwake.m'), str(ROOT / 'App/Build/ZSBuildBackground.m'), str(ROOT / 'App/RuntimeDiagnostics.m'), str(ROOT / 'App/ArchiveImport.m'), str(ROOT / 'App/TheosMakefile.m'), str(ROOT / 'App/DebPackage.m'), str(ROOT / 'App/OutputNaming.m'), str(ROOT / 'App/CompatibilityRepair.m'), str(ROOT / 'App/ZSTheme.m'), str(ROOT / 'App/ZSAccount.m'), str(ROOT / 'App/ZSFirebase.m'), str(ROOT / 'App/ZSAdmin.m'), str(ROOT / 'App/ZSAI.m'), str(ROOT / 'App/Studio.m'), str(ROOT / 'App/StudioLanguage.m'), str(ROOT / 'App/IPAStudio.m'), str(ROOT / 'App/ZSSwiftSDK.m'), str(ROOT / 'App/IPATools.m'), str(ROOT / 'App/IPAProEditor.m'), str(ROOT / 'App/ProjectSafety.m'), str(ROOT / 'App/ProjectTrash.m'), str(ROOT / 'App/GlassSupport.m'), str(ROOT / 'App/GitService.m'), str(ROOT / 'App/GitUI.m'), str(ROOT / 'App/GitHubRepositories.m'), str(ROOT / 'App/GitPATGuide.m'), str(ROOT / 'App/LinkSupport.m'), str(ROOT / 'App/GitAutomation.m'), str(ROOT / 'App/GitDiffView.m'), str(gitlib), str(ROOT / 'Vendor/MBProgressHUD/MBProgressHUD.m'), str(activity_object), '-o', str(app / 'DemoStudio')]
 for swift_lib_path in swift_lib_paths:
     # Search path only: these are build-machine toolchain/SDK directories.
     # The Swift runtime itself ships in /usr/lib/swift on device, so no
@@ -496,7 +496,7 @@ share.mkdir(parents=True, exist_ok=True)
 share_info = {
  'CFBundleExecutable':'DemoStudioShare','CFBundleIdentifier':args.bundle_id + '.share',
  'CFBundleName':'Demo Studio','CFBundleDisplayName':'Demo Studio','CFBundlePackageType':'XPC!',
- 'CFBundleShortVersionString':'1.3.2','CFBundleVersion':info['CFBundleVersion'],
+ 'CFBundleShortVersionString':'1.3.3','CFBundleVersion':info['CFBundleVersion'],
  'MinimumOSVersion':'15.0','UIDeviceFamily':[1,2],
  'CFBundleSupportedPlatforms':info['CFBundleSupportedPlatforms'],
  'DTSDKName':info['DTSDKName'],'DTPlatformVersion':info['DTPlatformVersion'],
@@ -524,7 +524,7 @@ activity_ext.mkdir(parents=True, exist_ok=True)
 activity_info = {
  'CFBundleExecutable':'DemoStudioLiveActivity','CFBundleIdentifier':args.bundle_id + '.activity',
  'CFBundleName':'Demo Studio','CFBundleDisplayName':'Demo Studio','CFBundlePackageType':'XPC!',
- 'CFBundleShortVersionString':'1.3.2','CFBundleVersion':info['CFBundleVersion'],
+ 'CFBundleShortVersionString':'1.3.3','CFBundleVersion':info['CFBundleVersion'],
  'MinimumOSVersion':'16.1','UIDeviceFamily':[1,2],
  'CFBundleSupportedPlatforms':info['CFBundleSupportedPlatforms'],
  'DTSDKName':info['DTSDKName'],'DTPlatformVersion':info['DTPlatformVersion'],

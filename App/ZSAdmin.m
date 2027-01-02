@@ -163,7 +163,7 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    return s == 0 ? 5 : (s == 1 ? 8 : 4);
+    return s == 0 ? 5 : (s == 1 ? 9 : 4);
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     return @[ZSAdminLoc(@"الإحصائيات", @"Statistics"),
@@ -224,9 +224,18 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
                 ZSAdminLoc(@"أحدث إصدار", @"Latest Version"), c[@"latestVersion"] ?: @"");
             case 6: return ZSAdminCell(@"link.circle.fill", UIColor.systemIndigoColor,
                 ZSAdminLoc(@"رابط التحديث", @"Update URL"), c[@"updateUrl"] ?: @"");
-            default: return ZSAdminCell(@"text.bubble.fill", UIColor.systemBlueColor,
+            case 7: return ZSAdminCell(@"text.bubble.fill", UIColor.systemBlueColor,
                 ZSAdminLoc(@"رسالة التحديث (عربي)", @"Update Message (Arabic)"),
                 c[@"updateMessageAr"] ?: @"");
+            default: {
+                NSString *dev = [c[@"flags"] isKindOfClass:NSDictionary.class]
+                    ? c[@"flags"][@"developerUsername"] : nil;
+                return ZSAdminCell(@"person.crop.circle.fill",
+                    UIColor.systemTealColor,
+                    ZSAdminLoc(@"يوزر المطور", @"Developer Username"),
+                    [dev isKindOfClass:NSString.class] && dev.length
+                        ? dev : @"@nopiae");
+            }
         }
     }
     NSArray *rows = @[
@@ -265,6 +274,41 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
                       value:numeric ? @([value integerValue]) : value];
     });
 }
+// Developer username lives in flags map: Firestore rules hasOnly() on
+// config/app keys, flags is the sanctioned extensible field. Settings
+// reads flags.developerUsername via ZSFBFlagString, fallback @nopiae.
+- (void)editDeveloperUsername {
+    NSString *current = [self.config[@"flags"] isKindOfClass:NSDictionary.class]
+        ? self.config[@"flags"][@"developerUsername"] : nil;
+    if (![current isKindOfClass:NSString.class] || !current.length)
+        current = @"@nopiae";
+    __weak typeof(self) weak = self;
+    ZSAdminEditField(self,
+        ZSAdminLoc(@"يوزر المطور", @"Developer Username"), current, NO,
+        ^(NSString *value) {
+        NSString *clean = [value stringByTrimmingCharactersInSet:
+            NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (clean.length && ![clean hasPrefix:@"@"])
+            clean = [@"@" stringByAppendingString:clean];
+        NSMutableDictionary *config = [weak.config mutableCopy];
+        NSMutableDictionary *flags =
+            [config[@"flags"] isKindOfClass:NSDictionary.class]
+                ? [config[@"flags"] mutableCopy]
+                : [NSMutableDictionary dictionary];
+        if (clean.length) flags[@"developerUsername"] = clean;
+        else [flags removeObjectForKey:@"developerUsername"];
+        config[@"flags"] = flags;
+        ZSAdminSaveConfig(weak, config, ^(BOOL ok) {
+            if (ok) {
+                weak.config = config;
+                [NSUserDefaults.standardUserDefaults
+                    setObject:clean.length ? clean : @"@nopiae"
+                    forKey:@"ZSDeveloperUsernameCache"];
+            }
+            [weak.tableView reloadData];
+        });
+    });
+}
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
     [t deselectRowAtIndexPath:i animated:YES];
     if (i.section == 1) {
@@ -287,6 +331,7 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
             case 7: [self editConfigKey:@"updateMessageAr"
                 title:ZSAdminLoc(@"رسالة التحديث (عربي)", @"Update Message (Arabic)")
                 numeric:NO]; break;
+            case 8: [self editDeveloperUsername]; break;
         }
         return;
     }

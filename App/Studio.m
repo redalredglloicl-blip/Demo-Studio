@@ -27,6 +27,8 @@
 #import "GlassSupport.h"
 #import "ZSTheme.h"
 #import "ZSAccount.h"
+#import "ZSFirebase.h"
+#import "ZSAI.h"
 #import "../Vendor/MBProgressHUD/MBProgressHUD.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -346,15 +348,25 @@ static NSArray *StudioSettingSections(void){return @[
  @{@"title":@"الطرفية",@"rows":@[@[@"terminal",@"الطرفية",@"terminal",@""],@[@"tools",@"تثبيت الأدوات",@"shippingbox",@""]]},
  @{@"title":@"التقارير",@"rows":@[@[@"headers",@"ملفات ترويسة IPA",@"doc.text.magnifyingglass",@""],@[@"crash",@"تحليل الأعطال",@"waveform.path.ecg",@""]]},
  @{@"title":@"اللغة",@"rows":@[@[@"language",@"اللغة",@"globe",@""]]},
- @{@"title":@"حول",@"rows":@[@[@"developer",@"المطور",@"person.crop.circle",@"@Rosia1Q"]]},
+ @{@"title":@"حول",@"rows":@[@[@"developer",@"المطور",@"person.crop.circle",@"@nopiae"]]},
  ];}
+static NSString *ZSDeveloperUsername(void){
+ NSString *remote=ZSFBFlagString(@"developerUsername");
+ if([remote isKindOfClass:NSString.class]&&remote.length){
+  [NSUserDefaults.standardUserDefaults setObject:remote forKey:@"ZSDeveloperUsernameCache"];
+  return [remote hasPrefix:@"@"]?remote:[@"@" stringByAppendingString:remote];
+ }
+ NSString *cached=[NSUserDefaults.standardUserDefaults stringForKey:@"ZSDeveloperUsernameCache"];
+ if(cached.length)return [cached hasPrefix:@"@"]?cached:[@"@" stringByAppendingString:cached];
+ return @"@nopiae";
+}
 @implementation StudioSettings
 - (NSArray *)rowAt:(NSIndexPath *)i{return StudioSettingSections()[i.section][@"rows"][i.row];}
 - (void)viewDidLoad{[super viewDidLoad];self.title=@"الإعدادات";ApplyTheme(self);self.tableView.rowHeight=UITableViewAutomaticDimension;self.tableView.estimatedRowHeight=68;}
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self.tableView reloadData];}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t{return StudioSettingSections().count;}
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s{return [StudioSettingSections()[s][@"rows"] count];}
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s{NSString *title=StudioSettingSections()[s][@"title"];return title.length?ZSStudioLocalized(title):nil;} 
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s{if(s==(NSInteger)StudioSettingSections().count-1)return ZSStudioLocalized(@"أحياناً المطور يغيّر اليوزر، هذا اليوزر الحالي");NSString *title=StudioSettingSections()[s][@"title"];return title.length?ZSStudioLocalized(title):nil;} 
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s{return nil;}
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)i{return [[self rowAt:i][0] isEqual:@"account"]?92:UITableViewAutomaticDimension;}
  
@@ -363,7 +375,7 @@ static NSArray *StudioSettingSections(void){return @[
  UITableViewCell *c=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];c.textLabel.text=ZSStudioLocalized(r[1]);c.textLabel.font=[UIFont systemFontOfSize:17 weight:UIFontWeightMedium];c.textLabel.numberOfLines=0;c.detailTextLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];c.detailTextLabel.textColor=UIColor.secondaryLabelColor;c.detailTextLabel.numberOfLines=0;c.detailTextLabel.text=r[3];c.imageView.image=[UIImage systemImageNamed:r[2]];[ZSTheme styleIconView:c.imageView color:[ZSTheme colorForKey:key]];c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;c.accessibilityIdentifier=[@"settings." stringByAppendingString:key];
  if([key isEqual:@"optimization"])c.detailTextLabel.text=OptimizationName(GlobalOptimization());
  if([key isEqual:@"language"])c.detailTextLabel.text=ZSStudioLanguageIsEnglish()?@"English":@"العربية";
- if([key isEqual:@"developer"])c.detailTextLabel.text=@"@Rosia1Q";
+ if([key isEqual:@"developer"])c.detailTextLabel.text=ZSDeveloperUsername();
  if([key isEqual:@"swiftSDK"]||[key isEqual:@"swiftSDKImport"])c.detailTextLabel.text=ZSSwiftSDKManager.sharedManager.statusText;
  if([key isEqual:@"appearance"])c.detailTextLabel.text=@[@"تلقائي",@"داكن",@"فاتح"][[ZSTheme appearanceMode]];
  if([key isEqual:@"account"]){c.textLabel.font=[UIFont systemFontOfSize:21 weight:UIFontWeightSemibold];c.detailTextLabel.font=[UIFont systemFontOfSize:14];c.detailTextLabel.text=ZSAccountSubtitle();[ZSTheme styleIconView:c.imageView color:[ZSTheme colorForKey:key] size:64];}
@@ -385,7 +397,7 @@ static NSArray *StudioSettingSections(void){return @[
  else if([key isEqual:@"swiftSDK"])page=[ZSSwiftSDKManager.sharedManager downloadViewController];
  else if([key isEqual:@"swiftSDKImport"])page=[ZSSwiftSDKManager.sharedManager importViewController];
  else if([key isEqual:@"account"])page=ZSAccountController();
- else if([key isEqual:@"developer"]){[UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://t.me/Rosia1Q"] options:@{} completionHandler:nil];return;}
+ else if([key isEqual:@"developer"]){NSString *u=[ZSDeveloperUsername() stringByReplacingOccurrencesOfString:@"@" withString:@""];[UIApplication.sharedApplication openURL:[NSURL URLWithString:[@"https://t.me/" stringByAppendingString:u]] options:@{} completionHandler:nil];return;}
  else if([key isEqual:@"optimization"]){StudioOptimizationPicker *picker=[[StudioOptimizationPicker alloc]initWithStyle:UITableViewStyleInsetGrouped];picker.selected=GlobalOptimization();picker.symbolPolicy=[NSUserDefaults.standardUserDefaults stringForKey:@"StudioSymbolPolicy"]?:@"auto";picker.symbolCompletion=^(NSString *value){[NSUserDefaults.standardUserDefaults setObject:value forKey:@"StudioSymbolPolicy"];return YES;};__weak typeof(self) weak=self;picker.completion=^(NSString *value){[NSUserDefaults.standardUserDefaults setObject:value forKey:@"StudioOptimization"];[weak.tableView reloadData];};page=picker;}
  if(page){[self.navigationController pushViewController:page animated:YES];return;}
  
@@ -524,8 +536,11 @@ static BOOL ChangeProjectFolder(NSString *root,NSString *old,NSString *replaceme
 }
 @end
 
+@class StudioFiles;
+static StudioFiles *StudioProjectFilesController(NSString *root);
 @interface StudioFiles : UITableViewController <UISearchResultsUpdating,UISearchControllerDelegate,UIDocumentPickerDelegate>
-@property NSString *root;@property NSString *currentFolder; @property(copy) void (^selection)(NSString *); @property(copy) void (^changed)(NSString *,NSString *); @property BOOL readOnly; @property UILabel *fileTitle; @property NSLayoutConstraint *titleWidth; @property NSArray *files; @property NSArray *visibleFiles; @property NSDictionary *modificationDates; @property UISegmentedControl *sortControl; @property UISearchController *fileSearch; @property NSString *pendingFile; @property BOOL selectionMode; @property NSMutableSet<NSString *> *selectedFiles; @property UIBarButtonItem *addButton;
+@property NSString *root;@property NSString *currentFolder; @property(copy) void (^selection)(NSString *); @property(copy) void (^changed)(NSString *,NSString *); @property BOOL readOnly;
+@property BOOL projectRoot; @property UIViewController *projectEditor; @property(copy) void (^projectAction)(UIViewController *host,NSString *action); @property UILabel *fileTitle; @property NSLayoutConstraint *titleWidth; @property NSArray *files; @property NSArray *visibleFiles; @property NSDictionary *modificationDates; @property UISegmentedControl *sortControl; @property UISearchController *fileSearch; @property NSString *pendingFile; @property BOOL selectionMode; @property NSMutableSet<NSString *> *selectedFiles; @property UIBarButtonItem *addButton;
 @end
 static NSDictionary *StudioPendingMove;
 @implementation StudioFiles
@@ -536,7 +551,83 @@ static NSDictionary *StudioPendingMove;
 - (void)reloadFiles{[self viewDidLoad];}
 - (void)viewWillAppear:(BOOL)animated{[super viewWillAppear:animated];[self updateSelectionActions];}
 - (void)viewWillDisappear:(BOOL)animated{[super viewWillDisappear:animated];if(self.selectionMode)[self.navigationController setToolbarHidden:YES animated:animated];}
+- (UIBarButtonItem *)projectBarItem:(NSString *)symbol label:(NSString *)label action:(SEL)action{
+ UIBarButtonItem *item=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:symbol] style:UIBarButtonItemStylePlain target:self action:action];
+ item.accessibilityLabel=label;return item;
+}
+- (void)runProjectAction:(NSString *)action{ if(self.projectAction)self.projectAction(self,action); }
+- (void)projectBuild{ [self runProjectAction:@"build"]; }
+- (void)projectResults{ [self runProjectAction:@"results"]; }
+- (void)projectTerminal{ [self runProjectAction:@"terminal"]; }
+- (void)projectCheck{ [self runProjectAction:@"check"]; }
+- (void)projectSettingsAction{ [self runProjectAction:@"settings"]; }
+- (void)projectHome{ [self.navigationController popToRootViewControllerAnimated:YES]; }
+- (void)projectFilesHome{
+ if(self.currentFolder.length){
+  for(UIViewController *vc in self.navigationController.viewControllers)
+   if([vc isKindOfClass:StudioFiles.class]&&((StudioFiles *)vc).projectRoot&&!((StudioFiles *)vc).currentFolder.length){
+    [self.navigationController popToViewController:vc animated:YES];return;
+   }
+ }
+ [self reloadFiles];
+ if(self.visibleFiles.count)[self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0] atScrollPosition:UITableViewScrollPositionTop animated:YES];
+}
+- (void)projectMenu{
+ UIAlertController *sheet=[UIAlertController alertControllerWithTitle:@"عمليات المشروع" message:ProjectName(self.root) preferredStyle:UIAlertControllerStyleActionSheet];
+ __weak typeof(self) weak=self;
+ NSArray *rows=@[@[@"ملف جديد",@"doc.badge.plus",@"createFile"],@[@"مجلد جديد",@"folder.badge.plus",@"createFolder"],@[@"استيراد",@"square.and.arrow.down",@"importFile"],@[@"تحديد متعدد",@"checkmark.circle",@"toggleSelectionMode"],@[@"إعدادات المشروع",@"gearshape",@"projectSettingsAction"],@[@"فحص الأخطاء",@"checkmark.shield",@"projectCheck"],@[@"نتائج البناء",@"shippingbox",@"projectResults"],@[@"الطرفية",@"terminal",@"projectTerminal"]];
+ for(NSArray *row in rows)[sheet addAction:[UIAlertAction actionWithTitle:row[0] style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a){((void (*)(id,SEL))objc_msgSend)(weak,NSSelectorFromString(row[2]));}]];
+ [sheet addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];
+ sheet.popoverPresentationController.barButtonItem=self.navigationItem.rightBarButtonItems.lastObject;
+ [self presentViewController:sheet animated:YES completion:nil];
+}
+- (NSString *)projectInfoText{
+ NSDictionary *config=Config(self.root);
+ NSDictionary *names=@{@"logos":@"Logos",@"objc":@"Objective-C",@"objcxx":@"Objective-C++",@"c":@"C",@"cpp":@"C++",@"swift":@"Swift"};
+ NSString *language=names[config[@"language"]]?:(config[@"language"]?:@"مكتبة ديناميكية");
+ NSString *bundle=@"";
+ NSString *control=[NSString stringWithContentsOfFile:[self.root stringByAppendingPathComponent:@"control"] encoding:NSUTF8StringEncoding error:nil]?:@"";
+ for(NSString *line in [control componentsSeparatedByString:@"\n"])if([line hasPrefix:@"Package:"])bundle=[[line substringFromIndex:8] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+ return [NSString stringWithFormat:@"%@\n%@%@",ProjectName(self.root),language,bundle.length?[NSString stringWithFormat:@" · %@",bundle]:@""];
+}
+- (UIButton *)projectHeaderButton:(NSString *)title symbol:(NSString *)symbol color:(UIColor *)color action:(SEL)action{
+ UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
+ [button setTitle:title forState:UIControlStateNormal];
+ [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+ button.backgroundColor=color;button.tintColor=UIColor.whiteColor;
+ [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+ button.titleLabel.font=[UIFont boldSystemFontOfSize:15];
+ button.layer.cornerRadius=12;button.clipsToBounds=YES;
+ [button.heightAnchor constraintEqualToConstant:46].active=YES;
+ [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+ return button;
+}
+- (void)duplicateFile:(NSString *)path{
+ if(self.readOnly)return;
+ NSString *source=[self.root stringByAppendingPathComponent:path];
+ BOOL isDir=NO;
+ if(![NSFileManager.defaultManager fileExistsAtPath:source isDirectory:&isDir])return;
+ NSString *folder=path.stringByDeletingLastPathComponent;
+ NSString *base=path.lastPathComponent.stringByDeletingPathExtension;
+ NSString *ext=isDir?@"":path.lastPathComponent.pathExtension;
+ for(NSUInteger n=1;;n++){
+  NSString *suffix=n==1?@" copy":[NSString stringWithFormat:@" copy %lu",(unsigned long)n];
+  NSString *name=ext.length?[NSString stringWithFormat:@"%@%@.%@",base,suffix,ext]:[base stringByAppendingString:suffix];
+  NSString *relative=folder.length?[folder stringByAppendingPathComponent:name]:name;
+  NSString *dest=[self.root stringByAppendingPathComponent:relative];
+  if([NSFileManager.defaultManager fileExistsAtPath:dest])continue;
+  NSError *error=nil;
+  if(![NSFileManager.defaultManager copyItemAtPath:source toPath:dest error:&error]){
+   [self showFileAlert:@"تعذر التكرار" message:error.localizedDescription?:@""];return;
+  }
+  [self reloadFiles];return;
+ }
+}
 - (void)updateSelectionActions{
+ if(self.projectRoot){
+  self.navigationItem.leftBarButtonItem=[self projectBarItem:@"house" label:@"الرئيسية" action:@selector(projectHome)];
+  self.navigationItem.leftItemsSupplementBackButton=self.currentFolder.length>0;
+ }
  if(self.readOnly)return;
  UIBarButtonItem *select=[[UIBarButtonItem alloc] initWithTitle:self.selectionMode?@"إلغاء":@"تحديد متعدد" style:UIBarButtonItemStylePlain target:self action:@selector(toggleSelectionMode)];
  if(self.selectionMode){
@@ -559,6 +650,14 @@ static NSDictionary *StudioPendingMove;
   UIBarButtonItem *cancel=[[UIBarButtonItem alloc] initWithTitle:@"إلغاء النقل" style:UIBarButtonItemStylePlain target:self action:@selector(cancelPendingMove)];
   UIBarButtonItem *space=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
   self.toolbarItems=@[cancel,space,here];
+ }else if(self.projectRoot){
+  self.navigationItem.rightBarButtonItems=@[
+   [self projectBarItem:@"play.fill" label:@"بناء" action:@selector(projectBuild)],
+   [self projectBarItem:@"shippingbox" label:@"نتائج البناء" action:@selector(projectResults)],
+   [self projectBarItem:@"terminal" label:@"الطرفية" action:@selector(projectTerminal)],
+   [self projectBarItem:@"folder" label:@"ملفات المشروع" action:@selector(projectFilesHome)],
+   [self projectBarItem:@"ellipsis.circle" label:@"عمليات المشروع" action:@selector(projectMenu)]];
+  self.toolbarItems=@[];
  }else{
   self.navigationItem.rightBarButtonItems=self.addButton?@[select,self.addButton]:@[select];
   self.toolbarItems=@[];
@@ -726,7 +825,7 @@ static NSDictionary *StudioPendingMove;
  [NSFileManager.defaultManager fileExistsAtPath:[self.root stringByAppendingPathComponent:path] isDirectory:&isDir];
  if(isDir){
   StudioFiles *next=[StudioFiles new];
-  next.root=self.root;next.currentFolder=path;next.readOnly=self.readOnly;next.selection=self.selection;next.changed=self.changed;
+  next.root=self.root;next.currentFolder=path;next.readOnly=self.readOnly;next.selection=self.selection;next.changed=self.changed;next.projectRoot=self.projectRoot;next.projectEditor=self.projectEditor;next.projectAction=self.projectAction;
   [self.navigationController pushViewController:next animated:YES];
   return;
  }
@@ -743,18 +842,59 @@ static NSDictionary *StudioPendingMove;
  [super viewDidLoad];ApplyTheme(self);self.files=@[];self.visibleFiles=@[];self.fileTitle=Label(@"",17,YES);self.fileTitle.numberOfLines=1;self.fileTitle.lineBreakMode=NSLineBreakByTruncatingTail;self.fileTitle.adjustsFontSizeToFitWidth=NO;self.titleWidth=[self.fileTitle.widthAnchor constraintLessThanOrEqualToConstant:220];self.titleWidth.active=YES;self.navigationItem.titleView=self.fileTitle;[self updateFileTitle];
  if(!self.readOnly){UIMenu *menu=[UIMenu menuWithTitle:@"" children:@[[UIAction actionWithTitle:@"إنشاء ملف" image:[UIImage systemImageNamed:@"doc.badge.plus"] identifier:nil handler:^(__kindof UIAction *action){[self createFile];}],[UIAction actionWithTitle:@"إنشاء مجلد" image:[UIImage systemImageNamed:@"folder.badge.plus"] identifier:nil handler:^(__kindof UIAction *action){[self createFolder];}],[UIAction actionWithTitle:@"استيراد" image:[UIImage systemImageNamed:@"square.and.arrow.down"] identifier:nil handler:^(__kindof UIAction *action){[self importFile];}]]];self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc]initWithBarButtonSystemItem:UIBarButtonSystemItemAdd menu:menu];self.navigationItem.rightBarButtonItem.accessibilityLabel=@"إنشاء ملف أو مجلد أو استيراد";self.addButton=self.navigationItem.rightBarButtonItem;}if(!self.selectedFiles)self.selectedFiles=[NSMutableSet set];[self updateSelectionActions];if(self.currentFolder.length)self.title=self.currentFolder.lastPathComponent;dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{NSFileManager *fm=NSFileManager.defaultManager;NSArray<NSString *> *names=[fm contentsOfDirectoryAtPath:[self currentDirectoryPath] error:nil]?:@[];NSMutableArray *folders=[NSMutableArray array];NSMutableArray *files=[NSMutableArray array];NSMutableDictionary *dates=[NSMutableDictionary dictionary];for(NSString *name in names){if([name hasPrefix:@"."])continue;NSString *relative=self.currentFolder.length?[self.currentFolder stringByAppendingPathComponent:name]:name;NSString *full=[self.root stringByAppendingPathComponent:relative];BOOL isDir=NO;if(![fm fileExistsAtPath:full isDirectory:&isDir])continue;if(isDir)[folders addObject:relative];else[files addObject:relative];NSDate *date=[fm attributesOfItemAtPath:full error:nil].fileModificationDate;if(date)dates[relative]=date;}[folders sortUsingSelector:@selector(localizedStandardCompare:)];[files sortUsingSelector:@selector(localizedStandardCompare:)];dispatch_async(dispatch_get_main_queue(),^{self.files=[folders arrayByAddingObjectsFromArray:files];self.modificationDates=dates;[self updateFileTitle];[self sortChanged];});});
 
- [self updateFileTitle];self.sortControl=[[UISegmentedControl alloc] initWithItems:@[@"التغيرات الأخيرة",@"الاسم A-Z"]];self.sortControl.selectedSegmentIndex=0;[self.sortControl addTarget:self action:@selector(sortChanged) forControlEvents:UIControlEventValueChanged];UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,320,50)];self.sortControl.translatesAutoresizingMaskIntoConstraints=NO;[header addSubview:self.sortControl];[NSLayoutConstraint activateConstraints:@[[self.sortControl.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],[self.sortControl.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],[self.sortControl.topAnchor constraintEqualToAnchor:header.topAnchor constant:6],[self.sortControl.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-6]]];self.tableView.tableHeaderView=header;
+ [self updateFileTitle];self.sortControl=[[UISegmentedControl alloc] initWithItems:@[@"التغيرات الأخيرة",@"الاسم A-Z"]];self.sortControl.selectedSegmentIndex=0;[self.sortControl addTarget:self action:@selector(sortChanged) forControlEvents:UIControlEventValueChanged];
+ BOOL projectHeader=self.projectRoot&&!self.currentFolder.length;
+ UIView *header=[[UIView alloc] initWithFrame:CGRectMake(0,0,320,projectHeader?158:50)];
+ UIStackView *headerStack=[UIStackView new];headerStack.axis=UILayoutConstraintAxisVertical;headerStack.spacing=10;headerStack.translatesAutoresizingMaskIntoConstraints=NO;[header addSubview:headerStack];
+ [NSLayoutConstraint activateConstraints:@[[headerStack.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],[headerStack.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],[headerStack.topAnchor constraintEqualToAnchor:header.topAnchor constant:8],[headerStack.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-8]]];
+ if(projectHeader){
+  UILabel *info=Label([self projectInfoText],15,YES);info.numberOfLines=2;info.textAlignment=NSTextAlignmentRight;info.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
+  [headerStack addArrangedSubview:info];
+  UIStackView *actions=[UIStackView new];actions.axis=UILayoutConstraintAxisHorizontal;actions.spacing=8;actions.distribution=UIStackViewDistributionFillEqually;actions.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
+  [actions addArrangedSubview:[self projectHeaderButton:@"بناء" symbol:@"play.fill" color:ZSTheme.accentColor action:@selector(projectBuild)]];
+  [actions addArrangedSubview:[self projectHeaderButton:@"نتائج البناء" symbol:@"shippingbox.fill" color:UIColor.systemGreenColor action:@selector(projectResults)]];
+  [actions addArrangedSubview:[self projectHeaderButton:@"فحص الأخطاء" symbol:@"checkmark.shield.fill" color:UIColor.systemOrangeColor action:@selector(projectCheck)]];
+  [headerStack addArrangedSubview:actions];
+ }
+ [headerStack addArrangedSubview:self.sortControl];
+ self.tableView.tableHeaderView=header;
  self.fileSearch=[[UISearchController alloc] initWithSearchResultsController:nil];self.fileSearch.searchResultsUpdater=self;self.fileSearch.delegate=self;self.fileSearch.obscuresBackgroundDuringPresentation=NO;self.fileSearch.searchBar.placeholder=@"البحث عن اسم الملف أو المسار";self.fileSearch.searchBar.autocapitalizationType=UITextAutocapitalizationTypeNone;self.fileSearch.searchBar.autocorrectionType=UITextAutocorrectionTypeNo;self.navigationItem.searchController=self.fileSearch;self.navigationItem.hidesSearchBarWhenScrolling=NO;self.definesPresentationContext=YES;self.tableView.keyboardDismissMode=UIScrollViewKeyboardDismissModeOnDrag;
 }
 - (void)sortFilesByModification{self.files=[self.files sortedArrayUsingComparator:^NSComparisonResult(NSString *a,NSString *b){NSComparisonResult result=[self.modificationDates[b] compare:self.modificationDates[a]];return result==NSOrderedSame?[a localizedStandardCompare:b]:result;}];}
 - (void)sortChanged{if(self.sortControl.selectedSegmentIndex==0)[self sortFilesByModification];else self.files=[self.files sortedArrayUsingSelector:@selector(localizedStandardCompare:)];[self updateSearchResultsForSearchController:self.fileSearch];}
 - (void)updateSearchResultsForSearchController:(UISearchController *)search {NSString *query=[search.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];self.visibleFiles=query.length?[self.files filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *name,NSDictionary *bindings){return [name rangeOfString:query options:NSCaseInsensitiveSearch|NSDiacriticInsensitiveSearch].location!=NSNotFound;}]]:self.files;[self.selectedFiles intersectSet:[NSSet setWithArray:self.files?:@[]]];if(self.selectionMode)[self updateSelectionActions];[self.tableView reloadData];}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section{return self.visibleFiles.count;}
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath{UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];NSString *path=self.visibleFiles[indexPath.row];cell.textLabel.text=path.lastPathComponent;cell.textLabel.numberOfLines=1;cell.textLabel.lineBreakMode=NSLineBreakByTruncatingTail;cell.detailTextLabel.lineBreakMode=NSLineBreakByTruncatingTail;cell.accessibilityLabel=path;cell.textLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightMedium];cell.textLabel.textColor=FileColor(path);NSDate *modified=self.modificationDates[path];NSString *time=modified?SavedTimeLabel(modified,NSDate.date):@"غير معروف";NSString *type=path.pathExtension.length?path.pathExtension.uppercaseString:@"الثقة";NSString *folder=path.stringByDeletingLastPathComponent;cell.detailTextLabel.text=[NSString stringWithFormat:@"%@... modified to %@ %@",type,time,folder.length?folder:@"Project Root Director"];cell.detailTextLabel.font=[UIFont systemFontOfSize:10];cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;cell.imageView.image=[UIImage systemImageNamed:[ZSTheme symbolForFileName:path.lastPathComponent isDirectory:NO]];[ZSTheme styleIconView:cell.imageView color:FileColor(path) size:[ZSTheme fileIconTileSize]];cell.accessoryType=self.selectionMode?([self.selectedFiles containsObject:path]?UITableViewCellAccessoryCheckmark:UITableViewCellAccessoryNone):UITableViewCellAccessoryNone;return cell;}
-- (void)finishSelection:(NSString *)path{[self.navigationController popViewControllerAnimated:YES];if(self.selection)self.selection(path);}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath{
+ UITableViewCell *cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+ NSString *path=self.visibleFiles[indexPath.row];
+ BOOL isDir=NO;[NSFileManager.defaultManager fileExistsAtPath:[self.root stringByAppendingPathComponent:path] isDirectory:&isDir];
+ cell.textLabel.text=path.lastPathComponent;cell.textLabel.numberOfLines=1;cell.textLabel.lineBreakMode=NSLineBreakByTruncatingTail;
+ cell.textLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];cell.textLabel.textColor=UIColor.labelColor;
+ cell.accessibilityLabel=path;
+ NSDate *modified=self.modificationDates[path];
+ NSString *time=modified?SavedTimeLabel(modified,NSDate.date):@"غير معروف";
+ NSString *type=isDir?@"مجلد":(path.pathExtension.length?path.pathExtension.uppercaseString:@"ملف");
+ cell.detailTextLabel.text=[NSString stringWithFormat:@"%@ · %@",type,time];
+ cell.detailTextLabel.font=[UIFont systemFontOfSize:11];cell.detailTextLabel.textColor=UIColor.secondaryLabelColor;
+ cell.detailTextLabel.lineBreakMode=NSLineBreakByTruncatingTail;
+ cell.imageView.image=[UIImage systemImageNamed:[ZSTheme symbolForFileName:path.lastPathComponent isDirectory:isDir]];
+ [ZSTheme styleIconView:cell.imageView color:isDir?UIColor.systemYellowColor:FileColor(path) size:[ZSTheme fileIconTileSize]];
+ cell.accessoryType=self.selectionMode?([self.selectedFiles containsObject:path]?UITableViewCellAccessoryCheckmark:UITableViewCellAccessoryNone):(isDir?UITableViewCellAccessoryDisclosureIndicator:UITableViewCellAccessoryNone);
+ return cell;
+}
+- (void)finishSelection:(NSString *)path{
+ if(self.projectRoot&&self.projectEditor){
+  if(self.navigationController.topViewController!=self.projectEditor)
+   [self.navigationController pushViewController:self.projectEditor animated:YES];
+  [self.projectEditor loadViewIfNeeded];
+  if(self.selection)self.selection(path);
+  return;
+ }
+ [self.navigationController popViewControllerAnimated:YES];if(self.selection)self.selection(path);
+}
 - (void)didDismissSearchController:(UISearchController *)search{if(self.pendingFile){NSString *path=self.pendingFile;self.pendingFile=nil;[self finishSelection:path];}}
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath{[tableView deselectRowAtIndexPath:indexPath animated:YES];NSString *path=self.visibleFiles[indexPath.row];if(self.selectionMode){if([self.selectedFiles containsObject:path])[self.selectedFiles removeObject:path];else[self.selectedFiles addObject:path];[self updateSelectionActions];[tableView reloadRowsAtIndexPaths:@[indexPath] withRowAnimation:UITableViewRowAnimationNone];return;}[self openEntryAtPath:path];}
-- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point{if(self.selectionMode||indexPath.row>=self.visibleFiles.count)return nil;NSString *path=self.visibleFiles[indexPath.row];__weak typeof(self) weak=self;NSMutableArray *actions=[NSMutableArray arrayWithObject:[UIAction actionWithTitle:@"فتح" image:[UIImage systemImageNamed:@"doc.text"] identifier:nil handler:^(__unused UIAction *action){[weak openEntryAtPath:path];}]];[actions addObject:[UIAction actionWithTitle:@"مشاركة" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(__unused UIAction *action){[weak shareFile:path];}]];if(!self.readOnly){[actions addObject:[UIAction actionWithTitle:@"إعادة تسمية" image:[UIImage systemImageNamed:@"pencil"] identifier:nil handler:^(__unused UIAction *action){[weak renameFile:path];}]];[actions addObject:[UIAction actionWithTitle:@"نقل إلى…" image:[UIImage systemImageNamed:@"folder"] identifier:nil handler:^(__unused UIAction *action){[weak presentMovePickerForPaths:@[path]];}]];[actions addObject:[UIAction actionWithTitle:@"حذف" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(__unused UIAction *action){[weak deleteFile:path];}]];}return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested){return [UIMenu menuWithTitle:path.lastPathComponent children:actions];}];}
+- (UIContextMenuConfiguration *)tableView:(UITableView *)tableView contextMenuConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point{if(self.selectionMode||indexPath.row>=self.visibleFiles.count)return nil;NSString *path=self.visibleFiles[indexPath.row];__weak typeof(self) weak=self;NSMutableArray *actions=[NSMutableArray arrayWithObject:[UIAction actionWithTitle:@"فتح" image:[UIImage systemImageNamed:@"doc.text"] identifier:nil handler:^(__unused UIAction *action){[weak openEntryAtPath:path];}]];[actions addObject:[UIAction actionWithTitle:@"مشاركة" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(__unused UIAction *action){[weak shareFile:path];}]];if(!self.readOnly){[actions addObject:[UIAction actionWithTitle:@"إعادة تسمية" image:[UIImage systemImageNamed:@"pencil"] identifier:nil handler:^(__unused UIAction *action){[weak renameFile:path];}]];[actions addObject:[UIAction actionWithTitle:@"تكرار" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *action){[weak duplicateFile:path];}]];[actions addObject:[UIAction actionWithTitle:@"نقل إلى…" image:[UIImage systemImageNamed:@"folder"] identifier:nil handler:^(__unused UIAction *action){[weak presentMovePickerForPaths:@[path]];}]];[actions addObject:[UIAction actionWithTitle:@"حذف" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(__unused UIAction *action){[weak deleteFile:path];}]];}return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested){return [UIMenu menuWithTitle:path.lastPathComponent children:actions];}];}
 - (void)updateFileTitle{self.title=[NSString stringWithFormat:@"%@（%lu）",ProjectName(self.root),(unsigned long)self.files.count];self.fileTitle.text=self.title;self.fileTitle.accessibilityLabel=self.title;}
 - (void)viewDidLayoutSubviews{[super viewDidLayoutSubviews];self.titleWidth.constant=MAX(80,MIN(280,self.view.bounds.size.width-150));}
 - (void)fileChanged:(NSString *)old replacement:(NSString *)replacement{
@@ -1111,7 +1251,7 @@ NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
 @property NSString *snapshot;
 @end
 @implementation StudioEditor
-- (void)viewDidLoad { [super viewDidLoad];ApplyTheme(self);self.title=ProjectName(self.root);self.view.backgroundColor=ZSTheme.backgroundColor;self.engine=[CompilerController new];[self.engine loadViewIfNeeded];self.engine.importedProject=self.root;self.engine.lastBuild=nil;NSString *previousBuild=[NSUserDefaults.standardUserDefaults stringForKey:[@"StudioBuild-" stringByAppendingString:self.root.lastPathComponent]];if(previousBuild)self.engine.lastBuild=[Docs() stringByAppendingPathComponent:previousBuild];self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"house"] style:UIBarButtonItemStylePlain target:self action:@selector(home)];self.navigationItem.rightBarButtonItems=@[[self makeBuildButton],[self makeResultsButton],[self makeTerminalButton],[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"folder"] style:UIBarButtonItemStylePlain target:self action:@selector(files)],[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] style:UIBarButtonItemStylePlain target:self action:@selector(menu)]];
+- (void)viewDidLoad { [super viewDidLoad];ApplyTheme(self);self.title=ProjectName(self.root);self.view.backgroundColor=ZSTheme.backgroundColor;self.engine=[CompilerController new];[self.engine loadViewIfNeeded];self.engine.importedProject=self.root;self.engine.lastBuild=nil;NSString *previousBuild=[NSUserDefaults.standardUserDefaults stringForKey:[@"StudioBuild-" stringByAppendingString:self.root.lastPathComponent]];if(previousBuild)self.engine.lastBuild=[Docs() stringByAppendingPathComponent:previousBuild];self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"house"] style:UIBarButtonItemStylePlain target:self action:@selector(home)];self.navigationItem.leftItemsSupplementBackButton=YES;self.navigationItem.rightBarButtonItems=@[[self makeBuildButton],[self makeResultsButton],[self makeTerminalButton],[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"folder"] style:UIBarButtonItemStylePlain target:self action:@selector(files)],[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] style:UIBarButtonItemStylePlain target:self action:@selector(menu)]];
  UIStackView *s=Stack(self.view);self.layout=s;s.spacing=0;[NSLayoutConstraint activateConstraints:@[[s.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:0],[s.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:0],[s.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:0],[s.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:0]]];
  self.documentPositions=[NSMutableDictionary new];self.draftQueue=dispatch_queue_create("studio.draft",DISPATCH_QUEUE_SERIAL);self.opened=[NSMutableArray new];self.tabScroll=[UIScrollView new];self.tabScroll.showsHorizontalScrollIndicator=NO;self.tabRow=[[UIStackView alloc] initWithFrame:CGRectZero];self.tabRow.axis=UILayoutConstraintAxisHorizontal;self.tabRow.spacing=0;self.tabRow.translatesAutoresizingMaskIntoConstraints=NO;[self.tabScroll addSubview:self.tabRow];[NSLayoutConstraint activateConstraints:@[[self.tabRow.leadingAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.leadingAnchor],[self.tabRow.trailingAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.trailingAnchor],[self.tabRow.topAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.topAnchor],[self.tabRow.bottomAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.bottomAnchor],[self.tabRow.heightAnchor constraintEqualToAnchor:self.tabScroll.frameLayoutGuide.heightAnchor],[self.tabScroll.heightAnchor constraintEqualToConstant:44]]];UIView *tabBar=[UIView new];[tabBar.heightAnchor constraintEqualToConstant:44].active=YES;[s addArrangedSubview:tabBar];self.tabScroll.translatesAutoresizingMaskIntoConstraints=NO;[tabBar addSubview:self.tabScroll];self.closeAllButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.closeAllButton setImage:[UIImage systemImageNamed:@"xmark.square"] forState:UIControlStateNormal];self.closeAllButton.accessibilityLabel=@"اغلقوا جميع المتاجر";self.closeAllButton.tintColor=UIColor.secondaryLabelColor;self.closeAllButton.translatesAutoresizingMaskIntoConstraints=NO;[self.closeAllButton addTarget:self action:@selector(closeAllFiles) forControlEvents:UIControlEventTouchUpInside];[tabBar addSubview:self.closeAllButton];[NSLayoutConstraint activateConstraints:@[[self.tabScroll.leadingAnchor constraintEqualToAnchor:tabBar.leadingAnchor],[self.tabScroll.topAnchor constraintEqualToAnchor:tabBar.topAnchor],[self.tabScroll.bottomAnchor constraintEqualToAnchor:tabBar.bottomAnchor],[self.tabScroll.trailingAnchor constraintEqualToAnchor:self.closeAllButton.leadingAnchor],[self.closeAllButton.trailingAnchor constraintEqualToAnchor:tabBar.trailingAnchor],[self.closeAllButton.topAnchor constraintEqualToAnchor:tabBar.topAnchor],[self.closeAllButton.bottomAnchor constraintEqualToAnchor:tabBar.bottomAnchor],[self.closeAllButton.widthAnchor constraintEqualToConstant:44]]];
  self.tabScroll.backgroundColor=UIColor.secondarySystemBackgroundColor;
@@ -1352,28 +1492,43 @@ NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
  if(selected){CGFloat viewport=self.tabScroll.bounds.size.width;CGFloat desired=CGRectGetMidX(selected.frame)-viewport/2;CGFloat maximum=MAX(0,self.tabScroll.contentSize.width-viewport);[self.tabScroll setContentOffset:CGPointMake(MAX(0,MIN(desired,maximum)),0) animated:NO];}
 }
 - (void)home{if(![self save])return;[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(save) object:nil];if(self.busy){Message(self,@"البناء الجاري",@"يرجى الانتظار إلى رجوع في نهاية البناء الحالي لتجنب وقف سجل المنتج.");return;}[self persistWorkspace];[self.navigationController popToRootViewControllerAnimated:YES];}
-- (void)files{[self.proEditor resignEditor];if(![self save])return;StudioFiles *v=[[StudioFiles alloc] initWithStyle:UITableViewStyleInsetGrouped];v.root=self.root;v.readOnly=self.busy;__weak typeof(self) w=self;v.selection=^(NSString *p){[w openFile:p];};v.changed=^(NSString *old,NSString *replacement){
-  StudioEditor *editor=w;if(!editor)return;
-  // old may be a folder: rewrite/remove every open tab inside it.
-  for(NSUInteger index=0;index<editor.opened.count;){
-   NSString *next=ProjectPathByRewritingPrefix(editor.opened[index],old,replacement);
-   if(!next){[editor.opened removeObjectAtIndex:index];continue;}
-   editor.opened[index]=next;index++;
+- (void)handleProjectFileChanged:(NSString *)old replacement:(NSString *)replacement{
+ if(!self.isViewLoaded)return;
+ // old may be a folder: rewrite/remove every open tab inside it.
+ for(NSUInteger index=0;index<self.opened.count;){
+  NSString *next=ProjectPathByRewritingPrefix(self.opened[index],old,replacement);
+  if(!next){[self.opened removeObjectAtIndex:index];continue;}
+  self.opened[index]=next;index++;
+ }
+ for(NSString *key in self.documentPositions.allKeys){
+  NSString *next=ProjectPathByRewritingPrefix(key,old,replacement);
+  if([next isEqual:key])continue;
+  id position=self.documentPositions[key];
+  [self.documentPositions removeObjectForKey:key];
+  if(next&&position)self.documentPositions[next]=position;
+ }
+ NSString *current=self.filename?ProjectPathByRewritingPrefix(self.filename,old,replacement):nil;
+ if(self.filename&&![current isEqual:self.filename]){
+  if(current){self.dirty=NO;self.filename=nil;[self removeProEditor];[self openFile:current];}
+  else{self.dirty=NO;[self showEmptyEditor];NSString *next=self.opened.firstObject;if(!next&&[NSFileManager.defaultManager fileExistsAtPath:Child(self.root,@"control")])next=@"control";if(next)[self openFile:next];}
+ }
+ [self updateTabs];[self persistWorkspace];self.title=ProjectName(self.root);
+}
+- (void)files{
+ [self.proEditor resignEditor];if(![self save])return;
+ // Entered through the project files list: go back to it instead of
+ // stacking a second copy.
+ for(UIViewController *vc in self.navigationController.viewControllers)
+  if([vc isKindOfClass:StudioFiles.class]&&((StudioFiles *)vc).projectRoot&&[((StudioFiles *)vc).root isEqual:self.root]){
+   [self.navigationController popToViewController:vc animated:YES];return;
   }
-  for(NSString *key in editor.documentPositions.allKeys){
-   NSString *next=ProjectPathByRewritingPrefix(key,old,replacement);
-   if([next isEqual:key])continue;
-   id position=editor.documentPositions[key];
-   [editor.documentPositions removeObjectForKey:key];
-   if(next&&position)editor.documentPositions[next]=position;
-  }
-  NSString *current=editor.filename?ProjectPathByRewritingPrefix(editor.filename,old,replacement):nil;
-  if(editor.filename&&![current isEqual:editor.filename]){
-   if(current){editor.dirty=NO;editor.filename=nil;[editor removeProEditor];[editor openFile:current];}
-   else{editor.dirty=NO;[editor showEmptyEditor];NSString *next=editor.opened.firstObject;if(!next&&[NSFileManager.defaultManager fileExistsAtPath:Child(editor.root,@"control")])next=@"control";if(next)[editor openFile:next];}
-  }
- [editor updateTabs];[editor persistWorkspace];editor.title=ProjectName(editor.root);
- };[self.navigationController pushViewController:v animated:YES];}
+ StudioFiles *v=[[StudioFiles alloc] initWithStyle:UITableViewStyleInsetGrouped];
+ v.root=self.root;v.readOnly=self.busy;
+ __weak typeof(self) w=self;
+ v.selection=^(NSString *path){[w openFile:path];};
+ v.changed=^(NSString *old,NSString *replacement){[w handleProjectFileChanged:old replacement:replacement];};
+ [self.navigationController pushViewController:v animated:YES];
+}
 - (void)sourceControl{if(self.busy){Message(self,@"البناء الجاري",@"يرجى الانتظار حتى الانتهاء من البناء قبل تنفيذ عمليات غيت.");return;}[self.proEditor resignEditor];if(![self save])return;__weak typeof(self) weak=self;UIViewController *v=TMCGitController(self.root,^{StudioEditor *editor=weak;if(!editor)return;editor.diagnosticsStamp=nil;editor.cachedDiagnostics=nil;if(editor.editorVisible){if(editor.filename&&![NSFileManager.defaultManager fileExistsAtPath:Child(editor.root,editor.filename)])[editor showEmptyEditor];else[editor recheckDisk];editor.title=ProjectName(editor.root);}});[self.navigationController pushViewController:v animated:YES];}
 - (UIBarButtonItem *)makeTerminalButton{UIBarButtonItem *button=[[UIBarButtonItem alloc]initWithImage:[UIImage systemImageNamed:@"terminal"] style:UIBarButtonItemStylePlain target:self action:@selector(openLinuxTerminal)];button.accessibilityLabel=@"محطة طرفية من طراز Linux";button.accessibilityIdentifier=@"project-linux-terminal";return button;}
 - (void)openLinuxTerminal {[self endEditing];if(![self save])return;OpenLinuxProjectTerminal(self,self.root);}
@@ -1526,6 +1681,32 @@ NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
 - (void)logs{[self endEditing];StudioText *v=[StudioText new];v.logMode=YES;v.title=self.busy?@"بناء لوغ في الوقت الحقيقي":@"سجل البناء";NSString *saved=[NSUserDefaults.standardUserDefaults stringForKey:[@"StudioBuild-" stringByAppendingString:self.root.lastPathComponent]];if(!self.engine.lastBuild&&saved)self.engine.lastBuild=[Docs() stringByAppendingPathComponent:saved];v.content=(self.engine.lastBuild?[NSString stringWithContentsOfFile:[self.engine.lastBuild stringByAppendingPathComponent:@"build.log"] encoding:NSUTF8StringEncoding error:nil]:nil)?:@"جاهز. بناء لمشاهدة وتبادل السجلات هنا. ينبغي تصدير المنتج من نتائج بناء فيو.";v.navigationItem.leftBarButtonItems=@[[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"exclamationmark.bubble"] style:UIBarButtonItemStylePlain target:self action:@selector(logDiagnostics)],[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"square.and.arrow.up"] style:UIBarButtonItemStylePlain target:self action:@selector(logShare)]];v.navigationItem.leftBarButtonItems[1].accessibilityLabel=@"تصدير السجل";UINavigationController *nav=[[TMCNavigationController alloc] initWithRootViewController:v];self.logTransition=[TMCLogTransition new];nav.modalPresentationStyle=UIModalPresentationCustom;nav.transitioningDelegate=self.logTransition;[self presentViewController:nav animated:YES completion:^{self.logView=v.text;self.logController=v;UIBarButtonItem *results=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"shippingbox"] style:UIBarButtonItemStylePlain target:self action:@selector(logResults)];results.accessibilityLabel=@"View Build Results";v.navigationItem.rightBarButtonItems=@[v.navigationItem.rightBarButtonItem,results];v.text.text=@"";[v updateLog:v.content];if(v.text.text.length)[v.text scrollRangeToVisible:NSMakeRange(v.text.text.length-1,1)];}];}
 @end
 
+// Build 99: entering a dylib project opens its files list first.
+// The files screen owns the (single) editor for the project; tapping
+// a file pushes that editor, and the shared top toolbar routes
+// build/results/terminal/menu/settings/check through the same editor
+// actions the editor itself uses.
+static StudioFiles *StudioProjectFilesController(NSString *root){
+ StudioEditor *editor=[StudioEditor new];editor.root=root;
+ StudioFiles *files=[[StudioFiles alloc] initWithStyle:UITableViewStyleInsetGrouped];
+ files.root=root;files.projectRoot=YES;files.projectEditor=editor;
+ __weak StudioEditor *weakEditor=editor;
+ files.selection=^(NSString *path){StudioEditor *e=weakEditor;if(e)[e openFile:path];};
+ files.changed=^(NSString *old,NSString *replacement){[weakEditor handleProjectFileChanged:old replacement:replacement];};
+ files.projectAction=^(UIViewController *host,NSString *action){
+  StudioEditor *e=weakEditor;UINavigationController *nav=host.navigationController;
+  if(!e||!nav)return;
+  if(![nav.viewControllers containsObject:e])[nav pushViewController:e animated:YES];
+  else if(nav.topViewController!=e)[nav popToViewController:e animated:YES];
+  [e loadViewIfNeeded];
+  NSDictionary *selectors=@{@"build":@"build",@"results":@"viewBuildResults",@"terminal":@"openLinuxTerminal",@"menu":@"menu",@"settings":@"projectSettings",@"check":@"preBuildCheck"};
+  SEL selector=NSSelectorFromString(selectors[action]?:@"");
+  if(!selector)return;
+  dispatch_async(dispatch_get_main_queue(),^{if([e respondsToSelector:selector])((void (*)(id,SEL))objc_msgSend)(e,selector);});
+ };
+ return files;
+}
+
 @interface StudioCreate : UITableViewController
 @property NSMutableArray<UITextField *> *fields;
 @property NSInteger selectedLanguage;
@@ -1592,7 +1773,7 @@ NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
   if(ok)projectSources=@[source,@"TweakInit.m"];
  }NSString *product=[package componentsSeparatedByString:@"."].lastObject;
  NSMutableDictionary *config=[@{@"name":name,@"productName":product.length>24?[product substringToIndex:24]:product,@"sources":projectSources,@"language":language,@"frameworks":logos?@[@"Foundation",@"UIKit",@"CydiaSubstrate"]:@[@"Foundation",@"UIKit"],@"optimization":GlobalOptimization()} mutableCopy];if(ok)ok=JSONWrite(config,[temp stringByAppendingPathComponent:@"MobileCompiler.json"],&e);
- if(ok){NSDictionary *filter=@{@"Filter":@{@"Bundles":@[target]}};NSData *data=[NSPropertyListSerialization dataWithPropertyList:filter format:NSPropertyListXMLFormat_v1_0 options:0 error:&e];ok=data&&[data writeToFile:[temp stringByAppendingPathComponent:[name stringByAppendingString:@".plist"]] options:NSDataWritingAtomic error:&e];NSString *control=[NSString stringWithFormat:@"Package: %@\nName: %@\nVersion: %@\nArchitecture: iphoneos-arm64\nDescription: Built with Pocket Studio\nMaintainer: %@\nAuthor: %@\nSection: Tweaks\n",package,name,version,author,author];if(ok)ok=[control writeToFile:[temp stringByAppendingPathComponent:@"control"] atomically:YES encoding:NSUTF8StringEncoding error:&e];}if(ok)ok=[NSFileManager.defaultManager moveItemAtPath:temp toPath:root error:&e];if(!ok){Message(self,@"فشل في خلق",e.localizedDescription?:@"يرجى التحقق من مساحة التخزين");return;}MarkSaved(root);StudioEditor *v=[StudioEditor new];v.root=root;NSMutableArray *controllers=[self.navigationController.viewControllers mutableCopy];[controllers removeLastObject];[controllers addObject:v];[self.navigationController setViewControllers:controllers animated:YES];}
+ if(ok){NSDictionary *filter=@{@"Filter":@{@"Bundles":@[target]}};NSData *data=[NSPropertyListSerialization dataWithPropertyList:filter format:NSPropertyListXMLFormat_v1_0 options:0 error:&e];ok=data&&[data writeToFile:[temp stringByAppendingPathComponent:[name stringByAppendingString:@".plist"]] options:NSDataWritingAtomic error:&e];NSString *control=[NSString stringWithFormat:@"Package: %@\nName: %@\nVersion: %@\nArchitecture: iphoneos-arm64\nDescription: Built with Pocket Studio\nMaintainer: %@\nAuthor: %@\nSection: Tweaks\n",package,name,version,author,author];if(ok)ok=[control writeToFile:[temp stringByAppendingPathComponent:@"control"] atomically:YES encoding:NSUTF8StringEncoding error:&e];}if(ok)ok=[NSFileManager.defaultManager moveItemAtPath:temp toPath:root error:&e];if(!ok){Message(self,@"فشل في خلق",e.localizedDescription?:@"يرجى التحقق من مساحة التخزين");return;}MarkSaved(root);StudioFiles *v=StudioProjectFilesController(root);NSMutableArray *controllers=[self.navigationController.viewControllers mutableCopy];[controllers removeLastObject];[controllers addObject:v];[self.navigationController setViewControllers:controllers animated:YES];}
 @end
 
 @interface StudioDylibAnalysis : UIViewController <UIDocumentPickerDelegate,UISearchBarDelegate,UITableViewDataSource,UITableViewDelegate>
@@ -2069,12 +2250,15 @@ NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
    if(!exists||!directory){[hud hideAnimated:NO];self.tableView.userInteractionEnabled=YES;Message(self,@"Project غير موجود",@"Re-select Project Directory.");return;}
    (void)config;progress.completedUnitCount=1;hud.label.text=@"اقرأ المفاوضة";hud.accessibilityValue=hud.label.text;
    dispatch_async(dispatch_get_main_queue(),^{
-    StudioEditor *v=[StudioEditor new];v.root=path;self.loadingEditor=v;__weak StudioEditor *weakEditor=v;__weak typeof(self) weakHome=self;
-    v.initialEditorReady=^{progress.completedUnitCount=3;hud.label.text=@"جاهز";hud.accessibilityValue=hud.label.text;
-     // Let the completed state render once, then navigate without a forced delay.
-     dispatch_async(dispatch_get_main_queue(),^{StudioHome *home=weakHome;StudioEditor *editor=weakEditor;[hud hideAnimated:NO];home.tableView.userInteractionEnabled=YES;if(home&&editor){[ZSTheme animateProjectOpenInNavigationController:home.navigationController];[home.navigationController pushViewController:editor animated:NO];}home.loadingEditor=nil;});};
-    [v loadViewIfNeeded];progress.completedUnitCount=2;hud.label.text=@"فتحة";hud.accessibilityValue=hud.label.text;
-    if(v.initialEditorReady){void (^ready)(void)=v.initialEditorReady;v.initialEditorReady=nil;if(ready)ready();}
+    // Build 99: project entry opens the files list first; the
+    // editor is created with it but only pushed when a file (or a
+    // toolbar action) is chosen.
+    StudioFiles *v=StudioProjectFilesController(path);
+    self.loadingEditor=(StudioEditor *)v.projectEditor;
+    __weak StudioFiles *weakFiles=v;__weak typeof(self) weakHome=self;
+    [v loadViewIfNeeded];progress.completedUnitCount=2;hud.label.text=@"ملفات المشروع";hud.accessibilityValue=hud.label.text;
+    progress.completedUnitCount=3;hud.label.text=@"جاهز";hud.accessibilityValue=hud.label.text;
+    dispatch_async(dispatch_get_main_queue(),^{StudioHome *home=weakHome;StudioFiles *files=weakFiles;[hud hideAnimated:NO];home.tableView.userInteractionEnabled=YES;if(home&&files){[ZSTheme animateProjectOpenInNavigationController:home.navigationController];[home.navigationController pushViewController:files animated:NO];}home.loadingEditor=nil;});
    });
   });
  });
@@ -2140,7 +2324,7 @@ UIViewController *TMCStudioRoot(void) {
  // Array order is leading-to-trailing: in Arabic (RTL) بناء dylib and بناء IPA
  // sit adjacent on the right, then أدوات IPA, with الإعدادات last at the far
  // left; in English (LTR) the same order reads left-to-right.
- tabs.viewControllers=@[projects,ipa,tools,settings];return tabs;
+ TMCNavigationController *ai=[[TMCNavigationController alloc]initWithRootViewController:ZSAIRootController()];ai.tabBarItem=[[UITabBarItem alloc]initWithTitle:@"الذكاء الاصطناعي" image:TabIcon(@"sparkles",NO,NO) tag:4];tabs.viewControllers=@[projects,ipa,tools,ai,settings];return tabs;
 }
 UIViewController *TMCStudioHome(void){return [[StudioHome alloc] initWithStyle:UITableViewStyleGrouped];}
 #if TARGET_OS_SIMULATOR
