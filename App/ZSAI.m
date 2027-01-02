@@ -12,7 +12,6 @@
 
 @class ZSAISettingsViewController;
 @class ZSAIRootViewController;
-@class ZSAIChatViewController;
 @class ZSAIProjectPickerViewController;
 @class ZSAIProjectFilePickerViewController;
 @class ZSAIMessageCell;
@@ -22,9 +21,34 @@ typedef void (^ZSAIReplyBlock)(NSString *_Nullable reply, NSString *_Nullable er
 typedef void (^ZSAIProjectBlock)(NSString *_Nullable path, NSString *_Nullable name);
 typedef void (^ZSAIFileBlock)(NSString *relativePath);
 
-// Forward declaration so the root list can create chats before the
-// full chat interface appears below.
-@interface ZSAIChatViewController (ZSAIForward)
+@interface ZSAIChatViewController : UIViewController
+    <UITableViewDataSource, UITableViewDelegate, UITextViewDelegate,
+     PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
+@property (nonatomic, copy) NSString *projectPath;
+@property (nonatomic, copy) NSString *projectName;
+@property (nonatomic, strong) NSMutableDictionary *group;
+@property (nonatomic, strong) NSMutableDictionary *chat;
+@property (nonatomic, assign) BOOL chatInserted;
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) UITextView *inputView;
+@property (nonatomic, strong) UILabel *placeholderLabel;
+@property (nonatomic, strong) UIButton *sendButton;
+@property (nonatomic, strong) UISegmentedControl *modeControl; // 0 نفّذ, 1 اشرح بس
+@property (nonatomic, strong) UIButton *projectChip;
+@property (nonatomic, strong) UIView *attachmentBar;
+@property (nonatomic, strong) UILabel *attachmentLabel;
+@property (nonatomic, strong) UIView *emptyView;
+@property (nonatomic, strong) NSLayoutConstraint *inputHeight;
+@property (nonatomic, strong) NSLayoutConstraint *tableBottomToAttachment;
+@property (nonatomic, strong) NSLayoutConstraint *tableBottomToInput;
+@property (nonatomic, copy) NSString *pendingAttachmentName;
+@property (nonatomic, copy) NSString *pendingAttachmentText;
+@property (nonatomic, strong) NSData *pendingImageJPEG;
+@property (nonatomic, assign) BOOL waiting;
+@property (nonatomic, copy) NSString *streamFullText;
+@property (nonatomic, assign) NSUInteger streamShown;
+@property (nonatomic, strong) NSTimer *streamTimer;
+@property (nonatomic, assign) NSInteger animateRow;
 - (instancetype)initWithProjectPath:(NSString *)projectPath projectName:(NSString *)projectName
                              chatId:(NSString *)chatId createNew:(BOOL)createNew;
 @end
@@ -1448,38 +1472,6 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
 @end
 
 #pragma mark - Chat
-
-@interface ZSAIChatViewController : UIViewController
-    <UITableViewDataSource, UITableViewDelegate, UITextViewDelegate,
-     PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
-@property (nonatomic, copy) NSString *projectPath;
-@property (nonatomic, copy) NSString *projectName;
-@property (nonatomic, strong) NSMutableDictionary *group;
-@property (nonatomic, strong) NSMutableDictionary *chat;
-@property (nonatomic, assign) BOOL chatInserted;
-@property (nonatomic, strong) UITableView *tableView;
-@property (nonatomic, strong) UITextView *inputView;
-@property (nonatomic, strong) UILabel *placeholderLabel;
-@property (nonatomic, strong) UIButton *sendButton;
-@property (nonatomic, strong) UISegmentedControl *modeControl; // 0 نفّذ, 1 اشرح بس
-@property (nonatomic, strong) UIButton *projectChip;
-@property (nonatomic, strong) UIView *attachmentBar;
-@property (nonatomic, strong) UILabel *attachmentLabel;
-@property (nonatomic, strong) UIView *emptyView;
-@property (nonatomic, strong) NSLayoutConstraint *inputHeight;
-@property (nonatomic, strong) NSLayoutConstraint *tableBottomToAttachment;
-@property (nonatomic, strong) NSLayoutConstraint *tableBottomToInput;
-@property (nonatomic, copy) NSString *pendingAttachmentName;
-@property (nonatomic, copy) NSString *pendingAttachmentText;
-@property (nonatomic, strong) NSData *pendingImageJPEG;
-@property (nonatomic, assign) BOOL waiting;
-@property (nonatomic, copy) NSString *streamFullText;
-@property (nonatomic, assign) NSUInteger streamShown;
-@property (nonatomic, strong) NSTimer *streamTimer;
-@property (nonatomic, assign) NSInteger animateRow;
-- (instancetype)initWithProjectPath:(NSString *)projectPath projectName:(NSString *)projectName
-                             chatId:(NSString *)chatId createNew:(BOOL)createNew;
-@end
 
 @implementation ZSAIChatViewController
 
