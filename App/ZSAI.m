@@ -222,9 +222,16 @@ static NSString *ZSAIProviderTitle(ZSAIProvider provider) {
     }
 }
 
+// One-time marker for the build 101 Gemini default change (see
+// ZSAIModelForProvider): once set, a saved gemini-3.8-flash is the user's
+// own explicit choice and is never migrated away again.
+static NSString *const ZSAIGeminiLiteMigrationKey = @"ZSAIGeminiLiteMigrationDone";
+
 static NSString *ZSAIDefaultModel(ZSAIProvider provider) {
     switch (provider) {
-        case ZSAIProviderGemini: return @"gemini-3.8-flash";
+        // Device-proven on build 100: gemini-3.5-flash-lite answers, while
+        // the previous default gemini-3.8-flash returned HTTP 503.
+        case ZSAIProviderGemini: return @"gemini-3.5-flash-lite";
         // claude-3-5-sonnet-20241022 is a retired dated snapshot; the
         // current Sonnet alias is the plausible default. gpt-4o-mini is
         // still a valid, cheap, vision-capable OpenAI model, so it stays.
@@ -243,19 +250,28 @@ static NSString *ZSAIModelForProvider(ZSAIProvider provider) {
     NSString *key = [@"ZSAIModel." stringByAppendingString:ZSAIProviderAccount(provider)];
     NSString *model = [NSUserDefaults.standardUserDefaults stringForKey:key];
     model = [model stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    // Migrate saved values that were only ever the old default and are now
-    // unavailable (build 99 saved the field even when untouched, so the
-    // broken name is persisted): gemini-2.0-flash answers 404, and the
-    // dated Claude 3.5 snapshot is retired. A model the user typed
-    // themselves is never rewritten.
+    // Migrate saved values that were only ever an old default and are now
+    // unavailable (settings saves the field even when untouched, so the
+    // broken name is persisted): gemini-2.0-flash answers 404, the dated
+    // Claude 3.5 snapshot is retired, and build 100's gemini-3.8-flash
+    // default returns 503 on device while gemini-3.5-flash-lite works.
+    // The 3.8 migration runs only once: builds up to 100 recorded no
+    // "user edited the model field" flag, so a 3.8 saved by then cannot
+    // be told apart from the untouched default. The marker is set here
+    // and whenever the user saves the model field in settings, so
+    // choosing gemini-3.8-flash explicitly from now on always sticks.
     NSString *bare = [model hasPrefix:@"models/"] ? [model substringFromIndex:7] : model;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     BOOL staleGemini = provider == ZSAIProviderGemini &&
-                       [bare isEqual:@"gemini-2.0-flash"];
+                       ([bare isEqual:@"gemini-2.0-flash"] ||
+                        ([bare isEqual:@"gemini-3.8-flash"] &&
+                         ![defaults boolForKey:ZSAIGeminiLiteMigrationKey]));
     BOOL staleClaude = provider == ZSAIProviderClaude &&
                        [bare isEqual:@"claude-3-5-sonnet-20241022"];
     if (staleGemini || staleClaude) {
         model = ZSAIDefaultModel(provider);
-        [NSUserDefaults.standardUserDefaults setObject:model forKey:key];
+        [defaults setObject:model forKey:key];
+        if (staleGemini) [defaults setBool:YES forKey:ZSAIGeminiLiteMigrationKey];
     }
     return model.length ? model : ZSAIDefaultModel(provider);
 }
@@ -1226,6 +1242,13 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
     if (model.length) {
         [defaults setObject:model forKey:[@"ZSAIModel." stringByAppendingString:
                                           ZSAIProviderAccount(self.provider)]];
+        // Saving the Gemini model field is an explicit choice from now
+        // on (the field was loaded through ZSAIModelForProvider, so an
+        // untouched build-100 default has already been migrated): never
+        // migrate this value away, even if it is gemini-3.8-flash.
+        if (self.provider == ZSAIProviderGemini) {
+            [defaults setBool:YES forKey:ZSAIGeminiLiteMigrationKey];
+        }
     }
     NSString *base = ZSAITrim(self.baseField.text);
     if (base.length) [defaults setObject:base forKey:@"ZSAIBaseURL"];
@@ -2297,15 +2320,21 @@ static NSData *ZSAIDownscaledJPEG(UIImage *image) {
            self.projectName]
         : ZSAILoc(@"اسأل أي سؤال برمجي", @"Ask any programming question"), 17, YES, nil);
     title.textAlignment = NSTextAlignmentCenter;
-    [title.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor].active = YES;
+    title.translatesAutoresizingMaskIntoConstraints = NO;
+    // Add to the hierarchy BEFORE activating any constraint between the
+    // label and the stack: activating first crashed on device with
+    // "no common ancestor" (mutuallyExclusiveConstraints) because the
+    // label had no superview yet when the constraint went active.
     [stack addArrangedSubview:title];
+    [title.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor].active = YES;
     UILabel *hint = ZSAILabel(ZSAILoc(
         @"وضع «نفّذ» يعدّل ملفات المشروع فعلياً مع نسخة احتياطية وزر تراجع. وضع «اشرح بس» يرد نصاً دون أي تعديل. تحتاج مفتاح API خاصاً بك وإنترنت.",
         @"Execute mode really edits project files, with a backup and an undo button. Explain only replies in text without changing anything. You need your own API key and internet."),
         14, NO, UIColor.secondaryLabelColor);
     hint.textAlignment = NSTextAlignmentCenter;
+    hint.translatesAutoresizingMaskIntoConstraints = NO;
+    [stack addArrangedSubview:hint]; // hierarchy first, then constrain (see title above)
     [hint.widthAnchor constraintLessThanOrEqualToAnchor:stack.widthAnchor].active = YES;
-    [stack addArrangedSubview:hint];
     NSArray *suggestions = self.projectPath
         ? @[ZSAILoc(@"اشرح بنية هذا المشروع", @"Explain this project's structure"),
             ZSAILoc(@"أصلح أخطاء البناء", @"Fix build errors"),

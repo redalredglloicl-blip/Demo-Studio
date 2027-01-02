@@ -5162,7 +5162,7 @@ static BOOL IPALuauPreviewActive = NO;
 - (void)downloadGitHub;
 @end
 @interface IPAFileListViewController : UITableViewController <UIDocumentPickerDelegate, PHPickerViewControllerDelegate, UISearchResultsUpdating>
-{ NSArray<NSString *> *_files; NSArray<NSString *> *_allFiles; NSDictionary<NSString *,NSDate *> *_modificationDates; UISegmentedControl *_sortControl; UISearchController *_fileSearch; BOOL _selectionMode; NSMutableSet<NSString *> *_selectedNames; UIBarButtonItem *_addButton; }
+{ NSArray<NSString *> *_files; NSArray<NSString *> *_allFiles; UISearchController *_fileSearch; BOOL _selectionMode; NSMutableSet<NSString *> *_selectedNames; UIBarButtonItem *_addButton; }
 @property (nonatomic, copy) NSString *projectPath;
 @property(nonatomic, copy) NSString *currentFolder;
 @end
@@ -5173,45 +5173,14 @@ static NSDictionary *IPAPendingMove;
 - (NSString *)pathForEntry:(NSString *)name{return [[self currentDirectoryPath] stringByAppendingPathComponent:name];}
 - (BOOL)validEntryName:(NSString *)name{return name.length&&![name containsString:@"/"]&&![name isEqualToString:@"."]&&![name isEqualToString:@".."]&&[name rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"\\:*?<>|"]].location==NSNotFound&&![name containsString:[NSString stringWithFormat:@"%c",34]];}
 
-// Build 99: project entry opens this files list first, with the same
-// top toolbar as the editor (home / build / results / terminal /
-// files / menu) plus clear header buttons at the project root.
+// Project files list (pre-build-99 form restored): search + plain
+// file list + toolbar. Build/results/error-check live in IPA
+// settings, reached from the gear button; no header above the list.
 - (UIBarButtonItem *)projectBarItem:(NSString *)symbol label:(NSString *)label action:(SEL)action {
     UIBarButtonItem *item = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:symbol]
         style:UIBarButtonItemStylePlain target:self action:action];
     item.accessibilityLabel = label;
     return item;
-}
-- (UIButton *)projectToolbarButton:(NSString *)symbol label:(NSString *)label action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
-    button.tintColor = [symbol isEqual:@"play.fill"] ? ZSTheme.accentColor : UIColor.labelColor;
-    button.accessibilityLabel = label;
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    return button;
-}
-- (NSString *)projectInfoText {
-    NSDictionary *config = IPAReadConfig(self.projectPath);
-    NSDictionary *names = @{@"objc":@"Objective-C",@"objcxx":@"Objective-C++",@"c":@"C",@"cpp":@"C++",
-                            @"javascript":@"JavaScript",@"swift":@"Swift",@"luau":@"Luau"};
-    NSString *type = IPAConfigString(config, @"projectType", @"objc");
-    NSString *language = names[type] ?: type;
-    NSString *bundle = IPAConfigString(config, @"bundleID", @"");
-    return [NSString stringWithFormat:@"%@\n%@%@",
-        IPAConfigString(config, @"displayName", self.projectPath.lastPathComponent),
-        language, bundle.length ? [NSString stringWithFormat:@" · %@", bundle] : @""];
-}
-- (UIButton *)projectHeaderButton:(NSString *)title symbol:(NSString *)symbol color:(UIColor *)color action:(SEL)action {
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    [button setTitle:title forState:UIControlStateNormal];
-    [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
-    button.backgroundColor = color; button.tintColor = UIColor.whiteColor;
-    [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    button.titleLabel.font = [UIFont boldSystemFontOfSize:15];
-    button.layer.cornerRadius = 12; button.clipsToBounds = YES;
-    [button.heightAnchor constraintEqualToConstant:46].active = YES;
-    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    return button;
 }
 - (IPAProjectViewController *)projectSettingsController:(BOOL)push {
     for (UIViewController *vc in self.navigationController.viewControllers)
@@ -5226,112 +5195,7 @@ static NSDictionary *IPAPendingMove;
     if (push) [self.navigationController pushViewController:detail animated:YES];
     return detail;
 }
-- (void)projectBuild {
-    IPAProjectViewController *detail = [self projectSettingsController:YES];
-    [detail loadViewIfNeeded];
-    dispatch_async(dispatch_get_main_queue(), ^{ [detail buildIPA]; });
-}
 - (void)projectSettings { [self projectSettingsController:YES]; }
-- (void)projectPreview {
-    IPAProjectViewController *detail = [self projectSettingsController:YES];
-    [detail loadViewIfNeeded];
-    dispatch_async(dispatch_get_main_queue(), ^{ [detail openLuauPreview]; });
-}
-- (void)projectResults {
-    // Newest built IPA in Output/ (then project root), shared directly;
-    // no build yet -> say so and offer to build.
-    NSFileManager *fm = NSFileManager.defaultManager;
-    NSString *best = nil; NSDate *bestDate = nil;
-    for (NSString *folder in @[[self.projectPath stringByAppendingPathComponent:@"Output"], self.projectPath])
-        for (NSString *name in [fm contentsOfDirectoryAtPath:folder error:nil] ?: @[]) {
-            if (![name.pathExtension.lowercaseString isEqual:@"ipa"]) continue;
-            NSString *path = [folder stringByAppendingPathComponent:name];
-            NSDate *date = [fm attributesOfItemAtPath:path error:nil].fileModificationDate;
-            if (!bestDate || [date compare:bestDate] == NSOrderedDescending) { best = path; bestDate = date; }
-        }
-    if (!best) {
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"نتائج البناء"
-            message:@"لا يوجد ملف IPA مبني بعد. ابنِ المشروع أولاً، وبعدها تظهر النتائج هنا."
-            preferredStyle:UIAlertControllerStyleAlert];
-        __weak typeof(self) weak = self;
-        [alert addAction:[UIAlertAction actionWithTitle:@"بناء IPA" style:UIAlertActionStyleDefault
-            handler:^(__unused UIAlertAction *a) { [weak projectBuild]; }]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];
-        [self presentViewController:alert animated:YES completion:nil];
-        return;
-    }
-    UIActivityViewController *share = [[UIActivityViewController alloc]
-        initWithActivityItems:@[[NSURL fileURLWithPath:best]] applicationActivities:nil];
-    share.popoverPresentationController.sourceView = self.view;
-    share.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), 60, 1, 1);
-    [self presentViewController:share animated:YES completion:nil];
-}
-- (void)projectCheck {
-    NSArray *issues = TMCPreBuildDiagnostics(self.projectPath);
-    if (!issues.count) {
-        IPAShowAlert(self, @"فحص الأخطاء قبل البناء",
-            @"لا أخطاء بنيوية ظاهرة. الفحص لا يغني عن المترجم؛ أخطاء التجميع تظهر بعد البناء في سجل البناء.");
-        return;
-    }
-    NSMutableString *list = [NSMutableString string];
-    for (NSDictionary *d in [issues subarrayWithRange:NSMakeRange(0, MIN((NSUInteger)12, issues.count))])
-        [list appendFormat:@"%@ %@:%@ — %@\n",
-            [d[@"severity"] isEqual:@"error"] ? @"خطأ" : @"تنبيه", d[@"file"], d[@"line"], d[@"message"]];
-    if (issues.count > 12) [list appendFormat:@"… و%lu غيرها", (unsigned long)(issues.count - 12)];
-    IPAShowAlert(self, @"فحص الأخطاء قبل البناء", list);
-}
-- (void)projectTerminal {
-    // Build log viewer (the Linux terminal helper lives in Studio.m
-    // for dylib projects; IPA builds report through this log).
-    UIViewController *vc = [UIViewController new];
-    vc.title = @"سجل البناء";
-    vc.view.backgroundColor = ZSTheme.backgroundColor;
-    UITextView *log = [[UITextView alloc] initWithFrame:vc.view.bounds];
-    log.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    log.editable = NO; log.selectable = YES;
-    log.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
-    log.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
-    log.textColor = UIColor.labelColor; log.backgroundColor = ZSTheme.backgroundColor;
-    NSString *text = [NSString stringWithContentsOfFile:IPABuildLogPath(self.projectPath)
-        encoding:NSUTF8StringEncoding error:nil];
-    log.text = text.length ? text : @"لا سجل بعد. ابنِ المشروع أولاً.";
-    [vc.view addSubview:log];
-    [self.navigationController pushViewController:vc animated:YES];
-}
-- (void)projectHome { [self.navigationController popToRootViewControllerAnimated:YES]; }
-- (void)projectFilesHome {
-    if (self.currentFolder.length) {
-        for (UIViewController *vc in self.navigationController.viewControllers)
-            if ([vc isKindOfClass:IPAFileListViewController.class] &&
-                !((IPAFileListViewController *)vc).currentFolder.length &&
-                [((IPAFileListViewController *)vc).projectPath isEqual:self.projectPath]) {
-                [self.navigationController popToViewController:vc animated:YES]; return;
-            }
-    }
-    [self reload];
-    if (_files.count) [self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]
-        atScrollPosition:UITableViewScrollPositionTop animated:YES];
-}
-- (void)projectMenu {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"عمليات المشروع"
-        message:IPAConfigString(IPAReadConfig(self.projectPath), @"displayName", self.projectPath.lastPathComponent)
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    __weak typeof(self) weak = self;
-    NSMutableArray *rows = [NSMutableArray arrayWithArray:@[
-        @[@"ملف جديد", @"createFile"], @[@"مجلد جديد", @"createFolder"],
-        @[@"استيراد", @"importFile"], @[@"استيراد صورة", @"importImage"],
-        @[@"تحديد متعدد", @"toggleSelectionMode"], @[@"إعدادات IPA", @"projectSettings"],
-        @[@"فحص الأخطاء", @"projectCheck"], @[@"نتائج البناء", @"projectResults"],
-        @[@"سجل البناء", @"projectTerminal"]]];
-    if ([IPAConfigString(IPAReadConfig(self.projectPath), @"projectType", @"") isEqual:@"luau"])
-        [rows insertObject:@[@"معاينة", @"projectPreview"] atIndex:6];
-    for (NSArray *row in rows)
-        [sheet addAction:[UIAlertAction actionWithTitle:row[0] style:UIAlertActionStyleDefault
-            handler:^(__unused UIAlertAction *a) { ((void (*)(id,SEL))objc_msgSend)(weak, NSSelectorFromString(row[1])); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItems.lastObject;
-    [self presentViewController:sheet animated:YES completion:nil];
-}
 - (void)duplicateEntry:(NSString *)name {
     NSString *source = [self pathForEntry:name];
     BOOL isDir = NO;
@@ -5352,17 +5216,15 @@ static NSDictionary *IPAPendingMove;
     }
 }
 - (void)applySortAndFilter {
-    BOOL byName = _sortControl.selectedSegmentIndex == 1;
     NSMutableArray *folders = [NSMutableArray array], *files = [NSMutableArray array];
     for (NSString *name in _allFiles ?: @[]) {
         BOOL isDir = NO;
         [NSFileManager.defaultManager fileExistsAtPath:[self pathForEntry:name] isDirectory:&isDir];
         [(isDir ? folders : files) addObject:name];
     }
+    // Plain pre-build-99 order: folders first, then files, by name.
     NSComparator comparator = ^NSComparisonResult(NSString *a, NSString *b) {
-        if (byName) return [a localizedStandardCompare:b];
-        NSComparisonResult result = [_modificationDates[b] compare:_modificationDates[a]];
-        return result == NSOrderedSame ? [a localizedStandardCompare:b] : result;
+        return [a localizedStandardCompare:b];
     };
     [folders sortUsingComparator:comparator];
     [files sortUsingComparator:comparator];
@@ -5378,7 +5240,6 @@ static NSDictionary *IPAPendingMove;
     if (_selectionMode) [self updateSelectionActions];
     [self.tableView reloadData];
 }
-- (void)sortChanged { [self applySortAndFilter]; }
 - (void)updateSearchResultsForSearchController:(UISearchController *)search { [self applySortAndFilter]; }
 
 - (NSArray<NSString *> *)moveDestinationsForNames:(NSArray<NSString *> *)names {
@@ -5704,55 +5565,15 @@ static NSDictionary *IPAPendingMove;
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
     _selectedNames = [NSMutableSet set];
     _addButton = self.navigationItem.rightBarButtonItem;
-    _sortControl = [[UISegmentedControl alloc] initWithItems:@[@"التغيرات الأخيرة", @"الاسم A-Z"]];
-    _sortControl.selectedSegmentIndex = 0;
-    [_sortControl addTarget:self action:@selector(sortChanged) forControlEvents:UIControlEventValueChanged];
-    BOOL projectHeader = !self.currentFolder.length;
-    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, projectHeader ? 158 : 50)];
-    UIStackView *headerStack = [UIStackView new];
-    headerStack.axis = UILayoutConstraintAxisVertical; headerStack.spacing = 10;
-    headerStack.translatesAutoresizingMaskIntoConstraints = NO;
-    [header addSubview:headerStack];
-    [NSLayoutConstraint activateConstraints:@[
-        [headerStack.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
-        [headerStack.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
-        [headerStack.topAnchor constraintEqualToAnchor:header.topAnchor constant:8],
-        [headerStack.bottomAnchor constraintEqualToAnchor:header.bottomAnchor constant:-8]]];
-    if (projectHeader) {
-        UILabel *info = [UILabel new];
-        info.text = [self projectInfoText];
-        info.font = [UIFont boldSystemFontOfSize:15]; info.numberOfLines = 2;
-        info.textAlignment = NSTextAlignmentRight;
-        info.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
-        [headerStack addArrangedSubview:info];
-        UIStackView *actions = [UIStackView new];
-        actions.axis = UILayoutConstraintAxisHorizontal; actions.spacing = 8;
-        actions.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
-        actions.translatesAutoresizingMaskIntoConstraints = NO;
-        for (UIButton *b in @[[self projectHeaderButton:@"بناء IPA" symbol:@"play.fill"
-                color:ZSTheme.accentColor action:@selector(projectBuild)],
-              [self projectHeaderButton:@"نتائج البناء" symbol:@"shippingbox.fill"
-                color:UIColor.systemGreenColor action:@selector(projectResults)],
-              [self projectHeaderButton:@"فحص الأخطاء" symbol:@"checkmark.shield.fill"
-                color:UIColor.systemOrangeColor action:@selector(projectCheck)]]) {
-            [b.widthAnchor constraintEqualToConstant:152].active = YES;
-            [actions addArrangedSubview:b];
-        }
-        UIScrollView *actionsScroll = [UIScrollView new];
-        [ZSTheme configureHorizontalToolbarScrollView:actionsScroll];
-        actionsScroll.translatesAutoresizingMaskIntoConstraints = NO;
-        [actionsScroll.heightAnchor constraintEqualToConstant:46].active = YES;
-        [actionsScroll addSubview:actions];
-        [NSLayoutConstraint activateConstraints:@[
-            [actions.leadingAnchor constraintEqualToAnchor:actionsScroll.contentLayoutGuide.leadingAnchor],
-            [actions.trailingAnchor constraintEqualToAnchor:actionsScroll.contentLayoutGuide.trailingAnchor],
-            [actions.topAnchor constraintEqualToAnchor:actionsScroll.contentLayoutGuide.topAnchor],
-            [actions.bottomAnchor constraintEqualToAnchor:actionsScroll.contentLayoutGuide.bottomAnchor],
-            [actions.heightAnchor constraintEqualToAnchor:actionsScroll.frameLayoutGuide.heightAnchor]]];
-        [headerStack addArrangedSubview:actionsScroll];
-    }
-    [headerStack addArrangedSubview:_sortControl];
-    self.tableView.tableHeaderView = header;
+    // Restored pre-build-99 form: plain files list (search + files +
+    // toolbar) with no build/results/error-check/sort header above it;
+    // those actions live in IPA settings. Polished spacing + purple.
+    self.view.backgroundColor = ZSTheme.backgroundColor;
+    self.view.tintColor = ZSTheme.accentColor;
+    self.tableView.backgroundColor = ZSTheme.backgroundColor;
+    self.tableView.rowHeight = 58;
+    self.tableView.separatorInset = UIEdgeInsetsMake(0, 76, 0, 16);
+    self.tableView.contentInset = UIEdgeInsetsMake(6, 0, 12, 0);
     _fileSearch = [[UISearchController alloc] initWithSearchResultsController:nil];
     _fileSearch.searchResultsUpdater = self;
     _fileSearch.obscuresBackgroundDuringPresentation = NO;
@@ -5772,8 +5593,8 @@ static NSDictionary *IPAPendingMove;
     if (_selectionMode) [self.navigationController setToolbarHidden:YES animated:animated];
 }
 - (void)updateSelectionActions {
-    self.navigationItem.leftBarButtonItem = [self projectBarItem:@"house" label:@"الرئيسية" action:@selector(projectHome)];
-    self.navigationItem.leftItemsSupplementBackButton = self.currentFolder.length > 0;
+    self.navigationItem.leftBarButtonItem = [self projectBarItem:@"gearshape" label:@"إعدادات IPA" action:@selector(projectSettings)];
+    self.navigationItem.leftItemsSupplementBackButton = YES; // gear beside back, never replacing it
     UIBarButtonItem *select = [[UIBarButtonItem alloc] initWithTitle:_selectionMode ? @"إلغاء" : @"تحديد متعدد"
                                                                style:UIBarButtonItemStylePlain
                                                               target:self action:@selector(toggleSelectionMode)];
@@ -5814,13 +5635,8 @@ static NSDictionary *IPAPendingMove;
         UIBarButtonItem *space = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
         self.toolbarItems = @[cancel, space, here];
     } else {
-        // Same top toolbar as the editor; add/select live in the menu.
-        self.navigationItem.rightBarButtonItems = @[[ZSTheme scrollableToolbarItemWithButtons:@[
-            [self projectToolbarButton:@"play.fill" label:@"بناء IPA" action:@selector(projectBuild)],
-            [self projectToolbarButton:@"shippingbox" label:@"نتائج البناء" action:@selector(projectResults)],
-            [self projectToolbarButton:@"terminal" label:@"سجل البناء" action:@selector(projectTerminal)],
-            [self projectToolbarButton:@"folder" label:@"ملفات المشروع" action:@selector(projectFilesHome)],
-            [self projectToolbarButton:@"ellipsis.circle" label:@"عمليات المشروع" action:@selector(projectMenu)]] visibleWidth:168]];
+        // Plain pre-build-99 toolbar: multi-select + add/import menu.
+        self.navigationItem.rightBarButtonItems = _addButton ? @[select, _addButton] : @[select];
         self.toolbarItems = @[];
     }
     BOOL showBar = _selectionMode || (IPAPendingMove && [IPAPendingMove[@"projectPath"] isEqual:self.projectPath]);
@@ -5885,15 +5701,11 @@ static NSDictionary *IPAPendingMove;
     NSFileManager *fm = NSFileManager.defaultManager;
     NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:[self currentDirectoryPath] error:nil] ?: @[];
     NSMutableArray *all = [NSMutableArray array];
-    NSMutableDictionary *dates = [NSMutableDictionary dictionary];
     for (NSString *name in names) {
         if ([name hasPrefix:@".ipa-build"] || [name hasPrefix:@"Output"]) continue;
         [all addObject:name];
-        NSDate *date = [fm attributesOfItemAtPath:[self pathForEntry:name] error:nil].fileModificationDate;
-        if (date) dates[name] = date;
     }
     _allFiles = all;
-    _modificationDates = dates;
     [self applySortAndFilter];
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return _files.count; }
@@ -6108,7 +5920,7 @@ static NSDictionary *IPAPendingMove;
     UITextField *_nameField; UITextField *_bundleField; UITextField *_versionField; UITextField *_buildField;
     UITextField *_minimumField; UITextField *_frameworksField; UITextField *_librariesField;
     NSDictionary *_loadedFieldValues;
-    UITextView *_logView; ZSBuildProgressView *_buildProgress; UIButton *_buildButton; UIButton *_shareButton; UIButton *_previewButton; UIButton *_resultsButton; NSString *_lastIPA; UITextField *_ownerField; UITextField *_repoField; UITextField *_branchField; UITextField *_tokenField; UILabel *_githubStatus; UIImageView *_iconPreview; TFGitHubRepositories *_githubClient; NSString *_backgroundToken; BOOL _githubAuthRecovery; NSString *_githubResumeAction; NSString *_githubResumeOwner; NSString *_githubResumeRepo; NSString *_githubResumeBranch; NSMutableString *_logBuffer; BOOL _logFlushScheduled; NSString *_githubDeviceCode; NSString *_githubUserCode; BOOL _githubPolling; NSUInteger _githubPollGeneration; BOOL _githubPollInFlight; ASWebAuthenticationSession *_githubAuthSession; id _githubActiveObserver;
+    UITextView *_logView; ZSBuildProgressView *_buildProgress; UIButton *_buildButton; UIButton *_previewButton; UIButton *_resultsButton; NSString *_lastIPA; UITextField *_ownerField; UITextField *_repoField; UITextField *_branchField; UITextField *_tokenField; UILabel *_githubStatus; UIImageView *_iconPreview; TFGitHubRepositories *_githubClient; NSString *_backgroundToken; BOOL _githubAuthRecovery; NSString *_githubResumeAction; NSString *_githubResumeOwner; NSString *_githubResumeRepo; NSString *_githubResumeBranch; NSMutableString *_logBuffer; BOOL _logFlushScheduled; NSString *_githubDeviceCode; NSString *_githubUserCode; BOOL _githubPolling; NSUInteger _githubPollGeneration; BOOL _githubPollInFlight; ASWebAuthenticationSession *_githubAuthSession; id _githubActiveObserver;
 }
 - (UITextField *)fieldWithTitle:(NSString *)title value:(NSString *)value stack:(UIStackView *)stack ltr:(BOOL)ltr {
     UILabel *label = [UILabel new]; label.text = title; label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]; label.textColor = UIColor.labelColor; [stack addArrangedSubview:label];
@@ -6225,7 +6037,6 @@ static NSDictionary *IPAPendingMove;
         [_previewButton setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateDisabled];
     }
     _buildProgress = [ZSBuildProgressView new]; _buildProgress.hidden = YES; [stack addArrangedSubview:_buildProgress];
-    _shareButton = [self buttonWithTitle:@"مشاركة / تصدير IPA" action:@selector(shareIPA) stack:stack]; _shareButton.alpha=_shareButton.enabled?1:0.45; _shareButton.enabled = NO;
     _resultsButton = [self buttonWithTitle:@"نتائج البناء" action:@selector(shareIPA) stack:stack];
     _resultsButton.backgroundColor=UIColor.systemGreenColor; _resultsButton.layer.borderColor=UIColor.systemGreenColor.CGColor;
     [_resultsButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
@@ -6370,7 +6181,7 @@ static NSDictionary *IPAPendingMove;
 - (void)startBuildIPA {
     if (TMCBuildIsRunning()) { IPAShowAlert(self, @"بناء قيد التشغيل", @"يوجد بناء آخر قيد التشغيل. انتظر حتى ينتهي."); return; }
     if (IPALuauPreviewActive) { IPAShowAlert(self, @"المعاينة تعمل", @"لا يمكن البناء أثناء المعاينة. أغلق المعاينة أولاً."); return; }
-    _buildButton.enabled = NO; _shareButton.enabled = NO; _previewButton.enabled = NO; _previewButton.alpha = 0.45; [_buildProgress startWithTitle:@"بناء IPA" stage:@"تجهيز ملفات المشروع"]; _logView.text = @""; _lastIPA = nil; [NSFileManager.defaultManager removeItemAtPath:IPABuildLogPath(self.projectPath) error:nil]; UIBackgroundTaskIdentifier backgroundTask = ZSBuildBackgroundBegin(); [self appendLog:@"بدأ البناء. قد يستمر التنفيذ لفترة محدودة بعد مغادرة التطبيق، وفقاً لما يسمح به iOS."];
+    _buildButton.enabled = NO; _previewButton.enabled = NO; _previewButton.alpha = 0.45; [_buildProgress startWithTitle:@"بناء IPA" stage:@"تجهيز ملفات المشروع"]; _logView.text = @""; _lastIPA = nil; [NSFileManager.defaultManager removeItemAtPath:IPABuildLogPath(self.projectPath) error:nil]; UIBackgroundTaskIdentifier backgroundTask = ZSBuildBackgroundBegin(); [self appendLog:@"بدأ البناء. قد يستمر التنفيذ لفترة محدودة بعد مغادرة التطبيق، وفقاً لما يسمح به iOS."];
     NSString *projectPath = self.projectPath;
     __weak typeof(self) weakSelf = self;
     // Dedicated 64 MB-stack thread (build 77): GCD worker stacks are
@@ -6380,7 +6191,7 @@ static NSDictionary *IPAPendingMove;
         BOOL ok = IPABuildProject(projectPath, ^(NSString *line) { __strong typeof(weakSelf) strongSelf = weakSelf; if (strongSelf) [strongSelf appendLog:line]; else IPAPersistLog(projectPath, line); }, ^(NSString *stage, double fraction) { dispatch_async(dispatch_get_main_queue(), ^{ __strong typeof(weakSelf) strongSelf = weakSelf; [strongSelf->_buildProgress updateFraction:fraction stage:stage]; }); }, &output, &errorMessage); dispatch_async(dispatch_get_main_queue(), ^{ ZSBuildBackgroundEnd(backgroundTask); });
         dispatch_async(dispatch_get_main_queue(), ^{
             __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return; strongSelf->_buildButton.enabled = YES; strongSelf->_previewButton.enabled = YES; strongSelf->_previewButton.alpha = 1; [strongSelf->_buildProgress finishWithSuccess:ok];
-            if (ok) { strongSelf->_lastIPA = output; strongSelf->_shareButton.enabled = YES; strongSelf->_shareButton.alpha=1; strongSelf->_resultsButton.enabled = YES; strongSelf->_resultsButton.alpha=1; [strongSelf->_resultsButton setTitle:@"● نتائج البناء — جاهزة" forState:UIControlStateNormal]; IPAShowAlert(strongSelf, @"اكتمل بناء IPA", [NSString stringWithFormat:@"الملف جاهز للمشاركة أو التصدير: %@", output.lastPathComponent]); }
+            if (ok) { strongSelf->_lastIPA = output; strongSelf->_resultsButton.enabled = YES; strongSelf->_resultsButton.alpha=1; [strongSelf->_resultsButton setTitle:@"● نتائج البناء — جاهزة" forState:UIControlStateNormal]; IPAShowAlert(strongSelf, @"اكتمل بناء IPA", [NSString stringWithFormat:@"الملف جاهز للمشاركة أو التصدير: %@", output.lastPathComponent]); }
             else { [strongSelf appendLog:[NSString stringWithFormat:@"فشل البناء: %@", errorMessage ?: @"خطأ غير معروف"]]; IPAShowAlert(strongSelf, @"فشل بناء IPA", errorMessage ?: @"خطأ غير معروف"); }
         });
     }];
@@ -6736,7 +6547,7 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
 - (void)uploadGitHub {if(![self saveSettings])return;self.pendingGitHubAction=@"upload";__weak typeof(self) weakSelf=self;[self ensureGitHubSessionForAction:@"upload" then:^(NSString *token){[weakSelf performUploadGitHubWithToken:token];}];} - (void)performUploadGitHubWithToken:(NSString *)token {if(![self saveSettings])return; _githubClient = [[TFGitHubRepositories alloc] initWithOrigin:@"https://github.com"]; _githubStatus.text = @"جارٍ الرفع إلى GitHub…"; __weak typeof(self) weakSelf = self; [_githubClient uploadIPAProjectAtPath:self.projectPath owner:_ownerField.text repository:_repoField.text branch:_branchField.text token:token progress:^(NSString *message) { { __strong typeof(weakSelf) strongSelf = weakSelf; if (strongSelf) strongSelf->_githubStatus.text = message; } } completion:^(BOOL ok, NSString *message) { __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return; strongSelf->_githubStatus.text = message; IPAShowAlert(strongSelf, ok ? @"رفع إلى GitHub" : @"فشل الرفع", message); }]; } - (void)downloadGitHub { UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"تنزيل التحديث" message:@"سيتم استبدال ملفات المشروع المحلية بنسخة GitHub بعد تنزيلها والتحقق منها، مع حفظ نسخة احتياطية في Documents/IPABackups." preferredStyle:UIAlertControllerStyleAlert]; [alert addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]]; [alert addAction:[UIAlertAction actionWithTitle:@"تنزيل واستبدال" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self performDownloadGitHub]; }]]; [self presentViewController:alert animated:YES completion:nil]; } - (void)performDownloadGitHub {if(![self saveSettings])return;self.pendingGitHubAction=@"download";__weak typeof(self) weakSelf=self;[self ensureGitHubSessionForAction:@"download" then:^(NSString *token){[weakSelf performDownloadGitHubWithToken:token];}];} - (void)performDownloadGitHubWithToken:(NSString *)token {if(![self saveSettings])return; _githubClient = [[TFGitHubRepositories alloc] initWithOrigin:@"https://github.com"]; _githubStatus.text = @"جارٍ تنزيل التحديث…"; __weak typeof(self) weakSelf = self; [_githubClient downloadIPAProjectToPath:self.projectPath owner:_ownerField.text repository:_repoField.text branch:_branchField.text token:token progress:^(NSString *message) { { __strong typeof(weakSelf) strongSelf = weakSelf; if (strongSelf) strongSelf->_githubStatus.text = message; } } completion:^(BOOL ok, NSString *message) { __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return; strongSelf->_githubStatus.text = message; if (ok) { NSDictionary *config = IPAReadConfig(strongSelf.projectPath); strongSelf->_nameField.text = IPAConfigString(config, @"displayName", strongSelf.projectPath.lastPathComponent); strongSelf->_bundleField.text = IPAConfigString(config, @"bundleID", @""); strongSelf->_versionField.text = IPAConfigString(config, @"version", @"1.0"); strongSelf->_buildField.text = IPAConfigString(config, @"build", @"1"); strongSelf->_minimumField.text = IPAConfigString(config, @"minimumIOS", @"15.0"); strongSelf->_ownerField.text = IPAConfigString(config, @"githubOwner", @""); strongSelf->_repoField.text = IPAConfigString(config, @"githubRepo", @""); strongSelf->_branchField.text = IPAConfigString(config, @"githubBranch", @"main"); [strongSelf refreshIconPreview]; } IPAShowAlert(strongSelf, ok ? @"تنزيل التحديث" : @"فشل التنزيل", message); }]; } - (void)clearGitHubToken { [TFGitHubRepositories clearIPAToken]; _tokenField.text = @""; _tokenField.placeholder = @"الصق التوكن هنا"; _githubStatus.text = @"تم مسح التوكن من Keychain."; } - (void)refreshIconPreview { _iconPreview.image = [UIImage imageWithContentsOfFile:[self.projectPath stringByAppendingPathComponent:@"AppIcon.png"]]; } - (void)chooseIconSource { UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"أيقونة التطبيق" message:@"اختر أي صورة؛ سيتم قصها مربعة وتحويلها داخلياً إلى PNG." preferredStyle:UIAlertControllerStyleActionSheet]; [sheet addAction:[UIAlertAction actionWithTitle:@"الاستوديو" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { PHPickerConfiguration *configuration = [PHPickerConfiguration new]; configuration.filter = [PHPickerFilter imagesFilter]; configuration.selectionLimit = 1; PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:configuration]; picker.delegate = self; [self presentViewController:picker animated:YES completion:nil]; }]]; [sheet addAction:[UIAlertAction actionWithTitle:@"الملفات" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self importIcon]; }]]; [sheet addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]]; sheet.popoverPresentationController.sourceView = self.view; [self presentViewController:sheet animated:YES completion:nil]; } - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results { [picker dismissViewControllerAnimated:YES completion:nil]; PHPickerResult *result = results.firstObject; if (!result) return; if (![result.itemProvider canLoadObjectOfClass:UIImage.class]) { IPAShowAlert(self, @"صورة غير صالحة", @"تعذر قراءة الصورة المختارة من الاستوديو."); return; } __weak typeof(self) weakSelf = self; [result.itemProvider loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> object, NSError *error) { dispatch_async(dispatch_get_main_queue(), ^{ __strong typeof(weakSelf) strongSelf = weakSelf; if (!strongSelf) return; if ([object isKindOfClass:UIImage.class]) [strongSelf saveIconImage:(UIImage *)object]; else IPAShowAlert(strongSelf, @"صورة غير صالحة", @"تعذر قراءة الصورة المختارة من الاستوديو."); }); }]; } - (void)saveIconImage:(UIImage *)image { if (!image) return; UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(1024, 1024)]; UIImage *square = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) { CGFloat scale = MAX(1024 / image.size.width, 1024 / image.size.height); CGSize size = CGSizeMake(image.size.width * scale, image.size.height * scale); [image drawInRect:CGRectMake((1024 - size.width) / 2, (1024 - size.height) / 2, size.width, size.height)]; }]; NSData *data = UIImagePNGRepresentation(square); NSError *error = nil; if (data && [data writeToFile:[self.projectPath stringByAppendingPathComponent:@"AppIcon.png"] options:NSDataWritingAtomic error:&error]) { [self refreshIconPreview]; IPAShowAlert(self, @"الأيقونة", @"تم حفظ الأيقونة بعد قصها مربعة وتحويلها إلى PNG."); } else IPAShowAlert(self, @"تعذر حفظ الأيقونة", error.localizedDescription ?: @"حدث خطأ أثناء حفظ الأيقونة."); } - (void)shareIPA {
     if (!_lastIPA.length || ![NSFileManager.defaultManager fileExistsAtPath:_lastIPA]) { IPAShowAlert(self, @"لا يوجد IPA", @"ابنِ المشروع أولاً ثم شارك الملف الناتج."); return; }
     UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:_lastIPA]] applicationActivities:nil];
-    share.popoverPresentationController.sourceView = _shareButton; share.popoverPresentationController.sourceRect = _shareButton.bounds;
+    share.popoverPresentationController.sourceView = _resultsButton; share.popoverPresentationController.sourceRect = _resultsButton.bounds;
     [self presentViewController:share animated:YES completion:nil];
 }
 @end
@@ -6849,11 +6660,18 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
     config.image = [UIImage systemImageNamed:symbol];
     config.imagePadding = 10;
     config.cornerStyle = UIButtonConfigurationCornerStyleLarge;
-    config.contentInsets = NSDirectionalEdgeInsetsMake(14, 18, 14, 18);
+    config.contentInsets = NSDirectionalEdgeInsetsMake(12, 18, 12, 18);
+    config.titleLineBreakMode = NSLineBreakByTruncatingTail;
     config.baseBackgroundColor = primary ? ZSTheme.accentColor
                                          : [ZSTheme.accentColor colorWithAlphaComponent:0.14];
     config.baseForegroundColor = primary ? UIColor.whiteColor : ZSTheme.accentColor;
     button.configuration = config;
+    button.titleLabel.numberOfLines = 1;
+    button.titleLabel.adjustsFontSizeToFitWidth = YES;
+    button.titleLabel.minimumScaleFactor = 0.7;
+    [button.heightAnchor constraintEqualToConstant:54].active = YES;
+    [button setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
+    [button setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
     button.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     return button;

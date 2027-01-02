@@ -214,13 +214,7 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
                 return cell;
             }
-            case 1: return ZSAdminCell(@"text.bubble.fill", UIColor.systemOrangeColor,
-                ZSAdminLoc(@"رسالة الصيانة (عربي)", @"Maintenance Message (Arabic)"),
-                c[@"maintenanceMessageAr"] ?: @"");
-            case 2: return ZSAdminCell(@"text.bubble.fill", UIColor.systemOrangeColor,
-                ZSAdminLoc(@"رسالة الصيانة (إنجليزي)", @"Maintenance Message (English)"),
-                c[@"maintenanceMessageEn"] ?: @"");
-            case 3: {
+            case 1: {
                 // Forced update/disable version: normal users only,
                 // admin/management exempt, activates after login +
                 // account verification. Turning it off clears the
@@ -238,6 +232,12 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
                 cell.selectionStyle = UITableViewCellSelectionStyleNone;
                 return cell;
             }
+            case 2: return ZSAdminCell(@"text.bubble.fill", UIColor.systemOrangeColor,
+                ZSAdminLoc(@"رسالة الصيانة (عربي)", @"Maintenance Message (Arabic)"),
+                c[@"maintenanceMessageAr"] ?: @"");
+            case 3: return ZSAdminCell(@"text.bubble.fill", UIColor.systemOrangeColor,
+                ZSAdminLoc(@"رسالة الصيانة (إنجليزي)", @"Maintenance Message (English)"),
+                c[@"maintenanceMessageEn"] ?: @"");
             case 4: return ZSAdminCell(@"arrow.down.circle.fill", UIColor.systemBlueColor,
                 ZSAdminLoc(@"أدنى بناء مدعوم", @"Minimum Supported Build"),
                 [NSString stringWithFormat:@"%ld", (long)[c[@"minBuild"] integerValue]]);
@@ -442,10 +442,10 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
     [t deselectRowAtIndexPath:i animated:YES];
     if (i.section == 1) {
         switch (i.row) {
-            case 1: [self editConfigKey:@"maintenanceMessageAr"
+            case 2: [self editConfigKey:@"maintenanceMessageAr"
                 title:ZSAdminLoc(@"رسالة الصيانة (عربي)", @"Maintenance Message (Arabic)")
                 numeric:NO]; break;
-            case 2: [self editConfigKey:@"maintenanceMessageEn"
+            case 3: [self editConfigKey:@"maintenanceMessageEn"
                 title:ZSAdminLoc(@"رسالة الصيانة (إنجليزي)", @"Maintenance Message (English)")
                 numeric:NO]; break;
             case 4: [self editMinBuild]; break;

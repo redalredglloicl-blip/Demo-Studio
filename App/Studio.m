@@ -2137,9 +2137,33 @@ static StudioFiles *StudioProjectFilesController(NSString *root){
  UIStackView *brandText=[[UIStackView alloc]initWithArrangedSubviews:@[brandTitle,brandSub]];brandText.axis=UILayoutConstraintAxisVertical;brandText.spacing=2;
  UIStackView *brandRow=[[UIStackView alloc]initWithArrangedSubviews:@[logo,brandText]];brandRow.axis=UILayoutConstraintAxisHorizontal;brandRow.alignment=UIStackViewAlignmentCenter;brandRow.spacing=12;
  [stack addArrangedSubview:brandRow];
- [stack addArrangedSubview:Button(@"إنشاء مشروع",@"plus",self,@selector(createProject),YES)];
- UIStackView *actionRow=[[UIStackView alloc]initWithArrangedSubviews:@[Button(@"فتح مشروع",@"folder",self,@selector(openProject),NO),Button(@"تحليل ملف dylib",@"doc.text.magnifyingglass",self,@selector(openDylibAnalysis),NO)]];
- actionRow.axis=UILayoutConstraintAxisHorizontal;actionRow.distribution=UIStackViewDistributionFillEqually;actionRow.spacing=12;
+ UIButton *createButton=Button(@"إنشاء مشروع",@"plus",self,@selector(createProject),YES);
+ UIButton *openButton=Button(@"فتح مشروع",@"folder",self,@selector(openProject),NO);
+ UIButton *analyzeButton=Button(@"تحليل ملف dylib",@"doc.text.magnifyingglass",self,@selector(openDylibAnalysis),NO);
+ // Fixed equal height in Arabic and English. Without this the buttons size
+ // to their intrinsic title height: the English "Create Project" line is
+ // shorter than the Arabic one, while "Open Project"/"Analyze dylib file"
+ // wrap to two lines in the half-width row and grow taller. An explicit
+ // 54pt height on all three (the Arabic height inside the 264pt header),
+ // single-line titles that scale down then truncate, and reduced vertical
+ // content insets (so the taller Arabic line is centred, never clipped)
+ // remove all language-dependent height variance. Colours are untouched.
+ for(UIButton *button in @[createButton,openButton,analyzeButton]){
+  UIButtonConfiguration *configuration=[button.configuration copy];
+  configuration.contentInsets=NSDirectionalEdgeInsetsMake(12,18,12,18);
+  configuration.titleLineBreakMode=NSLineBreakByTruncatingTail;
+  button.configuration=configuration;
+  button.titleLabel.numberOfLines=1;
+  button.titleLabel.lineBreakMode=NSLineBreakByTruncatingTail;
+  button.titleLabel.adjustsFontSizeToFitWidth=YES;
+  button.titleLabel.minimumScaleFactor=0.7;
+  [button setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
+  [button setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisVertical];
+  [button.heightAnchor constraintEqualToConstant:54].active=YES;
+ }
+ [stack addArrangedSubview:createButton];
+ UIStackView *actionRow=[[UIStackView alloc]initWithArrangedSubviews:@[openButton,analyzeButton]];
+ actionRow.axis=UILayoutConstraintAxisHorizontal;actionRow.alignment=UIStackViewAlignmentFill;actionRow.distribution=UIStackViewDistributionFillEqually;actionRow.spacing=12;
  [stack addArrangedSubview:actionRow];
  self.tableView.tableHeaderView=header;self.navigationController.navigationBar.prefersLargeTitles=NO;
 }
@@ -2406,10 +2430,16 @@ UIViewController *TMCStudioRoot(void) {
  TFStudioTabs *tabs=[TFStudioTabs new];TFWorkspaceListNavigation *projects=[[TFWorkspaceListNavigation alloc] initWithRootViewController:[[StudioHome alloc] initWithStyle:UITableViewStyleGrouped]];
  TMCNavigationController *settings=[[TMCNavigationController alloc] initWithRootViewController:[[StudioSettings alloc] initWithStyle:UITableViewStyleInsetGrouped]];
  [projects.topViewController loadViewIfNeeded];[settings.topViewController loadViewIfNeeded];projects.tabBarItem=[[UITabBarItem alloc] initWithTitle:@"بناء dylib" image:TabIcon(@"app",YES,NO) tag:0];settings.tabBarItem=[[UITabBarItem alloc] initWithTitle:@"الإعدادات" image:TabIcon(@"gearshape.fill",NO,NO) tag:3];TMCNavigationController *tools=[[TMCNavigationController alloc]initWithRootViewController:TMCIPAToolsRoot()];tools.tabBarItem=[[UITabBarItem alloc]initWithTitle:@"أدوات IPA" image:TabIcon(@"wrench.and.screwdriver.fill",NO,NO) tag:2];TMCNavigationController *ipa=[[TMCNavigationController alloc]initWithRootViewController:TMCIPAStudioRoot()];ipa.tabBarItem=[[UITabBarItem alloc]initWithTitle:@"بناء IPA" image:TabIcon(@"hammer.fill",NO,NO) tag:1];
- // Array order is leading-to-trailing: in Arabic (RTL) بناء dylib and بناء IPA
- // sit adjacent on the right, then أدوات IPA, with الإعدادات last at the far
- // left; in English (LTR) the same order reads left-to-right.
- TMCNavigationController *ai=[[TMCNavigationController alloc]initWithRootViewController:ZSAIRootController()];ai.tabBarItem=[[UITabBarItem alloc]initWithTitle:@"الذكاء الاصطناعي" image:TabIcon(@"sparkles",NO,NO) tag:4];tabs.viewControllers=@[projects,ipa,tools,ai,settings];return tabs;
+ // Array order is leading-to-trailing, with الذكاء الاصطناعي in the centre
+ // (index 2 of 5) in both directions: in Arabic (RTL) بناء dylib and بناء IPA
+ // sit adjacent on the right, then الذكاء الاصطناعي in the middle, then
+ // أدوات IPA, with الإعدادات last at the far left; in English (LTR) the same
+ // order reads left-to-right with AI still centred and Settings last.
+ // Default selection stays index 0 (بناء dylib, files first); the tab
+ // transition derives its direction from the from/to indices and flips it
+ // for RTL, so animation follows the new order automatically. Tab item tags
+ // are stable identifiers, not positions, and are left unchanged.
+ TMCNavigationController *ai=[[TMCNavigationController alloc]initWithRootViewController:ZSAIRootController()];ai.tabBarItem=[[UITabBarItem alloc]initWithTitle:@"الذكاء الاصطناعي" image:TabIcon(@"sparkles",NO,NO) tag:4];tabs.viewControllers=@[projects,ipa,ai,tools,settings];return tabs;
 }
 UIViewController *TMCStudioHome(void){return [[StudioHome alloc] initWithStyle:UITableViewStyleGrouped];}
 #if TARGET_OS_SIMULATOR
