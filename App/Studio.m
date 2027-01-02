@@ -343,7 +343,6 @@ static NSString *OptimizationName(NSString *value){return @{@"release-speed":@"�
 @end
 static NSArray *StudioSettingSections(void){return @[
  @{@"title":@"",@"rows":@[@[@"account",@"حسابي",@"person.crop.circle.fill",@""]]},
- @{@"title":@"المظهر والألوان",@"rows":@[@[@"appearance",@"المظهر والألوان",@"paintpalette.fill",@""]]},
  @{@"title":@"البناء",@"rows":@[@[@"build",@"إعدادات البناء الافتراضية",@"hammer",@""],@[@"optimization",@"تحسين البناء",@"speedometer",@""],@[@"git",@"Git",@"point.3.connected.trianglepath.dotted",@""],@[@"swiftSDK",@"Swift SDK",@"swift",@""],@[@"swiftSDKImport",@"استيراد Swift SDK من ZIP",@"archivebox.fill",@""]]},
  @{@"title":@"الطرفية",@"rows":@[@[@"terminal",@"الطرفية",@"terminal",@""],@[@"tools",@"تثبيت الأدوات",@"shippingbox",@""]]},
  @{@"title":@"التقارير",@"rows":@[@[@"headers",@"ملفات ترويسة IPA",@"doc.text.magnifyingglass",@""],@[@"crash",@"تحليل الأعطال",@"waveform.path.ecg",@""]]},
@@ -377,7 +376,6 @@ static NSString *ZSDeveloperUsername(void){
  if([key isEqual:@"language"])c.detailTextLabel.text=ZSStudioLanguageIsEnglish()?@"English":@"العربية";
  if([key isEqual:@"developer"])c.detailTextLabel.text=ZSDeveloperUsername();
  if([key isEqual:@"swiftSDK"]||[key isEqual:@"swiftSDKImport"])c.detailTextLabel.text=ZSSwiftSDKManager.sharedManager.statusText;
- if([key isEqual:@"appearance"])c.detailTextLabel.text=@[@"تلقائي",@"داكن",@"فاتح"][[ZSTheme appearanceMode]];
  if([key isEqual:@"account"]){c.textLabel.font=[UIFont systemFontOfSize:21 weight:UIFontWeightSemibold];c.detailTextLabel.font=[UIFont systemFontOfSize:14];c.detailTextLabel.text=ZSAccountSubtitle();[ZSTheme styleIconView:c.imageView color:[ZSTheme colorForKey:key] size:64];}
  
  
@@ -392,7 +390,6 @@ static NSString *ZSDeveloperUsername(void){
  else if([key isEqual:@"tools"])page=ZSTerminalISHToolsController(nil);
  else if([key isEqual:@"headers"])page=ZSTerminalClassDumpController();
  else if([key isEqual:@"crash"])page=[[StudioCrashTools alloc]initWithStyle:UITableViewStyleInsetGrouped];
- else if([key isEqual:@"appearance"])page=ZSAppearanceController();
  else if([key isEqual:@"language"])page=ZSStudioLanguageController();
  else if([key isEqual:@"swiftSDK"])page=[ZSSwiftSDKManager.sharedManager downloadViewController];
  else if([key isEqual:@"swiftSDKImport"])page=[ZSSwiftSDKManager.sharedManager importViewController];
@@ -555,6 +552,14 @@ static NSDictionary *StudioPendingMove;
  UIBarButtonItem *item=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:symbol] style:UIBarButtonItemStylePlain target:self action:action];
  item.accessibilityLabel=label;return item;
 }
+- (UIButton *)projectToolbarButton:(NSString *)symbol label:(NSString *)label action:(SEL)action{
+ UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
+ [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+ button.tintColor=[symbol isEqual:@"play.fill"]?ZSTheme.accentColor:UIColor.labelColor;
+ button.accessibilityLabel=label;
+ [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+ return button;
+}
 - (void)runProjectAction:(NSString *)action{ if(self.projectAction)self.projectAction(self,action); }
 - (void)projectBuild{ [self runProjectAction:@"build"]; }
 - (void)projectResults{ [self runProjectAction:@"results"]; }
@@ -651,12 +656,12 @@ static NSDictionary *StudioPendingMove;
   UIBarButtonItem *space=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil];
   self.toolbarItems=@[cancel,space,here];
  }else if(self.projectRoot){
-  self.navigationItem.rightBarButtonItems=@[
-   [self projectBarItem:@"play.fill" label:@"بناء" action:@selector(projectBuild)],
-   [self projectBarItem:@"shippingbox" label:@"نتائج البناء" action:@selector(projectResults)],
-   [self projectBarItem:@"terminal" label:@"الطرفية" action:@selector(projectTerminal)],
-   [self projectBarItem:@"folder" label:@"ملفات المشروع" action:@selector(projectFilesHome)],
-   [self projectBarItem:@"ellipsis.circle" label:@"عمليات المشروع" action:@selector(projectMenu)]];
+  self.navigationItem.rightBarButtonItems=@[[ZSTheme scrollableToolbarItemWithButtons:@[
+   [self projectToolbarButton:@"play.fill" label:@"بناء" action:@selector(projectBuild)],
+   [self projectToolbarButton:@"shippingbox" label:@"نتائج البناء" action:@selector(projectResults)],
+   [self projectToolbarButton:@"terminal" label:@"الطرفية" action:@selector(projectTerminal)],
+   [self projectToolbarButton:@"folder" label:@"ملفات المشروع" action:@selector(projectFilesHome)],
+   [self projectToolbarButton:@"ellipsis.circle" label:@"عمليات المشروع" action:@selector(projectMenu)]] visibleWidth:168]];
   self.toolbarItems=@[];
  }else{
   self.navigationItem.rightBarButtonItems=self.addButton?@[select,self.addButton]:@[select];
@@ -850,11 +855,10 @@ static NSDictionary *StudioPendingMove;
  if(projectHeader){
   UILabel *info=Label([self projectInfoText],15,YES);info.numberOfLines=2;info.textAlignment=NSTextAlignmentRight;info.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
   [headerStack addArrangedSubview:info];
-  UIStackView *actions=[UIStackView new];actions.axis=UILayoutConstraintAxisHorizontal;actions.spacing=8;actions.distribution=UIStackViewDistributionFillEqually;actions.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
-  [actions addArrangedSubview:[self projectHeaderButton:@"بناء" symbol:@"play.fill" color:ZSTheme.accentColor action:@selector(projectBuild)]];
-  [actions addArrangedSubview:[self projectHeaderButton:@"نتائج البناء" symbol:@"shippingbox.fill" color:UIColor.systemGreenColor action:@selector(projectResults)]];
-  [actions addArrangedSubview:[self projectHeaderButton:@"فحص الأخطاء" symbol:@"checkmark.shield.fill" color:UIColor.systemOrangeColor action:@selector(projectCheck)]];
-  [headerStack addArrangedSubview:actions];
+  UIStackView *actions=[UIStackView new];actions.axis=UILayoutConstraintAxisHorizontal;actions.spacing=8;actions.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;actions.translatesAutoresizingMaskIntoConstraints=NO;
+  for(UIButton *b in @[[self projectHeaderButton:@"بناء" symbol:@"play.fill" color:ZSTheme.accentColor action:@selector(projectBuild)],[self projectHeaderButton:@"نتائج البناء" symbol:@"shippingbox.fill" color:UIColor.systemGreenColor action:@selector(projectResults)],[self projectHeaderButton:@"فحص الأخطاء" symbol:@"checkmark.shield.fill" color:UIColor.systemOrangeColor action:@selector(projectCheck)]]){[b.widthAnchor constraintEqualToConstant:152].active=YES;[actions addArrangedSubview:b];}
+  UIScrollView *actionsScroll=[UIScrollView new];[ZSTheme configureHorizontalToolbarScrollView:actionsScroll];actionsScroll.translatesAutoresizingMaskIntoConstraints=NO;[actionsScroll.heightAnchor constraintEqualToConstant:46].active=YES;[actionsScroll addSubview:actions];[NSLayoutConstraint activateConstraints:@[[actions.leadingAnchor constraintEqualToAnchor:actionsScroll.contentLayoutGuide.leadingAnchor],[actions.trailingAnchor constraintEqualToAnchor:actionsScroll.contentLayoutGuide.trailingAnchor],[actions.topAnchor constraintEqualToAnchor:actionsScroll.contentLayoutGuide.topAnchor],[actions.bottomAnchor constraintEqualToAnchor:actionsScroll.contentLayoutGuide.bottomAnchor],[actions.heightAnchor constraintEqualToAnchor:actionsScroll.frameLayoutGuide.heightAnchor]]];
+  [headerStack addArrangedSubview:actionsScroll];
  }
  [headerStack addArrangedSubview:self.sortControl];
  self.tableView.tableHeaderView=header;
@@ -1199,6 +1203,10 @@ NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
 }
 
 @interface StudioEditor : UIViewController
+- (UIButton *)makeBuildButton;
+- (UIButton *)makeResultsButton;
+- (UIButton *)makeTerminalButton;
+- (UIButton *)editorToolbarButton:(NSString *)symbol label:(NSString *)label action:(SEL)action;
 @property NSString *root;
 @property NSString *filename;
 @property IPAProEditorViewController *proEditor;
@@ -1251,9 +1259,9 @@ NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
 @property NSString *snapshot;
 @end
 @implementation StudioEditor
-- (void)viewDidLoad { [super viewDidLoad];ApplyTheme(self);self.title=ProjectName(self.root);self.view.backgroundColor=ZSTheme.backgroundColor;self.engine=[CompilerController new];[self.engine loadViewIfNeeded];self.engine.importedProject=self.root;self.engine.lastBuild=nil;NSString *previousBuild=[NSUserDefaults.standardUserDefaults stringForKey:[@"StudioBuild-" stringByAppendingString:self.root.lastPathComponent]];if(previousBuild)self.engine.lastBuild=[Docs() stringByAppendingPathComponent:previousBuild];self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"house"] style:UIBarButtonItemStylePlain target:self action:@selector(home)];self.navigationItem.leftItemsSupplementBackButton=YES;self.navigationItem.rightBarButtonItems=@[[self makeBuildButton],[self makeResultsButton],[self makeTerminalButton],[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"folder"] style:UIBarButtonItemStylePlain target:self action:@selector(files)],[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"ellipsis.circle"] style:UIBarButtonItemStylePlain target:self action:@selector(menu)]];
+- (void)viewDidLoad { [super viewDidLoad];ApplyTheme(self);self.title=ProjectName(self.root);self.view.backgroundColor=ZSTheme.backgroundColor;self.engine=[CompilerController new];[self.engine loadViewIfNeeded];self.engine.importedProject=self.root;self.engine.lastBuild=nil;NSString *previousBuild=[NSUserDefaults.standardUserDefaults stringForKey:[@"StudioBuild-" stringByAppendingString:self.root.lastPathComponent]];if(previousBuild)self.engine.lastBuild=[Docs() stringByAppendingPathComponent:previousBuild];self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"house"] style:UIBarButtonItemStylePlain target:self action:@selector(home)];self.navigationItem.leftItemsSupplementBackButton=YES;self.navigationItem.rightBarButtonItems=@[[ZSTheme scrollableToolbarItemWithButtons:@[[self makeBuildButton],[self makeResultsButton],[self makeTerminalButton],[self editorToolbarButton:@"folder" label:@"ملفات المشروع" action:@selector(files)],[self editorToolbarButton:@"ellipsis.circle" label:@"عمليات المشروع" action:@selector(menu)]] visibleWidth:168]];
  UIStackView *s=Stack(self.view);self.layout=s;s.spacing=0;[NSLayoutConstraint activateConstraints:@[[s.leadingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.leadingAnchor constant:0],[s.trailingAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.trailingAnchor constant:0],[s.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:0],[s.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor constant:0]]];
- self.documentPositions=[NSMutableDictionary new];self.draftQueue=dispatch_queue_create("studio.draft",DISPATCH_QUEUE_SERIAL);self.opened=[NSMutableArray new];self.tabScroll=[UIScrollView new];self.tabScroll.showsHorizontalScrollIndicator=NO;self.tabRow=[[UIStackView alloc] initWithFrame:CGRectZero];self.tabRow.axis=UILayoutConstraintAxisHorizontal;self.tabRow.spacing=0;self.tabRow.translatesAutoresizingMaskIntoConstraints=NO;[self.tabScroll addSubview:self.tabRow];[NSLayoutConstraint activateConstraints:@[[self.tabRow.leadingAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.leadingAnchor],[self.tabRow.trailingAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.trailingAnchor],[self.tabRow.topAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.topAnchor],[self.tabRow.bottomAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.bottomAnchor],[self.tabRow.heightAnchor constraintEqualToAnchor:self.tabScroll.frameLayoutGuide.heightAnchor],[self.tabScroll.heightAnchor constraintEqualToConstant:44]]];UIView *tabBar=[UIView new];[tabBar.heightAnchor constraintEqualToConstant:44].active=YES;[s addArrangedSubview:tabBar];self.tabScroll.translatesAutoresizingMaskIntoConstraints=NO;[tabBar addSubview:self.tabScroll];self.closeAllButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.closeAllButton setImage:[UIImage systemImageNamed:@"xmark.square"] forState:UIControlStateNormal];self.closeAllButton.accessibilityLabel=@"اغلقوا جميع المتاجر";self.closeAllButton.tintColor=UIColor.secondaryLabelColor;self.closeAllButton.translatesAutoresizingMaskIntoConstraints=NO;[self.closeAllButton addTarget:self action:@selector(closeAllFiles) forControlEvents:UIControlEventTouchUpInside];[tabBar addSubview:self.closeAllButton];[NSLayoutConstraint activateConstraints:@[[self.tabScroll.leadingAnchor constraintEqualToAnchor:tabBar.leadingAnchor],[self.tabScroll.topAnchor constraintEqualToAnchor:tabBar.topAnchor],[self.tabScroll.bottomAnchor constraintEqualToAnchor:tabBar.bottomAnchor],[self.tabScroll.trailingAnchor constraintEqualToAnchor:self.closeAllButton.leadingAnchor],[self.closeAllButton.trailingAnchor constraintEqualToAnchor:tabBar.trailingAnchor],[self.closeAllButton.topAnchor constraintEqualToAnchor:tabBar.topAnchor],[self.closeAllButton.bottomAnchor constraintEqualToAnchor:tabBar.bottomAnchor],[self.closeAllButton.widthAnchor constraintEqualToConstant:44]]];
+ self.documentPositions=[NSMutableDictionary new];self.draftQueue=dispatch_queue_create("studio.draft",DISPATCH_QUEUE_SERIAL);self.opened=[NSMutableArray new];self.tabScroll=[UIScrollView new];[ZSTheme configureHorizontalToolbarScrollView:self.tabScroll];self.tabRow=[[UIStackView alloc] initWithFrame:CGRectZero];self.tabRow.axis=UILayoutConstraintAxisHorizontal;self.tabRow.spacing=0;self.tabRow.translatesAutoresizingMaskIntoConstraints=NO;[self.tabScroll addSubview:self.tabRow];[NSLayoutConstraint activateConstraints:@[[self.tabRow.leadingAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.leadingAnchor],[self.tabRow.trailingAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.trailingAnchor],[self.tabRow.topAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.topAnchor],[self.tabRow.bottomAnchor constraintEqualToAnchor:self.tabScroll.contentLayoutGuide.bottomAnchor],[self.tabRow.heightAnchor constraintEqualToAnchor:self.tabScroll.frameLayoutGuide.heightAnchor],[self.tabScroll.heightAnchor constraintEqualToConstant:44]]];UIView *tabBar=[UIView new];[tabBar.heightAnchor constraintEqualToConstant:44].active=YES;[s addArrangedSubview:tabBar];self.tabScroll.translatesAutoresizingMaskIntoConstraints=NO;[tabBar addSubview:self.tabScroll];self.closeAllButton=[UIButton buttonWithType:UIButtonTypeSystem];[self.closeAllButton setImage:[UIImage systemImageNamed:@"xmark.square"] forState:UIControlStateNormal];self.closeAllButton.accessibilityLabel=@"اغلقوا جميع المتاجر";self.closeAllButton.tintColor=UIColor.secondaryLabelColor;self.closeAllButton.translatesAutoresizingMaskIntoConstraints=NO;[self.closeAllButton addTarget:self action:@selector(closeAllFiles) forControlEvents:UIControlEventTouchUpInside];[tabBar addSubview:self.closeAllButton];[NSLayoutConstraint activateConstraints:@[[self.tabScroll.leadingAnchor constraintEqualToAnchor:tabBar.leadingAnchor],[self.tabScroll.topAnchor constraintEqualToAnchor:tabBar.topAnchor],[self.tabScroll.bottomAnchor constraintEqualToAnchor:tabBar.bottomAnchor],[self.tabScroll.trailingAnchor constraintEqualToAnchor:self.closeAllButton.leadingAnchor],[self.closeAllButton.trailingAnchor constraintEqualToAnchor:tabBar.trailingAnchor],[self.closeAllButton.topAnchor constraintEqualToAnchor:tabBar.topAnchor],[self.closeAllButton.bottomAnchor constraintEqualToAnchor:tabBar.bottomAnchor],[self.closeAllButton.widthAnchor constraintEqualToConstant:44]]];
  self.tabScroll.backgroundColor=UIColor.secondarySystemBackgroundColor;
  UIView *meta=[UIView new];[meta.heightAnchor constraintEqualToConstant:32].active=YES;[s addArrangedSubview:meta];
  self.language=Label(@"OBJECTIVE-C",9,YES);self.language.font=[UIFont monospacedSystemFontOfSize:9 weight:UIFontWeightMedium];self.language.textColor=UIColor.secondaryLabelColor;
@@ -1266,19 +1274,25 @@ NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
  [NSLayoutConstraint activateConstraints:@[[self.emptyLabel.centerXAnchor constraintEqualToAnchor:code.centerXAnchor],[self.emptyLabel.centerYAnchor constraintEqualToAnchor:code.centerYAnchor]]];
  self.diagnosticHint=Label(@"",11,NO);self.diagnosticHint.numberOfLines=2;self.diagnosticHint.backgroundColor=UIColor.secondarySystemBackgroundColor;self.diagnosticHint.textColor=UIColor.secondaryLabelColor;self.diagnosticHint.translatesAutoresizingMaskIntoConstraints=NO;self.diagnosticHint.hidden=YES;[code addSubview:self.diagnosticHint];[NSLayoutConstraint activateConstraints:@[[self.diagnosticHint.leadingAnchor constraintEqualToAnchor:code.leadingAnchor constant:12],[self.diagnosticHint.trailingAnchor constraintEqualToAnchor:code.trailingAnchor constant:-12],[self.diagnosticHint.bottomAnchor constraintEqualToAnchor:code.bottomAnchor constant:-8]]];
  UIView *accessory=[UIView new];accessory.translatesAutoresizingMaskIntoConstraints=NO;[accessory.heightAnchor constraintEqualToConstant:48].active=YES;
- UIStackView *tools=[UIStackView new];tools.axis=UILayoutConstraintAxisHorizontal;tools.distribution=UIStackViewDistributionFillEqually;tools.translatesAutoresizingMaskIntoConstraints=NO;[accessory addSubview:tools];
+ UIStackView *tools=[UIStackView new];tools.axis=UILayoutConstraintAxisHorizontal;tools.spacing=8;tools.translatesAutoresizingMaskIntoConstraints=NO;
+  UIScrollView *toolsScroll=[UIScrollView new];[ZSTheme configureHorizontalToolbarScrollView:toolsScroll];toolsScroll.translatesAutoresizingMaskIntoConstraints=NO;[accessory addSubview:toolsScroll];[toolsScroll addSubview:tools];
  NSArray *toolSymbols=@[@"terminal",@"magnifyingglass",@"keyboard.chevron.compact.up"];
  NSArray *toolLabels=@[@"سجل البناء",@"بحث واستبدال",@"لوحة المفاتيح"];
  NSArray *toolActions=@[NSStringFromSelector(@selector(toggleLog)),NSStringFromSelector(@selector(search)),NSStringFromSelector(@selector(toggleKeyboard))];
  for(NSUInteger i=0;i<toolSymbols.count;i++){
-  UIButton *button=[UIButton buttonWithType:UIButtonTypeCustom];
+  UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
   [button setImage:[UIImage systemImageNamed:toolSymbols[i]]?:[UIImage systemImageNamed:@"keyboard"] forState:UIControlStateNormal];
-  button.tintColor=UIColor.secondaryLabelColor;button.accessibilityLabel=toolLabels[i];
+   [button setTitle:toolLabels[i] forState:UIControlStateNormal];
+   button.titleLabel.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+   button.backgroundColor=[ZSTheme.accentColor colorWithAlphaComponent:0.12];
+   button.layer.cornerRadius=12;button.layer.cornerCurve=kCACornerCurveContinuous;button.clipsToBounds=YES;
+   [button.widthAnchor constraintEqualToConstant:152].active=YES;
+   button.tintColor=ZSTheme.accentColor;[button setTitleColor:ZSTheme.accentColor forState:UIControlStateNormal];button.accessibilityLabel=toolLabels[i];
   [button addTarget:self action:NSSelectorFromString(toolActions[i]) forControlEvents:UIControlEventTouchUpInside];
   [tools addArrangedSubview:button];
   if(i==0)self.logToggleItem=button;if(i==2)self.dismissKeyboardItem=button;
  }
- [NSLayoutConstraint activateConstraints:@[[tools.leadingAnchor constraintEqualToAnchor:accessory.leadingAnchor],[tools.trailingAnchor constraintEqualToAnchor:accessory.trailingAnchor],[tools.topAnchor constraintEqualToAnchor:accessory.topAnchor],[tools.bottomAnchor constraintEqualToAnchor:accessory.bottomAnchor]]];
+  [NSLayoutConstraint activateConstraints:@[[toolsScroll.leadingAnchor constraintEqualToAnchor:accessory.leadingAnchor constant:12],[toolsScroll.trailingAnchor constraintEqualToAnchor:accessory.trailingAnchor constant:-12],[toolsScroll.topAnchor constraintEqualToAnchor:accessory.topAnchor constant:4],[toolsScroll.bottomAnchor constraintEqualToAnchor:accessory.bottomAnchor constant:-4],[tools.leadingAnchor constraintEqualToAnchor:toolsScroll.contentLayoutGuide.leadingAnchor],[tools.trailingAnchor constraintEqualToAnchor:toolsScroll.contentLayoutGuide.trailingAnchor],[tools.topAnchor constraintEqualToAnchor:toolsScroll.contentLayoutGuide.topAnchor],[tools.bottomAnchor constraintEqualToAnchor:toolsScroll.contentLayoutGuide.bottomAnchor],[tools.heightAnchor constraintEqualToAnchor:toolsScroll.frameLayoutGuide.heightAnchor]]];
  UIView *console=[UIView new];self.consolePanel=console;console.backgroundColor=UIColor.secondarySystemBackgroundColor;[s addArrangedSubview:console];NSLayoutConstraint *consoleHeight=[console.heightAnchor constraintEqualToConstant:104];consoleHeight.priority=999;consoleHeight.active=YES;
  self.logIcon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"terminal"]];self.logIcon.tintColor=UIColor.labelColor;self.logTitle=Label(@"سجل البناء",13,YES);self.logTitle.numberOfLines=1;self.logDetail=Label(@"نحن جاهزون التعليقات المجمّعة ستكون هنا.",10,NO);self.logDetail.font=[UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];self.logDetail.textColor=UIColor.secondaryLabelColor;self.logDetail.numberOfLines=1;self.logDetail.userInteractionEnabled=YES;UILongPressGestureRecognizer *copyError=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(copyBuildError:)];[self.logDetail addGestureRecognizer:copyError];
  UIImageView *expand=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.up"]];expand.tintColor=UIColor.secondaryLabelColor;
@@ -1530,7 +1544,8 @@ NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
  [self.navigationController pushViewController:v animated:YES];
 }
 - (void)sourceControl{if(self.busy){Message(self,@"البناء الجاري",@"يرجى الانتظار حتى الانتهاء من البناء قبل تنفيذ عمليات غيت.");return;}[self.proEditor resignEditor];if(![self save])return;__weak typeof(self) weak=self;UIViewController *v=TMCGitController(self.root,^{StudioEditor *editor=weak;if(!editor)return;editor.diagnosticsStamp=nil;editor.cachedDiagnostics=nil;if(editor.editorVisible){if(editor.filename&&![NSFileManager.defaultManager fileExistsAtPath:Child(editor.root,editor.filename)])[editor showEmptyEditor];else[editor recheckDisk];editor.title=ProjectName(editor.root);}});[self.navigationController pushViewController:v animated:YES];}
-- (UIBarButtonItem *)makeTerminalButton{UIBarButtonItem *button=[[UIBarButtonItem alloc]initWithImage:[UIImage systemImageNamed:@"terminal"] style:UIBarButtonItemStylePlain target:self action:@selector(openLinuxTerminal)];button.accessibilityLabel=@"محطة طرفية من طراز Linux";button.accessibilityIdentifier=@"project-linux-terminal";return button;}
+- (UIButton *)editorToolbarButton:(NSString *)symbol label:(NSString *)label action:(SEL)action{UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];[button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];button.tintColor=UIColor.labelColor;button.accessibilityLabel=label;[button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];return button;}
+- (UIButton *)makeTerminalButton{UIButton *button=[self editorToolbarButton:@"terminal" label:@"الطرفية" action:@selector(openLinuxTerminal)];button.accessibilityIdentifier=@"project-linux-terminal";return button;}
 - (void)openLinuxTerminal {[self endEditing];if(![self save])return;OpenLinuxProjectTerminal(self,self.root);}
 - (void)menu{[self endEditing];UIAlertController *a=[UIAlertController alertControllerWithTitle:@"عمليات المشروع" message:self.filename preferredStyle:UIAlertControllerStyleActionSheet];NSArray *titles=@[@"ملف جديد",@"إعادة تسمية الملف الحالي",@"إعدادات المشروع",@"فحص الأخطاء قبل البناء",@"تشخيص البناء",@"بحث واستبدال",@"مشاركة الملف الحالي",@"نتائج البناء",@"Git"];for(NSUInteger n=0;n<titles.count;n++)[a addAction:[UIAlertAction actionWithTitle:titles[n] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){if(n<2)[self fileDialog:n==1];if(n==2)[self projectSettings];if(n==3)[self preBuildCheck];if(n==4)[self diagnostics];if(n==5)[self search];if(n==6)[self shareSource];if(n==7)[self viewBuildResults];if(n==8)[self sourceControl];}]];[a addAction:[UIAlertAction actionWithTitle:@"إلغاء" style:UIAlertActionStyleCancel handler:nil]];a.popoverPresentationController.barButtonItem=self.navigationItem.rightBarButtonItems.lastObject;[self presentViewController:a animated:YES completion:nil];}
 - (void)projectSettings{if(![self save])return;StudioProjectSettings *v=[[StudioProjectSettings alloc] initWithStyle:UITableViewStyleInsetGrouped];v.root=self.root;__weak typeof(self) weakSelf=self;v.completion=^{StudioEditor *editor=weakSelf;if(editor)editor.title=ProjectName(editor.root);};[self.navigationController pushViewController:v animated:YES];}
@@ -1577,7 +1592,7 @@ NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
 - (void)shareURLs:(NSArray *)urls from:(UIBarButtonItem *)bar{if(!urls.count){Message(self,@"ليس بعد",@"من فضلك أكمل البناء أولاً.");return;}UIActivityViewController *v=[[UIActivityViewController alloc] initWithActivityItems:urls applicationActivities:nil];v.popoverPresentationController.barButtonItem=bar;if(!bar){v.popoverPresentationController.sourceView=self.view;v.popoverPresentationController.sourceRect=CGRectMake(self.view.bounds.size.width/2,self.view.bounds.size.height-80,1,1);}[self presentViewController:v animated:YES completion:nil];}
 - (void)shareBuild{if(!self.engine.lastBuild){Message(self,@"ليس بعد",@"من فضلك أكمل البناء أولاً.");return;}NSMutableArray *urls=[NSMutableArray new];NSData *rd=[NSData dataWithContentsOfFile:[self.engine.lastBuild stringByAppendingPathComponent:@"report.json"]];NSDictionary *report=rd?[NSJSONSerialization JSONObjectWithData:rd options:0 error:nil]:nil;NSMutableArray *names=[@[@"report.json",@"build.log",@"symbols.json",@"provenance.json",@"filter.plist",@"control"] mutableCopy];NSArray *named=report[@"namedArtifacts"];if([named isKindOfClass:NSArray.class]&&named.count)[names addObjectsFromArray:named];else[names addObjectsFromArray:@[@"Smoke.dylib",@"MobileTweak.deb"]];for(NSString *f in names){NSString *p=[self.engine.lastBuild stringByAppendingPathComponent:f];if(p&&[NSFileManager.defaultManager fileExistsAtPath:p])[urls addObject:[NSURL fileURLWithPath:p]];}[self shareURLs:urls from:self.navigationItem.rightBarButtonItems.lastObject];}
 
-- (UIBarButtonItem *)makeResultsButton{
+- (UIButton *)makeResultsButton{
  UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
  [button setImage:[UIImage systemImageNamed:@"shippingbox"] forState:UIControlStateNormal];
  button.accessibilityLabel=@"نتائج البناء";
@@ -1585,7 +1600,7 @@ NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
  UIView *badge=[UIView new];badge.backgroundColor=UIColor.systemRedColor;badge.layer.cornerRadius=5;badge.translatesAutoresizingMaskIntoConstraints=NO;badge.hidden=YES;badge.userInteractionEnabled=NO;
  [button addSubview:badge];self.resultsBadge=badge;
  [NSLayoutConstraint activateConstraints:@[[badge.widthAnchor constraintEqualToConstant:10],[badge.heightAnchor constraintEqualToConstant:10],[badge.topAnchor constraintEqualToAnchor:button.topAnchor constant:2],[badge.trailingAnchor constraintEqualToAnchor:button.trailingAnchor constant:-2]]];
- return [[UIBarButtonItem alloc] initWithCustomView:button];
+ button.tintColor=UIColor.labelColor;return button;
 }
 - (void)showPreBuildIssues:(NSArray *)issues{
  StudioDiagnostics *v=[[StudioDiagnostics alloc] initWithStyle:UITableViewStylePlain];
@@ -1601,17 +1616,17 @@ NSArray<NSDictionary *> *TMCPreBuildDiagnostics(NSString *root){
  if(!issues.count){Message(self,@"فحص الأخطاء قبل البناء",@"لا أخطاء بنيوية ظاهرة. الفحص لا يغني عن المترجم؛ أخطاء التجميع تظهر بعد البناء في تشخيص البناء.");return;}
  [self showPreBuildIssues:issues];
 }
-- (UIBarButtonItem *)makeBuildButton{
+- (UIButton *)makeBuildButton{
  __weak typeof(self) w=self;
  UIAction *build=[UIAction actionWithTitle:@"بناء" image:[UIImage systemImageNamed:@"play.fill"] identifier:nil handler:^(UIAction *a){[w build];}];
  UIAction *clean=[UIAction actionWithTitle:@"بناء نظيف" image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *a){[w cleanBuildCache];}];
  UIAction *rebuild=[UIAction actionWithTitle:@"إعادة البناء بعد التنظيف" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(UIAction *a){if([w cleanBuildCache])[w build];}];
  UIAction *view=[UIAction actionWithTitle:@"View Build Results" image:[UIImage systemImageNamed:@"shippingbox"] identifier:nil handler:^(UIAction *a){[w viewBuildResults];}];
  UIAction *results=[UIAction actionWithTitle:@"نتائج بناء الحصة" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil handler:^(UIAction *a){[w shareBuild];}];
- UIBarButtonItem *button=[[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"play.fill"] style:UIBarButtonItemStylePlain target:nil action:nil];button.accessibilityLabel=@"عمليات البناء";button.menu=[UIMenu menuWithTitle:@"عمليات البناء" children:@[build,[UIAction actionWithTitle:@"بناء الاستعداد" image:[UIImage systemImageNamed:@"stop.circle"] identifier:nil handler:^(UIAction *a){[w cancelPreparingBuild];}],clean,rebuild,view,results]];return button;
+ UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];[button setImage:[UIImage systemImageNamed:@"play.fill"] forState:UIControlStateNormal];button.tintColor=ZSTheme.accentColor;button.accessibilityLabel=@"عمليات البناء";button.menu=[UIMenu menuWithTitle:@"عمليات البناء" children:@[build,[UIAction actionWithTitle:@"بناء الاستعداد" image:[UIImage systemImageNamed:@"stop.circle"] identifier:nil handler:^(UIAction *a){[w cancelPreparingBuild];}],clean,rebuild,view,results]];button.showsMenuAsPrimaryAction=YES;return button;
 }
 - (void)viewBuildResults{if(!self.engine.lastBuild){Message(self,@"نتائج البناء",@"ابنِ المشروع أولاً، وبعدها تظهر النتائج هنا.");return;}self.resultsBadge.hidden=YES;self.resultsBanner.hidden=YES;StudioBuildResults *v=[[StudioBuildResults alloc] initWithStyle:UITableViewStyleInsetGrouped];v.directory=self.engine.lastBuild;v.projectName=ProjectName(self.root);[self.navigationController pushViewController:v animated:YES];}
-- (void)updateLogVisibility{BOOL shown=self.logVisible&&!self.keyboardVisible;self.consolePanel.hidden=!shown;[self.logToggleItem setImage:[UIImage systemImageNamed:shown?@"chevron.down.square.fill":@"terminal"]?:[UIImage systemImageNamed:shown?@"terminal.fill":@"terminal"] forState:UIControlStateNormal];self.logToggleItem.tintColor=shown?UIColor.labelColor:UIColor.secondaryLabelColor;self.logToggleItem.accessibilityLabel=shown?@"مخبأ":@"طراز Build Log";self.logToggleItem.accessibilityValue=shown?@"مخزي":@"Hidden";}
+- (void)updateLogVisibility{BOOL shown=self.logVisible&&!self.keyboardVisible;self.consolePanel.hidden=!shown;[self.logToggleItem setImage:[UIImage systemImageNamed:shown?@"chevron.down.square.fill":@"terminal"]?:[UIImage systemImageNamed:shown?@"terminal.fill":@"terminal"] forState:UIControlStateNormal];self.logToggleItem.tintColor=ZSTheme.accentColor;self.logToggleItem.accessibilityLabel=shown?@"مخبأ":@"طراز Build Log";self.logToggleItem.accessibilityValue=shown?@"مخزي":@"Hidden";}
 - (void)toggleLog{
  self.logVisible=self.consolePanel.hidden;
  if(self.logVisible)[self endEditing];
@@ -2234,7 +2249,7 @@ static StudioFiles *StudioProjectFilesController(NSString *root){
  if(!self.allProjects&&!self.trashMode){UIButton *all=[UIButton buttonWithType:UIButtonTypeSystem];[all setTitle:@"جميع المشاريع" forState:UIControlStateNormal];all.accessibilityLabel=@"جميع المشاريع";all.titleLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightMedium];all.tintColor=PrimaryTint();all.translatesAutoresizingMaskIntoConstraints=NO;[all addTarget:self action:@selector(showAllProjects) forControlEvents:UIControlEventTouchUpInside];[header addSubview:all];[NSLayoutConstraint activateConstraints:@[[all.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-22],[all.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],[all.heightAnchor constraintEqualToConstant:44],[label.trailingAnchor constraintLessThanOrEqualToAnchor:all.leadingAnchor constant:-12]]];}return header;
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)section{return self.trashMode?ZSStudioLocalized(@"تُحذف المشاريع من المهملات نهائياً بعد سبعة أيام."):nil;}
-- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i{UITableViewCell *c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];if(!self.recent.count){c.textLabel.text=self.trashMode?@"المهملات فارغة":@"لا توجد مشاريع بعد";c.detailTextLabel.text=self.trashMode?@"":@"أنشئ مشروعك الأول من الزر أعلاه";c.textLabel.font=[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];c.textLabel.textColor=UIColor.secondaryLabelColor;c.imageView.image=[UIImage systemImageNamed:self.trashMode?@"trash":@"folder.badge.plus"];[ZSTheme styleIconView:c.imageView color:self.trashMode?UIColor.systemRedColor:UIColor.systemBlueColor];c.selectionStyle=UITableViewCellSelectionStyleNone;return c;}NSArray *rows=self.allProjects&&!self.trashMode?self.visibleProjects:self.recent;if(i.row>=rows.count){c.textLabel.text=self.projectSearch.searchBar.text.length?@"لا توجد مشاريع":@"لا توجد مشاريع";c.textLabel.textColor=UIColor.secondaryLabelColor;return c;}NSString *p=rows[i.row];c.textLabel.text=ProjectName(p);c.textLabel.font=[UIFont systemFontOfSize:16 weight:UIFontWeightMedium];NSDate *date=self.saveDates[p];NSString *saved=SavedTimeLabel(date,NSDate.date);NSUInteger files=[self.projectFileCounts[p] unsignedIntegerValue];c.detailTextLabel.text=[NSString stringWithFormat:@"%@ · %lu ملفاً · آخر حفظ %@",[Config(p)[@"package"] isEqual:@NO]?@"مكتبة ديناميكية":@"مشروع Logos",(unsigned long)files,saved];c.detailTextLabel.numberOfLines=2;c.detailTextLabel.font=[UIFont systemFontOfSize:11];if(date){NSDateFormatter *exact=[NSDateFormatter new];exact.dateFormat=@"yyyy-MM-dd HH:mm";c.accessibilityValue=[@"آخر حفظ " stringByAppendingString:[exact stringFromDate:date]];}c.detailTextLabel.textColor=UIColor.secondaryLabelColor;c.imageView.image=[ZSTheme avatarImageForName:ProjectName(p) size:56];c.textLabel.font=[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];if(self.selectionMode){c.accessoryView=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:[self.selectedProjects containsObject:p]?@"checkmark.circle.fill":@"circle"]];((UIImageView *)c.accessoryView).tintColor=UIColor.secondaryLabelColor;}c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i{UITableViewCell *c=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];if(!self.recent.count){c.textLabel.text=self.trashMode?@"المهملات فارغة":@"لا توجد مشاريع بعد";c.detailTextLabel.text=self.trashMode?@"":@"أنشئ مشروعك الأول من الزر أعلاه";c.textLabel.font=[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];c.textLabel.textColor=UIColor.secondaryLabelColor;c.imageView.image=[UIImage systemImageNamed:self.trashMode?@"trash":@"folder.badge.plus"];[ZSTheme styleIconView:c.imageView color:self.trashMode?UIColor.systemRedColor:UIColor.systemBlueColor];c.selectionStyle=UITableViewCellSelectionStyleNone;return c;}NSArray *rows=self.allProjects&&!self.trashMode?self.visibleProjects:self.recent;if(i.row>=rows.count){c.textLabel.text=self.projectSearch.searchBar.text.length?@"لا توجد مشاريع":@"لا توجد مشاريع";c.textLabel.textColor=UIColor.secondaryLabelColor;return c;}NSString *p=rows[i.row];c.textLabel.text=ProjectName(p);c.textLabel.font=[UIFont systemFontOfSize:16 weight:UIFontWeightMedium];NSDate *date=self.saveDates[p];NSString *saved=SavedTimeLabel(date,NSDate.date);NSUInteger files=[self.projectFileCounts[p] unsignedIntegerValue];NSDictionary *langNames=@{@"logos":@"Logos",@"objc":@"Objective-C",@"objcxx":@"Objective-C++",@"c":@"C",@"cpp":@"C++",@"swift":@"Swift"};NSString *langKey=Config(p)[@"language"];NSString *langName=[langKey isKindOfClass:NSString.class]?(langNames[langKey]?:langKey):@"Logos";c.detailTextLabel.text=[NSString stringWithFormat:@"%@ · %lu ملفاً · آخر حفظ %@",langName,(unsigned long)files,saved];c.detailTextLabel.numberOfLines=2;c.detailTextLabel.font=[UIFont systemFontOfSize:11];if(date){NSDateFormatter *exact=[NSDateFormatter new];exact.dateFormat=@"yyyy-MM-dd HH:mm";c.accessibilityValue=[@"آخر حفظ " stringByAppendingString:[exact stringFromDate:date]];}c.detailTextLabel.textColor=UIColor.secondaryLabelColor;NSDictionary *langSymbols=@{@"logos":@"wand.and.stars",@"objc":@"curlybraces",@"objcxx":@"curlybraces.square",@"c":@"chevron.left.forwardslash.chevron.right",@"cpp":@"plus.square",@"swift":@"swift"};NSDictionary *langColors=@{@"logos":UIColor.systemPurpleColor,@"objc":UIColor.systemBlueColor,@"objcxx":UIColor.systemIndigoColor,@"c":UIColor.systemTealColor,@"cpp":UIColor.systemOrangeColor,@"swift":UIColor.systemRedColor};c.imageView.image=[UIImage systemImageNamed:langSymbols[langKey]?:@"wand.and.stars"];[ZSTheme styleIconView:c.imageView color:langColors[langKey]?:ZSTheme.accentColor size:56];c.imageView.accessibilityLabel=langName;c.textLabel.font=[UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];if(self.selectionMode){c.accessoryView=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:[self.selectedProjects containsObject:p]?@"checkmark.circle.fill":@"circle"]];((UIImageView *)c.accessoryView).tintColor=UIColor.secondaryLabelColor;}c.accessoryType=UITableViewCellAccessoryDisclosureIndicator;return c;}
 - (CGFloat)tableView:(UITableView *)t heightForRowAtIndexPath:(NSIndexPath *)i{return 76;}
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i{[t deselectRowAtIndexPath:i animated:YES];NSArray *rows=self.allProjects&&!self.trashMode?self.visibleProjects:self.recent;if(i.row>=rows.count)return;NSString *path=rows[i.row];if(self.selectionMode){[self toggleProject:path];return;}if(self.trashMode){[self restoreProject:path];return;}if(self.projectSearch.active){self.pendingProject=path;self.projectSearch.active=NO;}else[self openSelectedProject:path];}
 - (void)openSelectedProject:(NSString *)path{
@@ -2258,7 +2273,7 @@ static StudioFiles *StudioProjectFilesController(NSString *root){
     __weak StudioFiles *weakFiles=v;__weak typeof(self) weakHome=self;
     [v loadViewIfNeeded];progress.completedUnitCount=2;hud.label.text=@"ملفات المشروع";hud.accessibilityValue=hud.label.text;
     progress.completedUnitCount=3;hud.label.text=@"جاهز";hud.accessibilityValue=hud.label.text;
-    dispatch_async(dispatch_get_main_queue(),^{StudioHome *home=weakHome;StudioFiles *files=weakFiles;[hud hideAnimated:NO];home.tableView.userInteractionEnabled=YES;if(home&&files){[ZSTheme animateProjectOpenInNavigationController:home.navigationController];[home.navigationController pushViewController:files animated:NO];}home.loadingEditor=nil;});
+    dispatch_async(dispatch_get_main_queue(),^{StudioHome *home=weakHome;StudioFiles *files=weakFiles;[hud hideAnimated:NO];home.tableView.userInteractionEnabled=YES;if(home&&files){[home.navigationController pushViewController:files animated:!UIAccessibilityIsReduceMotionEnabled()];}home.loadingEditor=nil;});
    });
   });
  });
@@ -2279,6 +2294,65 @@ static StudioFiles *StudioProjectFilesController(NSString *root){
  __weak typeof(self) weakSelf=self;
  self.importer.importCompletion=^(NSString *path){[weakSelf openSelectedProject:path];};
  [self.importer importSource];
+}
+@end
+
+
+// Build 100 tab transition. Root cause of the overlapping/ghosting
+// screens: didSelectViewController: runs AFTER UIKit has already
+// swapped the tab, and the old code then set the incoming view's
+// alpha to 0 and faded/slid it in over whatever was beneath, with no
+// cleanup if a second tap interrupted it. Both screens were partly
+// visible at once. This is a real animated transition instead: the
+// incoming screen is opaque and slides in over the outgoing one
+// (which only parallaxes slightly and dims), then every transform
+// and alpha is restored and the transition is completed exactly once.
+@interface TFStudioTabTransition : NSObject <UIViewControllerAnimatedTransitioning>
+@property CGFloat direction;
+@end
+@implementation TFStudioTabTransition
+- (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)context{
+ return UIAccessibilityIsReduceMotionEnabled()?0:0.42;
+}
+- (void)animateTransition:(id<UIViewControllerContextTransitioning>)context{
+ UIViewController *from=[context viewControllerForKey:UITransitionContextFromViewControllerKey];
+ UIViewController *to=[context viewControllerForKey:UITransitionContextToViewControllerKey];
+ UIView *container=context.containerView;
+ UIView *fromView=from.view;UIView *toView=to.view;
+ CGRect finalFrame=[context finalFrameForViewController:to];
+ if(CGRectIsEmpty(finalFrame))finalFrame=container.bounds;
+ container.backgroundColor=ZSTheme.backgroundColor;
+ if(!fromView.backgroundColor||[fromView.backgroundColor isEqual:UIColor.clearColor])fromView.backgroundColor=ZSTheme.backgroundColor;
+ if(!toView.backgroundColor||[toView.backgroundColor isEqual:UIColor.clearColor])toView.backgroundColor=ZSTheme.backgroundColor;
+ [fromView.layer removeAllAnimations];[toView.layer removeAllAnimations];
+ fromView.alpha=1;fromView.transform=CGAffineTransformIdentity;
+ toView.frame=finalFrame;toView.alpha=1;
+ CGFloat width=MAX(container.bounds.size.width,1);
+ toView.transform=CGAffineTransformConcat(CGAffineTransformMakeScale(0.985,0.985),
+                                          CGAffineTransformMakeTranslation(width*0.92*self.direction,0));
+ UIView *dim=[[UIView alloc] initWithFrame:fromView.frame];
+ dim.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:0];
+ dim.userInteractionEnabled=NO;dim.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+ [container addSubview:fromView];
+ [container addSubview:dim];
+ [container addSubview:toView];
+ NSTimeInterval duration=[self transitionDuration:context];
+ void (^cleanup)(BOOL)=^(BOOL finished){
+  BOOL cancelled=[context transitionWasCancelled];
+  [dim removeFromSuperview];
+  fromView.alpha=1;fromView.transform=CGAffineTransformIdentity;
+  toView.alpha=1;toView.transform=CGAffineTransformIdentity;
+  if(cancelled)[toView removeFromSuperview];
+  [context completeTransition:!cancelled];
+ };
+ if(duration<=0){cleanup(YES);return;}
+ [UIView animateWithDuration:duration delay:0 usingSpringWithDamping:0.92 initialSpringVelocity:0.35
+  options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionAllowUserInteraction
+  animations:^{
+   toView.transform=CGAffineTransformIdentity;
+   fromView.transform=CGAffineTransformMakeTranslation(-width*0.16*self.direction,0);
+   dim.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:0.14];
+  } completion:cleanup];
 }
 @end
 
@@ -2303,7 +2377,18 @@ static StudioFiles *StudioProjectFilesController(NSString *root){
  self.tabBar.hidden=hidden;if(hidden){UIViewController *owner=self.selectedViewController;CGFloat height=MAX(0,self.tabBar.bounds.size.height-self.view.safeAreaInsets.bottom);UIEdgeInsets insets=owner.additionalSafeAreaInsets;insets.bottom-=height;owner.additionalSafeAreaInsets=insets;self.legacyInsetOwner=owner;self.legacyInsetAdjustment=height;}}
 }
 - (void)workspaceNavigationChanged:(NSNotification *)note{if(self.tabUpdateScheduled)return;self.tabUpdateScheduled=YES;dispatch_async(dispatch_get_main_queue(),^{self.tabUpdateScheduled=NO;[self refreshWorkspaceTabBar];});}
-- (void)tabBarController:(UITabBarController *)tabBarController didSelectViewController:(UIViewController *)viewController{[self workspaceNavigationChanged:nil];tabBarController.tabBar.tintColor=ZSTheme.accentColor;NSInteger index=tabBarController.selectedIndex;if(!UIAccessibilityIsReduceMotionEnabled()&&index!=self.lastTabIndex){CGFloat dir=index>self.lastTabIndex?1:-1;BOOL rtl=tabBarController.view.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;if(rtl)dir=-dir;UIView *v=viewController.view;v.alpha=0;v.transform=CGAffineTransformMakeTranslation(24*dir,0);[UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.92 initialSpringVelocity:0.4 options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionAllowUserInteraction animations:^{v.alpha=1;v.transform=CGAffineTransformIdentity;} completion:nil];}self.lastTabIndex=index;}
+- (id<UIViewControllerAnimatedTransitioning>)tabBarController:(UITabBarController *)tabBarController animationControllerForTransitionFromViewController:(UIViewController *)fromVC toViewController:(UIViewController *)toVC{
+ if(fromVC==toVC||UIAccessibilityIsReduceMotionEnabled())return nil;
+ NSInteger fromIndex=[tabBarController.viewControllers indexOfObject:fromVC];
+ NSInteger toIndex=[tabBarController.viewControllers indexOfObject:toVC];
+ if(fromIndex==NSNotFound||toIndex==NSNotFound||fromIndex==toIndex)return nil;
+ CGFloat direction=toIndex>fromIndex?1:-1;
+ if(tabBarController.view.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft)direction=-direction;
+ TFStudioTabTransition *transition=[TFStudioTabTransition new];
+ transition.direction=direction;
+ return transition;
+}
+- (void)tabBarController:(UITabBarController *)tabBarController didSelectViewController:(UIViewController *)viewController{[self workspaceNavigationChanged:nil];tabBarController.tabBar.tintColor=ZSTheme.accentColor;self.lastTabIndex=tabBarController.selectedIndex;}
 - (void)setSelectedIndex:(NSUInteger)index{[super setSelectedIndex:index];[self workspaceNavigationChanged:nil];}
 - (void)setSelectedViewController:(UIViewController *)controller{[super setSelectedViewController:controller];[self workspaceNavigationChanged:nil];}
 - (void)themeChanged:(NSNotification *)note{[ZSTheme applyToViewController:self];self.tabBar.tintColor=ZSTheme.accentColor;}

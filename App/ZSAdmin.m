@@ -103,6 +103,12 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
         if (!ok)
             ZSAdminAlert(vc, ZSAdminLoc(@"فشل الحفظ", @"Save Failed"),
                          message ?: @"");
+        // Keep this device's config/developer-username/forced-update
+        // caches in sync with what was just saved, so Settings and
+        // the forced screen agree without waiting for a fetch. A
+        // cleared forced update clears the cached forced state here;
+        // a set one is cached even though the admin is exempt.
+        else ZSFBNoteConfigSaved(f);
         if (done) done(ok);
     });
 }
@@ -163,7 +169,7 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    return s == 0 ? 5 : (s == 1 ? 9 : 4);
+    return s == 0 ? 5 : (s == 1 ? 12 : 4);
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     return @[ZSAdminLoc(@"الإحصائيات", @"Statistics"),
@@ -214,19 +220,49 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
             case 2: return ZSAdminCell(@"text.bubble.fill", UIColor.systemOrangeColor,
                 ZSAdminLoc(@"رسالة الصيانة (إنجليزي)", @"Maintenance Message (English)"),
                 c[@"maintenanceMessageEn"] ?: @"");
-            case 3: return ZSAdminCell(@"arrow.down.circle.fill", UIColor.systemBlueColor,
+            case 3: {
+                // Forced update/disable version: normal users only,
+                // admin/management exempt, activates after login +
+                // account verification. Turning it off clears the
+                // minimum build/version as well as the flag.
+                UITableViewCell *cell = ZSAdminCell(@"arrow.down.circle.fill",
+                    UIColor.systemBlueColor,
+                    ZSAdminLoc(@"التحديث الإجباري", @"Forced Update"),
+                    ZSAdminLoc(@"للمستخدمين العاديين فقط · الإدارة مستثناة",
+                               @"Normal users only · admin exempt"));
+                UISwitch *sw = [UISwitch new];
+                sw.on = [self forcedUpdateOn];
+                [sw addTarget:self action:@selector(forcedUpdateToggled:)
+                    forControlEvents:UIControlEventValueChanged];
+                cell.accessoryView = sw;
+                cell.selectionStyle = UITableViewCellSelectionStyleNone;
+                return cell;
+            }
+            case 4: return ZSAdminCell(@"arrow.down.circle.fill", UIColor.systemBlueColor,
                 ZSAdminLoc(@"أدنى بناء مدعوم", @"Minimum Supported Build"),
                 [NSString stringWithFormat:@"%ld", (long)[c[@"minBuild"] integerValue]]);
-            case 4: return ZSAdminCell(@"arrow.up.circle.fill", UIColor.systemGreenColor,
+            case 5: {
+                NSString *minVersion =
+                    [c[@"flags"] isKindOfClass:NSDictionary.class]
+                        ? c[@"flags"][@"forcedUpdateMinVersion"] : nil;
+                return ZSAdminCell(@"number.circle.fill", UIColor.systemBlueColor,
+                    ZSAdminLoc(@"أدنى إصدار مدعوم", @"Minimum Supported Version"),
+                    [minVersion isKindOfClass:NSString.class]
+                        ? minVersion : @"");
+            }
+            case 6: return ZSAdminCell(@"arrow.up.circle.fill", UIColor.systemGreenColor,
                 ZSAdminLoc(@"أحدث بناء", @"Latest Build"),
                 [NSString stringWithFormat:@"%ld", (long)[c[@"latestBuild"] integerValue]]);
-            case 5: return ZSAdminCell(@"number.circle.fill", UIColor.systemTealColor,
+            case 7: return ZSAdminCell(@"number.circle.fill", UIColor.systemTealColor,
                 ZSAdminLoc(@"أحدث إصدار", @"Latest Version"), c[@"latestVersion"] ?: @"");
-            case 6: return ZSAdminCell(@"link.circle.fill", UIColor.systemIndigoColor,
+            case 8: return ZSAdminCell(@"link.circle.fill", UIColor.systemIndigoColor,
                 ZSAdminLoc(@"رابط التحديث", @"Update URL"), c[@"updateUrl"] ?: @"");
-            case 7: return ZSAdminCell(@"text.bubble.fill", UIColor.systemBlueColor,
+            case 9: return ZSAdminCell(@"text.bubble.fill", UIColor.systemBlueColor,
                 ZSAdminLoc(@"رسالة التحديث (عربي)", @"Update Message (Arabic)"),
                 c[@"updateMessageAr"] ?: @"");
+            case 10: return ZSAdminCell(@"text.bubble.fill", UIColor.systemBlueColor,
+                ZSAdminLoc(@"رسالة التحديث (إنجليزي)", @"Update Message (English)"),
+                c[@"updateMessageEn"] ?: @"");
             default: {
                 NSString *dev = [c[@"flags"] isKindOfClass:NSDictionary.class]
                     ? c[@"flags"][@"developerUsername"] : nil;
@@ -263,6 +299,99 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
 }
 - (void)maintenanceToggled:(UISwitch *)sw {
     [self saveConfigKey:@"maintenance" value:@(sw.on)];
+}
+- (BOOL)forcedUpdateOn {
+    NSDictionary *flags = [self.config[@"flags"]
+        isKindOfClass:NSDictionary.class] ? self.config[@"flags"] : @{};
+    id enabled = flags[@"forcedUpdateEnabled"];
+    if ([enabled isKindOfClass:NSNumber.class]) return [enabled boolValue];
+    // Legacy config with only a minimum set counts as on.
+    id minVersion = flags[@"forcedUpdateMinVersion"];
+    return [self.config[@"minBuild"] integerValue] > 0 ||
+           ([minVersion isKindOfClass:NSString.class] &&
+            [minVersion length] > 0);
+}
+- (void)saveConfigMutation:(void (^)(NSMutableDictionary *config,
+                                     NSMutableDictionary *flags))mutate {
+    NSMutableDictionary *config = [self.config mutableCopy];
+    NSMutableDictionary *flags =
+        [config[@"flags"] isKindOfClass:NSDictionary.class]
+            ? [config[@"flags"] mutableCopy]
+            : [NSMutableDictionary dictionary];
+    mutate(config, flags);
+    config[@"flags"] = flags;
+    __weak typeof(self) weak = self;
+    ZSAdminSaveConfig(self, config, ^(BOOL ok) {
+        if (ok) weak.config = config;
+        [weak.tableView reloadData];
+    });
+}
+- (void)forcedUpdateToggled:(UISwitch *)sw {
+    BOOL on = sw.on;
+    [self saveConfigMutation:^(NSMutableDictionary *config,
+                               NSMutableDictionary *flags) {
+        if (on) {
+            flags[@"forcedUpdateEnabled"] = @YES;
+            // Enabling with no minimum disables the current version
+            // for normal users: require the latest build when one is
+            // already published, otherwise the next build.
+            id minVersion = flags[@"forcedUpdateMinVersion"];
+            if ([config[@"minBuild"] integerValue] <= 0 &&
+                !([minVersion isKindOfClass:NSString.class] &&
+                  [minVersion length])) {
+                NSInteger latest = [config[@"latestBuild"] integerValue];
+                config[@"minBuild"] = @(latest > ZSFBCurrentBuild()
+                    ? latest : ZSFBCurrentBuild() + 1);
+            }
+        } else {
+            // Clear: flag off and both minimums removed, so no stale
+            // minimum can re-gate anyone after the clear.
+            flags[@"forcedUpdateEnabled"] = @NO;
+            config[@"minBuild"] = @0;
+            [flags removeObjectForKey:@"forcedUpdateMinVersion"];
+        }
+    }];
+}
+- (void)editMinBuild {
+    __weak typeof(self) weak = self;
+    ZSAdminEditField(self,
+        ZSAdminLoc(@"أدنى بناء مدعوم", @"Minimum Supported Build"),
+        [NSString stringWithFormat:@"%ld",
+            (long)[self.config[@"minBuild"] integerValue]], YES,
+        ^(NSString *value) {
+        NSInteger minBuild = MAX([value integerValue], 0);
+        [weak saveConfigMutation:^(NSMutableDictionary *config,
+                                   NSMutableDictionary *flags) {
+            config[@"minBuild"] = @(minBuild);
+            if (minBuild > 0) flags[@"forcedUpdateEnabled"] = @YES;
+            else {
+                flags[@"forcedUpdateEnabled"] = @NO;
+                [flags removeObjectForKey:@"forcedUpdateMinVersion"];
+            }
+        }];
+    });
+}
+- (void)editMinVersion {
+    NSString *current = [self.config[@"flags"]
+        isKindOfClass:NSDictionary.class]
+        ? self.config[@"flags"][@"forcedUpdateMinVersion"] : nil;
+    __weak typeof(self) weak = self;
+    ZSAdminEditField(self,
+        ZSAdminLoc(@"أدنى إصدار مدعوم", @"Minimum Supported Version"),
+        [current isKindOfClass:NSString.class] ? current : @"", NO,
+        ^(NSString *value) {
+        NSString *clean = [value stringByTrimmingCharactersInSet:
+            NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        [weak saveConfigMutation:^(NSMutableDictionary *config,
+                                   NSMutableDictionary *flags) {
+            if (clean.length) {
+                flags[@"forcedUpdateMinVersion"] = clean;
+                flags[@"forcedUpdateEnabled"] = @YES;
+            } else {
+                [flags removeObjectForKey:@"forcedUpdateMinVersion"];
+            }
+        }];
+    });
 }
 - (void)editConfigKey:(NSString *)key title:(NSString *)title numeric:(BOOL)numeric {
     id current = self.config[key];
@@ -319,19 +448,21 @@ static void ZSAdminSaveConfig(UIViewController *vc, NSDictionary *config,
             case 2: [self editConfigKey:@"maintenanceMessageEn"
                 title:ZSAdminLoc(@"رسالة الصيانة (إنجليزي)", @"Maintenance Message (English)")
                 numeric:NO]; break;
-            case 3: [self editConfigKey:@"minBuild"
-                title:ZSAdminLoc(@"أدنى بناء مدعوم", @"Minimum Supported Build")
-                numeric:YES]; break;
-            case 4: [self editConfigKey:@"latestBuild"
+            case 4: [self editMinBuild]; break;
+            case 5: [self editMinVersion]; break;
+            case 6: [self editConfigKey:@"latestBuild"
                 title:ZSAdminLoc(@"أحدث بناء", @"Latest Build") numeric:YES]; break;
-            case 5: [self editConfigKey:@"latestVersion"
+            case 7: [self editConfigKey:@"latestVersion"
                 title:ZSAdminLoc(@"أحدث إصدار", @"Latest Version") numeric:NO]; break;
-            case 6: [self editConfigKey:@"updateUrl"
+            case 8: [self editConfigKey:@"updateUrl"
                 title:ZSAdminLoc(@"رابط التحديث", @"Update URL") numeric:NO]; break;
-            case 7: [self editConfigKey:@"updateMessageAr"
+            case 9: [self editConfigKey:@"updateMessageAr"
                 title:ZSAdminLoc(@"رسالة التحديث (عربي)", @"Update Message (Arabic)")
                 numeric:NO]; break;
-            case 8: [self editDeveloperUsername]; break;
+            case 10: [self editConfigKey:@"updateMessageEn"
+                title:ZSAdminLoc(@"رسالة التحديث (إنجليزي)", @"Update Message (English)")
+                numeric:NO]; break;
+            case 11: [self editDeveloperUsername]; break;
         }
         return;
     }
@@ -752,7 +883,16 @@ static UIViewController *ZSAdminReportsController(void) {
     __weak typeof(self) weak = self;
     ZSFBListDocuments([NSString stringWithFormat:@"users/%@/devices", uid],
         ^(NSArray *rows, NSString *message) {
-        weak.devices = rows ?: @[];
+        // Most recently seen device first; list order from the
+        // per-document fetches is otherwise nondeterministic.
+        weak.devices = [rows sortedArrayUsingComparator:
+            ^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            NSDate *ad = [a[@"lastSeenAt"] isKindOfClass:NSDate.class]
+                ? a[@"lastSeenAt"] : NSDate.distantPast;
+            NSDate *bd = [b[@"lastSeenAt"] isKindOfClass:NSDate.class]
+                ? b[@"lastSeenAt"] : NSDate.distantPast;
+            return [bd compare:ad];
+        }] ?: @[];
         [weak.tableView reloadData];
     });
 }
@@ -771,11 +911,26 @@ static UIViewController *ZSAdminReportsController(void) {
             return ZSAdminCell(@"iphone", UIColor.systemGrayColor,
                                ZSAdminLoc(@"لا توجد أجهزة", @"No Devices"), @"");
         NSDictionary *d = self.devices[i.row];
-        return ZSAdminCell(@"iphone", UIColor.systemPurpleColor,
-            d[@"model"] ?: @"",
-            [NSString stringWithFormat:@"iOS %@ · %@ · %@",
-                d[@"iosVersion"] ?: @"", d[@"appVersion"] ?: @"",
-                ZSAdminDateText(d[@"lastSeenAt"])]);
+        // Device identity: model, OS version, app version + build,
+        // last seen. The client writes exactly these fields
+        // (ZSFBTouchDevice); missing values from an old client show
+        // as an em dash instead of a misleading blank.
+        NSString *model = [d[@"model"] isKindOfClass:NSString.class] &&
+                [d[@"model"] length] ? d[@"model"]
+            : ZSAdminLoc(@"جهاز", @"Device");
+        NSString *subtitle = [NSString stringWithFormat:
+            @"iOS %@ · %@ (%@) · %@ %@",
+            [d[@"iosVersion"] isKindOfClass:NSString.class] &&
+                [d[@"iosVersion"] length] ? d[@"iosVersion"] : @"—",
+            [d[@"appVersion"] isKindOfClass:NSString.class] &&
+                [d[@"appVersion"] length] ? d[@"appVersion"] : @"—",
+            d[@"appBuild"] ?: @"—",
+            ZSAdminLoc(@"آخر ظهور", @"Last seen"),
+            ZSAdminDateText(d[@"lastSeenAt"])];
+        UITableViewCell *cell = ZSAdminCell(@"iphone",
+            UIColor.systemPurpleColor, model, subtitle);
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
     }
     NSArray *rows = @[
         @[@"person.crop.circle.fill", UIColor.systemBlueColor,
@@ -828,9 +983,9 @@ static UIViewController *ZSAdminReportsController(void) {
     NSString *title = [u[@"email"] length] ? u[@"email"]
         : ([u[@"displayName"] length] ? u[@"displayName"]
            : ZSAdminLoc(@"ضيف", @"Guest"));
-    NSString *subtitle = [NSString stringWithFormat:@"%@ · %@ · %@",
+    NSString *subtitle = [NSString stringWithFormat:@"%@ · %@ (%@) · %@",
         u[@"provider"] ?: @"", u[@"lastVersion"] ?: @"",
-        ZSAdminDateText(u[@"lastSeenAt"])];
+        u[@"lastBuild"] ?: @"", ZSAdminDateText(u[@"lastSeenAt"])];
     UITableViewCell *cell = ZSAdminCell(@"person.crop.circle.fill",
         UIColor.systemBlueColor, title, subtitle);
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;

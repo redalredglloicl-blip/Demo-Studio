@@ -22,6 +22,9 @@ extern NSString * const ZSThemeChangedNotification;
 + (UIImage *)avatarImageForName:(NSString *)name size:(CGFloat)size;
 + (void)playCompletionFeedback;
 + (void)animateProjectOpenInNavigationController:(UINavigationController *)nav;
+// Horizontally swipeable toolbar: buttons keep their own actions/menus,
+// the row scrolls by finger inside the toolbar itself.
++ (UIBarButtonItem *)scrollableToolbarItemWithButtons:(NSArray<UIButton *> *)buttons visibleWidth:(CGFloat)visibleWidth;
++ (void)configureHorizontalToolbarScrollView:(UIScrollView *)scrollView;
 @end
-UIViewController *ZSAppearanceController(void);
 NS_ASSUME_NONNULL_END

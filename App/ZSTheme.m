@@ -6,16 +6,10 @@ static NSString * const kAccent = @"ZSAccentColorRGBA";
 static NSString * const kMode = @"ZSAppearanceMode";
 @implementation ZSTheme
 + (UIColor *)accentColor {
-    NSArray *rgba = [NSUserDefaults.standardUserDefaults arrayForKey:kAccent];
-    CGFloat r=0.35,g=0.45,b=1.0;
-    if (rgba.count == 4) { r=[rgba[0] doubleValue]; g=[rgba[1] doubleValue]; b=[rgba[2] doubleValue]; }
-    // Safety: a near-white/near-black accent made text/icons invisible on
-    // the matching background (blank white/black screen). Pull extreme
-    // luminance back into a visible range while keeping the chosen hue.
-    CGFloat lum = 0.2126*r + 0.7152*g + 0.0722*b;
-    if (lum > 0.85) { CGFloat f = 0.85/lum; r*=f; g*=f; b*=f; }
-    else if (lum < 0.12) { CGFloat f = (0.12-lum); r+=f; g+=f; b+=f; }
-    return [UIColor colorWithRed:MIN(r,1) green:MIN(g,1) blue:MIN(b,1) alpha:1];
+    // Build 100: one fixed primary color — vivid purple — everywhere.
+    // There is no appearance/color option anymore; any color stored by
+    // older builds is ignored so the whole app matches.
+    return [UIColor colorWithRed:0.48 green:0.16 blue:0.95 alpha:1];
 }
 // Build 91: the app color recolors ONLY the tab bar icons. Every other
 // icon keeps its original color, so nothing outside the tab bar may
@@ -47,25 +41,23 @@ static NSString * const kMode = @"ZSAppearanceMode";
     }];
 }
 + (void)setAccentColor:(UIColor *)color {
-    CGFloat r=0,g=0,b=0,a=1; [color getRed:&r green:&g blue:&b alpha:&a];
-    [NSUserDefaults.standardUserDefaults setObject:@[@(r),@(g),@(b),@(a)] forKey:kAccent];
-    [self applyGlobally];
-    [NSNotificationCenter.defaultCenter postNotificationName:ZSThemeChangedNotification object:nil];
+    // Kept for API compatibility only: the primary color is fixed.
+    (void)color;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kAccent];
 }
 + (NSInteger)appearanceMode {
-    if ([NSUserDefaults.standardUserDefaults objectForKey:kMode]) return [NSUserDefaults.standardUserDefaults integerForKey:kMode];
-    NSInteger legacy = [NSUserDefaults.standardUserDefaults integerForKey:@"StudioTheme"];
-    return legacy == 1 ? 1 : (legacy == 2 ? 2 : 0);
+    // Always automatic: dark/light follows iOS, with no visible option.
+    return 0;
 }
 + (void)setAppearanceMode:(NSInteger)mode {
-    [NSUserDefaults.standardUserDefaults setInteger:mode forKey:kMode];
-    [NSUserDefaults.standardUserDefaults setInteger:mode forKey:@"StudioTheme"];
-    [self applyGlobally];
-    [NSNotificationCenter.defaultCenter postNotificationName:ZSThemeChangedNotification object:nil];
+    // Kept for API compatibility only; purge any stored override so a
+    // dark/light choice from an older build can never stick.
+    (void)mode;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:kMode];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"StudioTheme"];
 }
 + (UIUserInterfaceStyle)interfaceStyle {
-    NSInteger m = [self appearanceMode];
-    return m == 1 ? UIUserInterfaceStyleDark : (m == 2 ? UIUserInterfaceStyleLight : UIUserInterfaceStyleUnspecified);
+    return UIUserInterfaceStyleUnspecified;
 }
 + (void)applyToViewController:(UIViewController *)vc {
     // Build 88: back to the build-85-proven launch behaviour. Forcing
@@ -230,7 +222,7 @@ static NSString * const kMode = @"ZSAppearanceMode";
     // No gradients (user order): solid accent-tinted fill only.
     for (CALayer *layer in [view.layer.sublayers copy])
         if ([layer.name isEqual:@"ZSSolidFill"]) [layer removeFromSuperlayer];
-    view.backgroundColor = colors.firstObject ?: UIColor.systemBlueColor;
+    view.backgroundColor = colors.firstObject ?: [self accentColor];
 }
 + (UIImage *)avatarImageForName:(NSString *)name size:(CGFloat)size {
     UIColor *color = [self colorForKey:name ?: @""];
@@ -246,17 +238,54 @@ static NSString * const kMode = @"ZSAppearanceMode";
     }];
 }
 + (void)animateProjectOpenInNavigationController:(UINavigationController *)nav {
-    if (!nav || UIAccessibilityIsReduceMotionEnabled()) return;
-    CATransition *transition = [CATransition animation];
-    transition.duration = 0.38;
-    transition.type = kCATransitionFade;
-    transition.subtype = kCATransitionFromRight;
-    transition.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    [nav.view.layer addAnimation:transition forKey:@"ZSProjectOpen"];
-    CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-    scale.fromValue = @0.97; scale.toValue = @1.0; scale.duration = 0.38;
-    scale.timingFunction = transition.timingFunction;
-    [nav.view.layer addAnimation:scale forKey:@"ZSProjectOpenScale"];
+    // Build 100 root-cause fix: this used to add a CATransition fade
+    // (plus a scale animation) to the WHOLE navigation-controller layer
+    // and then push with animated:NO. A layer fade cross-dissolves the
+    // old and new screens into each other, so both screens' text and
+    // icons were visible at once — the overlapping/ghosting screens.
+    // Project opening now uses UIKit's own opaque slide push
+    // (animated:YES at the call sites), so this stays a no-op and the
+    // API keeps compiling for existing callers.
+    (void)nav;
+}
++ (void)configureHorizontalToolbarScrollView:(UIScrollView *)scrollView {
+    // Finger swipe inside the toolbar scrolls its buttons: the pan
+    // gesture must win over button highlights and must not be delayed
+    // or swallowed by the buttons it starts on.
+    scrollView.showsHorizontalScrollIndicator = NO;
+    scrollView.showsVerticalScrollIndicator = NO;
+    scrollView.alwaysBounceHorizontal = YES;
+    scrollView.alwaysBounceVertical = NO;
+    scrollView.directionalLockEnabled = YES;
+    scrollView.delaysContentTouches = NO;
+    scrollView.canCancelContentTouches = YES;
+    scrollView.panGestureRecognizer.enabled = YES;
+    scrollView.scrollEnabled = YES;
+}
++ (UIBarButtonItem *)scrollableToolbarItemWithButtons:(NSArray<UIButton *> *)buttons visibleWidth:(CGFloat)visibleWidth {
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, visibleWidth, 44)];
+    [self configureHorizontalToolbarScrollView:scroll];
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:buttons];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.spacing = 2;
+    row.alignment = UIStackViewAlignmentCenter;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:row];
+    for (UIButton *button in buttons) {
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        [button.widthAnchor constraintEqualToConstant:42].active = YES;
+        [button.heightAnchor constraintEqualToConstant:40].active = YES;
+        if (!button.tintColor || [button.tintColor isEqual:UIColor.systemBlueColor])
+            button.tintColor = UIColor.labelColor;
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [row.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
+        [row.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
+        [row.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
+        [row.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [row.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor]]];
+    scroll.accessibilityLabel = @"Toolbar";
+    return [[UIBarButtonItem alloc] initWithCustomView:scroll];
 }
 + (void)playCompletionFeedback {
     UINotificationFeedbackGenerator *gen = [UINotificationFeedbackGenerator new];
@@ -264,129 +293,3 @@ static NSString * const kMode = @"ZSAppearanceMode";
     AudioServicesPlaySystemSound(1001);
 }
 @end
-
-@interface ZSAppearanceViewController : UITableViewController <UIColorPickerViewControllerDelegate>
-@property (nonatomic, strong) UIColor *pendingColor;
-@end
-static BOOL ZSAppearanceEnglish(void) {
-    return [[NSUserDefaults.standardUserDefaults stringForKey:@"StudioLanguage"] isEqualToString:@"en"];
-}
-static NSString *ZSAppearanceLoc(NSString *arabic, NSString *english) {
-    return ZSAppearanceEnglish() ? english : arabic;
-}
-@implementation ZSAppearanceViewController
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = ZSAppearanceLoc(@"المظهر والألوان", @"Appearance & Colors");
-    self.tableView.backgroundColor = [ZSTheme backgroundColor];
-    [ZSTheme applyToViewController:self];
-}
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 3 : 1; }
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return nil; }
-- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)i {
-    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    c.textLabel.font = [UIFont systemFontOfSize:17];
-    if (i.section == 0) {
-        c.textLabel.text = @[ZSAppearanceLoc(@"تلقائي", @"Automatic"),
-                             ZSAppearanceLoc(@"داكن", @"Dark"),
-                             ZSAppearanceLoc(@"فاتح", @"Light")][i.row];
-        c.imageView.image = [UIImage systemImageNamed:@[@"circle.lefthalf.filled", @"moon.fill", @"sun.max.fill"][i.row]];
-        [ZSTheme styleIconView:c.imageView color:[ZSTheme colorForKey:c.textLabel.text]];
-        c.accessoryType = [ZSTheme appearanceMode] == i.row ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
-    } else if (i.section == 1) {
-        c.textLabel.text = ZSAppearanceLoc(@"اختر أي لون", @"Pick Any Color");
-        c.imageView.image = [UIImage systemImageNamed:@"paintpalette.fill"];
-        [ZSTheme styleIconView:c.imageView color:[ZSTheme colorForKey:@"paintpalette"]];
-        UIColorWell *well = [[UIColorWell alloc] initWithFrame:CGRectMake(0,0,44,32)];
-        well.selectedColor = [ZSTheme accentColor]; well.supportsAlpha = NO;
-        [well addTarget:self action:@selector(colorWellChanged:) forControlEvents:UIControlEventValueChanged];
-        c.accessoryView = well;
-    } else {
-        c.textLabel.text = @"Demo Studio";
-        c.textLabel.textColor = [ZSTheme accentColor];
-        c.textLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
-        c.imageView.image = [ZSTheme avatarImageForName:@"Demo Studio" size:[ZSTheme iconTileSize]];
-        c.selectionStyle = UITableViewCellSelectionStyleNone;
-    }
-    return c;
-}
-// Appearance/color changes apply on relaunch only. Nothing is saved
-// until the user confirms; cancelling reloads the picker from the
-// still-current saved values, so the selection visibly reverts.
-- (void)confirmRestartApplying:(void (^)(void))apply {
-    UIAlertController *alert = [UIAlertController
-        alertControllerWithTitle:ZSAppearanceLoc(@"يلزم إعادة تشغيل التطبيق لتطبيق التغيير",
-                                                 @"Restart Required to Apply the Change")
-        message:nil preferredStyle:UIAlertControllerStyleAlert];
-    __weak typeof(self) weak = self;
-    [alert addAction:[UIAlertAction
-        actionWithTitle:ZSAppearanceLoc(@"إلغاء", @"Cancel")
-        style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
-            weak.pendingColor = nil;
-            [weak.tableView reloadData];
-        }]];
-    [alert addAction:[UIAlertAction
-        actionWithTitle:ZSAppearanceLoc(@"إعادة التشغيل", @"Restart")
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            apply();
-            [NSUserDefaults.standardUserDefaults synchronize];
-            // iOS has no public self-restart API; closing is the
-            // reliable way to make every screen rebuild with the
-            // saved appearance/color on the next launch.
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
-                           dispatch_get_main_queue(), ^{ exit(0); });
-        }]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-- (BOOL)color:(UIColor *)a equalsColor:(UIColor *)b {
-    CGFloat ar=0,ag=0,ab=0,aa=0,br=0,bg=0,bb=0,ba=0;
-    [a getRed:&ar green:&ag blue:&ab alpha:&aa];
-    [b getRed:&br green:&bg blue:&bb alpha:&ba];
-    return fabs(ar-br) < 0.001 && fabs(ag-bg) < 0.001 && fabs(ab-bb) < 0.001;
-}
-- (void)confirmColor:(UIColor *)color {
-    if (!color || [self color:color equalsColor:[ZSTheme accentColor]]) {
-        [self.tableView reloadData];
-        return;
-    }
-    self.pendingColor = color;
-    __weak typeof(self) weak = self;
-    [self confirmRestartApplying:^{
-        // Persist only; no live repaint before closing, so no
-        // half-applied or blank screen can appear.
-        CGFloat r=0,g=0,b=0,a=1;
-        [weak.pendingColor getRed:&r green:&g blue:&b alpha:&a];
-        [NSUserDefaults.standardUserDefaults setObject:@[@(r),@(g),@(b),@(a)]
-                                                forKey:@"ZSAccentColorRGBA"];
-    }];
-}
-- (void)colorWellChanged:(UIColorWell *)well {
-    [self confirmColor:well.selectedColor];
-}
-- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)i {
-    [t deselectRowAtIndexPath:i animated:YES];
-    if (i.section == 0) {
-        if ([ZSTheme appearanceMode] == i.row) return;
-        NSInteger mode = i.row;
-        [self confirmRestartApplying:^{
-            [NSUserDefaults.standardUserDefaults setInteger:mode forKey:@"ZSAppearanceMode"];
-            [NSUserDefaults.standardUserDefaults setInteger:mode forKey:@"StudioTheme"];
-        }];
-    } else if (i.section == 1) {
-        UIColorPickerViewController *picker = [UIColorPickerViewController new];
-        picker.selectedColor = [ZSTheme accentColor]; picker.supportsAlpha = NO; picker.delegate = self;
-        [self presentViewController:picker animated:YES completion:nil];
-    }
-}
-- (void)colorPickerViewControllerDidSelectColor:(UIColorPickerViewController *)picker {
-    // Track only; saving waits for finish + restart confirmation.
-    self.pendingColor = picker.selectedColor;
-}
-- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)picker {
-    [self confirmColor:picker.selectedColor ?: self.pendingColor];
-}
-@end
-UIViewController *ZSAppearanceController(void) {
-    return [[ZSAppearanceViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
-}

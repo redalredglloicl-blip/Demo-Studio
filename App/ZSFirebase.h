@@ -35,18 +35,49 @@ typedef NS_ENUM(NSInteger, ZSFBGateDecision) {
     ZSFBGateDecisionMaintenance = 1, // full-screen maintenance (admin bypass)
     ZSFBGateDecisionForcedUpdate = 2 // full-screen forced update
 };
-// Pure decision, unit-tested: maintenance blocks everyone except a verified
-// admin; minBuild above the running build forces an update for everyone.
+// Pure decision, unit-tested: maintenance and forced update block normal
+// users only; a verified admin/management account is exempt from both.
+// Forced update (build 100) is config minBuild above the running build,
+// flags.forcedUpdateMinVersion above the running version, or an explicit
+// flags.forcedUpdateEnabled=YES with no minimum (disable this version);
+// flags.forcedUpdateEnabled=NO is an explicit clear and wins over a stale
+// minimum. The version-aware form is what the gates use; the build-only
+// form is kept for compatibility.
 ZSFBGateDecision ZSFBDecisionForConfig(NSDictionary *_Nullable config,
                                        NSInteger currentBuild, BOOL isAdmin);
+ZSFBGateDecision ZSFBDecisionForConfigVersion(NSDictionary *_Nullable config,
+                                              NSInteger currentBuild,
+                                              NSString *_Nullable currentVersion,
+                                              BOOL isAdmin);
+BOOL ZSFBVersionIsBelow(NSString *_Nullable version,
+                        NSString *_Nullable minimumVersion);
 NSDictionary *ZSFBConfig(void);          // cached config or fail-open defaults
 BOOL ZSFBFlagBool(NSString *key, BOOL fallback);
 NSString *_Nullable ZSFBFlagString(NSString *key);
-// Fetch config (throttled), present maintenance/forced-update above
-// `presenter` when required, otherwise run `proceed` (account gate etc.).
+// Developer Telegram username shown in Settings and on the forced-update
+// screen: flags.developerUsername, then the on-device cache, then
+// @nopiae. Always returned with a leading @.
+NSString *ZSFBDeveloperUsername(void);
+// Record a config the admin just saved (or a fresh fetch): updates the
+// config cache, the developer-username cache, and the explicit
+// forced-update cache, so every screen agrees immediately.
+void ZSFBNoteConfigSaved(NSDictionary *config);
+// Fetch config (throttled), present maintenance above `presenter` when
+// required, otherwise run `proceed` (account gate etc.). Forced update
+// is deliberately NOT presented here before login: it activates only
+// after login + account verification (below), for normal users only.
 // When Firebase is off this calls proceed immediately (build-90 behaviour).
 void ZSFBHandleLaunchGates(UIViewController *presenter, void (^proceed)(void));
+// After login (Google or guest): bootstrap Firebase, verify the account
+// (admin check), force-fetch config, then present the forced-update /
+// maintenance gate for a normal user or run `proceed`. Offline, the
+// cached session/admin verdict and the cached forced state decide, so
+// turning Wi-Fi off and reopening cannot bypass a known forced update.
+void ZSFBCheckGatesAfterAccountVerification(UIViewController *presenter,
+                                            void (^_Nullable proceed)(void));
 // Foreground refresh: re-check config and gates over the topmost screen.
+// Forced update is only (re)presented when an account/guest session is
+// present; before login the account gate comes first.
 void ZSFBRefreshGates(UIViewController *root);
 // Announcement banner + dismissible update notice, after gates pass.
 void ZSFBPresentAnnouncementsAndUpdateNotice(UIViewController *presenter);

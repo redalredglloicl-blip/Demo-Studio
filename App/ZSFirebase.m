@@ -10,7 +10,7 @@
 static NSString *const kFBKeychainService = @"com.demo.studio.firebase";
 static NSString *gFBIDToken = nil;          // memory only, never persisted
 static NSDate *gFBIDTokenExpiry = nil;
-static BOOL gFBProfileTouchedThisLaunch = NO;
+static NSDate *gFBLastPresenceTouch = nil;
 static NSDate *gFBLastConfigFetch = nil;
 static NSDictionary *gFBLastSettingsSnapshot = nil;
 static BOOL gFBApplyingRemoteSettings = NO;
@@ -82,8 +82,11 @@ static void ZSFBSetAdminCached(BOOL admin) {
     if (ZSFBUserID()) [d setObject:ZSFBUserID() forKey:@"ZSFBAdminUID"];
 }
 void ZSFBClearSession(void) {
+    // Sign-out clears the session/admin verdict only. The config and
+    // forced-update caches deliberately survive: signing out, switching
+    // accounts, or continuing as guest must not bypass a forced update.
     for (NSString *k in @[@"refresh", @"uid", @"provider", @"email"]) ZSFBKeychainSet(k, nil);
-    gFBIDToken = nil; gFBIDTokenExpiry = nil; gFBProfileTouchedThisLaunch = NO;
+    gFBIDToken = nil; gFBIDTokenExpiry = nil; gFBLastPresenceTouch = nil;
     ZSFBSetAdminCached(NO);
 }
 
@@ -600,22 +603,165 @@ static id ZSFBPlistSafe(id value) {
         [value isKindOfClass:NSNumber.class]) return value;
     return NSNull.null;
 }
+// Explicit forced-update cache (build 100), separate from the whole
+// config cache: once a forced update is known on this device it must
+// survive Wi-Fi off, app reopen, sign-out and account switching, and
+// only a successful config fetch/save that clears it (or updating past
+// the minimum) removes it. It stores exactly what the forced screen
+// needs, so the screen is complete offline.
+static NSString *const kFBForcedUpdateCacheKey = @"ZSFBForcedUpdateCache";
+static NSDictionary *ZSFBForcedUpdateCache(void) {
+    NSDictionary *cached = [NSUserDefaults.standardUserDefaults
+        dictionaryForKey:kFBForcedUpdateCacheKey];
+    return cached.count ? cached : nil;
+}
 NSDictionary *ZSFBConfig(void) {
     NSDictionary *cached =
         [NSUserDefaults.standardUserDefaults dictionaryForKey:@"ZSFBConfigCache"];
-    if (!cached.count) return ZSFBDefaultConfig();
     NSMutableDictionary *merged = [ZSFBDefaultConfig() mutableCopy];
-    [merged addEntriesFromDictionary:cached];
+    if (cached.count) [merged addEntriesFromDictionary:cached];
+    // Overlay the explicit forced cache: if the config cache was lost
+    // but a forced update was known, the gate and its screen still
+    // reconstruct. A successful fetch/save keeps both in sync, so this
+    // never resurrects a cleared forced update.
+    NSDictionary *forced = ZSFBForcedUpdateCache();
+    if (forced) {
+        if ([forced[@"minBuild"] integerValue] >
+            [merged[@"minBuild"] integerValue])
+            merged[@"minBuild"] = forced[@"minBuild"];
+        NSMutableDictionary *flags =
+            [merged[@"flags"] isKindOfClass:NSDictionary.class]
+                ? [merged[@"flags"] mutableCopy]
+                : [NSMutableDictionary dictionary];
+        NSDictionary *forcedFlags = forced[@"flags"];
+        if ([forcedFlags isKindOfClass:NSDictionary.class])
+            for (NSString *k in forcedFlags)
+                if (!flags[k]) flags[k] = forcedFlags[k];
+        merged[@"flags"] = flags;
+        for (NSString *k in @[@"updateMessageAr", @"updateMessageEn",
+                              @"updateUrl"])
+            if (![merged[k] isKindOfClass:NSString.class] ||
+                ![merged[k] length])
+                if ([forced[k] isKindOfClass:NSString.class])
+                    merged[k] = forced[k];
+    }
     return merged;
+}
+BOOL ZSFBVersionIsBelow(NSString *version, NSString *minimumVersion) {
+    if (![version isKindOfClass:NSString.class] || !version.length ||
+        ![minimumVersion isKindOfClass:NSString.class] ||
+        !minimumVersion.length)
+        return NO;
+    NSArray<NSString *> *a = [version componentsSeparatedByString:@"."];
+    NSArray<NSString *> *b =
+        [minimumVersion componentsSeparatedByString:@"."];
+    NSUInteger count = MAX(a.count, b.count);
+    for (NSUInteger i = 0; i < count; i++) {
+        NSInteger av = i < a.count ? a[i].integerValue : 0;
+        NSInteger bv = i < b.count ? b[i].integerValue : 0;
+        if (av != bv) return av < bv;
+    }
+    return NO;
+}
+// Whether this config forces an update for the running build/version,
+// ignoring who is signed in. Admin exemption and the after-login rule
+// are applied by the decision/presentation layer, not here, so the
+// device cache is written even on an admin device (a normal account
+// signing in later on the same device is still gated).
+static BOOL ZSFBConfigForcesUpdate(NSDictionary *config,
+                                   NSInteger currentBuild,
+                                   NSString *currentVersion) {
+    if (!config) return NO;
+    NSDictionary *flags = [config[@"flags"] isKindOfClass:NSDictionary.class]
+        ? config[@"flags"] : @{};
+    id enabled = flags[@"forcedUpdateEnabled"];
+    // Explicit clear wins over any stale minimum left in the document.
+    if ([enabled isKindOfClass:NSNumber.class] && ![enabled boolValue])
+        return NO;
+    NSInteger minBuild = [config[@"minBuild"] integerValue];
+    if (minBuild > currentBuild) return YES;
+    NSString *minVersion = flags[@"forcedUpdateMinVersion"];
+    if ([minVersion isKindOfClass:NSString.class] && minVersion.length)
+        return ZSFBVersionIsBelow(currentVersion, minVersion);
+    // Explicit enable with no minimum at all: disable this version.
+    if ([enabled isKindOfClass:NSNumber.class] && [enabled boolValue] &&
+        minBuild <= 0)
+        return YES;
+    return NO;
+}
+ZSFBGateDecision ZSFBDecisionForConfigVersion(NSDictionary *config,
+                                              NSInteger currentBuild,
+                                              NSString *currentVersion,
+                                              BOOL isAdmin) {
+    if (!config) return ZSFBGateDecisionNone; // fail-open
+    // Normal users only: admin/management is exempt from maintenance
+    // and from forced update/disable-version alike.
+    if (isAdmin) return ZSFBGateDecisionNone;
+    if ([config[@"maintenance"] boolValue])
+        return ZSFBGateDecisionMaintenance;
+    if (ZSFBConfigForcesUpdate(config, currentBuild, currentVersion))
+        return ZSFBGateDecisionForcedUpdate;
+    return ZSFBGateDecisionNone;
 }
 ZSFBGateDecision ZSFBDecisionForConfig(NSDictionary *config,
                                        NSInteger currentBuild, BOOL isAdmin) {
-    if (!config) return ZSFBGateDecisionNone; // fail-open
-    if ([config[@"maintenance"] boolValue] && !isAdmin)
-        return ZSFBGateDecisionMaintenance;
-    if ([config[@"minBuild"] integerValue] > currentBuild)
-        return ZSFBGateDecisionForcedUpdate;
-    return ZSFBGateDecisionNone;
+    return ZSFBDecisionForConfigVersion(config, currentBuild,
+                                        ZSFBCurrentVersion(), isAdmin);
+}
+static ZSFBGateDecision ZSFBCurrentGateDecision(void) {
+    return ZSFBDecisionForConfigVersion(ZSFBConfig(), ZSFBCurrentBuild(),
+                                        ZSFBCurrentVersion(),
+                                        ZSFBIsAdminCached());
+}
+NSString *ZSFBDeveloperUsername(void) {
+    NSString *remote = ZSFBFlagString(@"developerUsername");
+    NSString *cached = [NSUserDefaults.standardUserDefaults
+        stringForKey:@"ZSDeveloperUsernameCache"];
+    NSString *value = remote.length ? remote
+                      : (cached.length ? cached : @"@nopiae");
+    value = [value stringByTrimmingCharactersInSet:
+        NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!value.length) value = @"@nopiae";
+    return [value hasPrefix:@"@"] ? value
+                                  : [@"@" stringByAppendingString:value];
+}
+void ZSFBNoteConfigSaved(NSDictionary *config) {
+    if (![config isKindOfClass:NSDictionary.class]) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    [d setObject:ZSFBPlistSafe(config) forKey:@"ZSFBConfigCache"];
+    NSDictionary *flags = [config[@"flags"] isKindOfClass:NSDictionary.class]
+        ? config[@"flags"] : @{};
+    NSString *developer = flags[@"developerUsername"];
+    // A saved/fetched config is complete, so a missing username is a
+    // clear: reset the cache to the fallback instead of leaving the
+    // previous username showing in Settings / on the forced screen.
+    [d setObject:[developer isKindOfClass:NSString.class] &&
+                  developer.length
+              ? ([developer hasPrefix:@"@"] ? developer
+                   : [@"@" stringByAppendingString:developer])
+              : @"@nopiae"
+          forKey:@"ZSDeveloperUsernameCache"];
+    if (ZSFBConfigForcesUpdate(config, ZSFBCurrentBuild(),
+                               ZSFBCurrentVersion())) {
+        NSMutableDictionary *forced = [NSMutableDictionary dictionary];
+        forced[@"minBuild"] = @([config[@"minBuild"] integerValue]);
+        NSMutableDictionary *forcedFlags = [NSMutableDictionary dictionary];
+        for (NSString *k in @[@"forcedUpdateEnabled",
+                              @"forcedUpdateMinVersion",
+                              @"developerUsername"])
+            if (flags[k]) forcedFlags[k] = flags[k];
+        forced[@"flags"] = forcedFlags;
+        for (NSString *k in @[@"updateMessageAr", @"updateMessageEn",
+                              @"updateUrl"])
+            forced[k] = [config[k] isKindOfClass:NSString.class]
+                ? config[k] : @"";
+        [d setObject:ZSFBPlistSafe(forced)
+              forKey:kFBForcedUpdateCacheKey];
+    } else {
+        // A known-good config that no longer forces this build/version
+        // is the only thing that clears the cached forced state.
+        [d removeObjectForKey:kFBForcedUpdateCacheKey];
+    }
 }
 BOOL ZSFBFlagBool(NSString *key, BOOL fallback) {
     id v = ZSFBConfig()[@"flags"][key];
@@ -636,11 +782,10 @@ static void ZSFBFetchConfig(BOOL force, void (^done)(void)) {
     // expired token must never turn a public read into a lockout.
     ZSFBGetDocument(@"config/app", NO,
         ^(NSDictionary *fields, BOOL exists, NSString *message) {
-        if (exists && fields) {
-            [NSUserDefaults.standardUserDefaults
-                setObject:ZSFBPlistSafe(fields) forKey:@"ZSFBConfigCache"];
-        }
-        // Missing doc or network failure: keep cache/defaults (fail-open).
+        if (exists && fields) ZSFBNoteConfigSaved(fields);
+        // Missing doc or network failure: keep every cache, including
+        // a known forced update (Wi-Fi off is not a bypass). Only a
+        // never-configured device with no cache fails open.
         if (done) done();
     });
 }
@@ -657,8 +802,11 @@ static BOOL ZSFBValidUpdateURL(NSString *url) {
 @interface ZSFBGateViewController : UIViewController
 @property (nonatomic) ZSFBGateDecision decision;
 @property (nonatomic, copy) void (^proceed)(void);
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UIImageView *iconView;
 @property (nonatomic, strong) UILabel *messageLabel;
 @property (nonatomic, strong) UIButton *updateButton;
+@property (nonatomic, strong) UIButton *developerButton;
 @property (nonatomic, strong) UIButton *signInButton;
 @end
 @implementation ZSFBGateViewController
@@ -711,11 +859,35 @@ static BOOL ZSFBValidUpdateURL(NSString *url) {
                         @"This version is no longer supported. Update Demo Studio to continue; your projects on this device are safe.");
 }
 - (void)refreshContent {
+    BOOL maintenance = self.decision == ZSFBGateDecisionMaintenance;
+    self.titleLabel.text = maintenance
+        ? ZSFBLocalized(@"صيانة", @"Maintenance")
+        : ZSFBLocalized(@"يلزم التحديث", @"Update Required");
+    self.iconView.image = [UIImage systemImageNamed:
+        maintenance ? @"wrench.and.screwdriver.fill"
+                    : @"arrow.down.circle.fill"];
+    [ZSTheme styleIconView:self.iconView
+                     color:maintenance ? UIColor.systemOrangeColor
+                                       : UIColor.systemBlueColor
+                      size:96];
     self.messageLabel.text = [self configMessage];
     NSString *url = ZSFBConfig()[@"updateUrl"];
     self.updateButton.hidden = !(self.decision == ZSFBGateDecisionForcedUpdate &&
                                  ZSFBValidUpdateURL(url));
-    self.signInButton.hidden = self.decision != ZSFBGateDecisionMaintenance;
+    // Developer Telegram username, linked to the admin username-change
+    // (flags.developerUsername, fallback @nopiae) — the same value
+    // Settings shows, refreshed here whenever config is re-fetched.
+    UIButtonConfiguration *developerCfg = self.developerButton.configuration;
+    developerCfg.title = [NSString stringWithFormat:@"%@ %@",
+        ZSFBLocalized(@"المطور على تيليغرام:", @"Developer on Telegram:"),
+        ZSFBDeveloperUsername()];
+    self.developerButton.configuration = developerCfg;
+    self.developerButton.hidden =
+        self.decision != ZSFBGateDecisionForcedUpdate;
+    // Sign-in stays available on the forced screen too: it is the
+    // admin/management exemption path (verify, then pass), never a
+    // bypass for a normal account.
+    self.signInButton.hidden = NO;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -726,6 +898,7 @@ static BOOL ZSFBValidUpdateURL(NSString *url) {
     UIImageView *icon = [[UIImageView alloc] initWithImage:
         [UIImage systemImageNamed:maintenance ? @"wrench.and.screwdriver.fill"
                                               : @"arrow.down.circle.fill"]];
+    self.iconView = icon;
     // Fixed color, standard 52 tile (scaled up only as the gate emblem).
     [ZSTheme styleIconView:icon
                      color:maintenance ? UIColor.systemOrangeColor
@@ -735,6 +908,7 @@ static BOOL ZSFBValidUpdateURL(NSString *url) {
                         ? ZSFBLocalized(@"صيانة", @"Maintenance")
                         : ZSFBLocalized(@"يلزم التحديث", @"Update Required")
                             size:30 weight:UIFontWeightBold color:UIColor.labelColor];
+    self.titleLabel = title;
     self.messageLabel = [self label:[self configMessage] size:16
                              weight:UIFontWeightRegular
                               color:UIColor.secondaryLabelColor];
@@ -742,6 +916,10 @@ static BOOL ZSFBValidUpdateURL(NSString *url) {
                               symbol:@"arrow.down.circle.fill"
                                color:UIColor.systemBlueColor
                               action:@selector(updateTapped) filled:YES];
+    self.developerButton = [self button:@""
+                                 symbol:@"paperplane.fill"
+                                  color:UIColor.systemBlueColor
+                                 action:@selector(developerTapped) filled:NO];
     self.signInButton = [self button:ZSFBLocalized(@"تسجيل الدخول", @"Sign In")
                               symbol:@"person.crop.circle.fill"
                                color:UIColor.systemBlueColor
@@ -752,7 +930,7 @@ static BOOL ZSFBValidUpdateURL(NSString *url) {
                             action:@selector(retryTapped) filled:NO];
     UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:
         @[icon, title, self.messageLabel, self.updateButton,
-          self.signInButton, retry]];
+          self.developerButton, self.signInButton, retry]];
     stack.axis = UILayoutConstraintAxisVertical; stack.spacing = 18;
     stack.alignment = UIStackViewAlignmentFill;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -771,39 +949,80 @@ static BOOL ZSFBValidUpdateURL(NSString *url) {
         [UIApplication.sharedApplication openURL:[NSURL URLWithString:url]
                                          options:@{} completionHandler:nil];
 }
+- (void)developerTapped {
+    NSString *username = [ZSFBDeveloperUsername()
+        stringByReplacingOccurrencesOfString:@"@" withString:@""];
+    // Only a plain Telegram username may reach the URL.
+    NSCharacterSet *allowed = [NSCharacterSet
+        characterSetWithCharactersInString:
+            @"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_"];
+    if (!username.length ||
+        [username rangeOfCharacterFromSet:allowed.invertedSet].location
+            != NSNotFound)
+        username = @"nopiae";
+    [UIApplication.sharedApplication
+        openURL:[NSURL URLWithString:
+                    [@"https://t.me/" stringByAppendingString:username]]
+        options:@{} completionHandler:nil];
+}
 - (void)dismissAndProceed {
     void (^proceed)(void) = self.proceed; self.proceed = nil;
     [self dismissViewControllerAnimated:YES completion:^{ if (proceed) proceed(); }];
 }
 - (void)retryTapped {
+    // Re-verify the account and re-fetch config: the gate only lifts
+    // for a verified admin, a cleared forced update/maintenance, or
+    // an updated build. A failed fetch keeps the cached forced state.
     __weak typeof(self) weak = self;
-    ZSFBFetchConfig(YES, ^{
-        ZSFBGateDecision d = ZSFBDecisionForConfig(ZSFBConfig(),
-                                                   ZSFBCurrentBuild(),
-                                                   ZSFBIsAdminCached());
-        if (d == ZSFBGateDecisionNone) [weak dismissAndProceed];
-        else { weak.decision = d; [weak refreshContent]; }
+    ZSFBVerifyAdmin(^(BOOL isAdmin) {
+        ZSFBFetchConfig(YES, ^{
+            ZSFBGateDecision d = ZSFBCurrentGateDecision();
+            if (d == ZSFBGateDecisionNone ||
+                (d == ZSFBGateDecisionForcedUpdate &&
+                 !ZSAccountHasAccess()))
+                [weak dismissAndProceed];
+            else { weak.decision = d; [weak refreshContent]; }
+        });
     });
 }
 - (void)signInTapped {
-    // Admin bypass path: sign in (account gate above this gate), bootstrap
-    // Firebase, verify admins/{uid}; only a verified admin passes.
+    // Admin/management exemption path: sign in (account gate above
+    // this gate), bootstrap Firebase, verify admins/{uid}; only a
+    // verified admin passes. A normal account stays gated, and a
+    // signed-in normal account is offered the account gate once so
+    // the admin can switch accounts without leaving this screen.
     __weak typeof(self) weak = self;
-    void (^checkAdmin)(void) = ^{
+    __block BOOL offeredSwitch = NO;
+    __block void (^checkAdmin)(void) = nil;
+    checkAdmin = ^{
         ZSAccountFirebaseBootstrap(^(BOOL ok) {
             ZSFBVerifyAdmin(^(BOOL isAdmin) {
-                if (isAdmin) [weak dismissAndProceed];
-                else {
-                    UIAlertController *a = [UIAlertController
-                        alertControllerWithTitle:ZSFBLocalized(@"الصيانة مستمرة", @"Maintenance Continues")
-                        message:ZSFBLocalized(@"هذا الحساب ليس حساب إدارة، فلا يمكن تجاوز الصيانة.",
-                                              @"This account is not an admin account, so maintenance cannot be bypassed.")
-                        preferredStyle:UIAlertControllerStyleAlert];
-                    [a addAction:[UIAlertAction
-                        actionWithTitle:ZSFBLocalized(@"حسناً", @"OK")
-                        style:UIAlertActionStyleDefault handler:nil]];
-                    [weak presentViewController:a animated:YES completion:nil];
+                if (isAdmin) { [weak dismissAndProceed]; return; }
+                if (ZSAccountIsSignedIn() && !offeredSwitch) {
+                    offeredSwitch = YES;
+                    UIViewController *gate = ZSAccountGateController(^{
+                        [weak dismissViewControllerAnimated:YES
+                                                 completion:checkAdmin];
+                    });
+                    [weak presentViewController:gate animated:YES
+                                     completion:nil];
+                    return;
                 }
+                UIAlertController *a = [UIAlertController
+                    alertControllerWithTitle:
+                        weak.decision == ZSFBGateDecisionMaintenance
+                            ? ZSFBLocalized(@"الصيانة مستمرة",
+                                            @"Maintenance Continues")
+                            : ZSFBLocalized(@"يلزم التحديث",
+                                            @"Update Required")
+                    message:ZSFBLocalized(
+                        @"هذا الحساب ليس حساب إدارة، فلا يمكن تجاوزه. حدّث التطبيق أو سجل دخول بحساب الإدارة.",
+                        @"This is not an admin account, so it cannot bypass this. Update the app or sign in with the admin account.")
+                    preferredStyle:UIAlertControllerStyleAlert];
+                [a addAction:[UIAlertAction
+                    actionWithTitle:ZSFBLocalized(@"حسناً", @"OK")
+                    style:UIAlertActionStyleDefault handler:nil]];
+                [weak presentViewController:a animated:YES completion:nil];
             });
         });
     };
@@ -816,41 +1035,83 @@ static BOOL ZSFBValidUpdateURL(NSString *url) {
 @end
 
 static __weak ZSFBGateViewController *gFBGate = nil;
+static void ZSFBTouchPresenceIfNeeded(void);
 static void ZSFBPresentGateIfNeeded(UIViewController *presenter,
                                     void (^proceed)(void)) {
-    ZSFBGateDecision d = ZSFBDecisionForConfig(ZSFBConfig(), ZSFBCurrentBuild(),
-                                               ZSFBIsAdminCached());
+    ZSFBGateDecision d = ZSFBCurrentGateDecision();
     if (d == ZSFBGateDecisionNone) {
-        if (gFBGate) [gFBGate dismissAndProceed];
-        else if (proceed) proceed();
+        if (gFBGate) {
+            if (proceed) gFBGate.proceed = proceed;
+            [gFBGate dismissAndProceed];
+        } else if (proceed) proceed();
         return;
     }
-    if (gFBGate) { gFBGate.decision = d; [gFBGate refreshContent]; return; }
+    if (gFBGate) {
+        gFBGate.decision = d;
+        if (proceed) gFBGate.proceed = proceed;
+        [gFBGate refreshContent];
+        return;
+    }
+    // Forced update activates only after login + account
+    // verification: before that, proceed to the account gate; the
+    // after-verification check presents it for a normal user. The
+    // cached forced state is untouched by this deferral.
+    if (d == ZSFBGateDecisionForcedUpdate && !ZSAccountHasAccess()) {
+        if (proceed) proceed();
+        return;
+    }
+    if (!presenter) { if (proceed) proceed(); return; }
     ZSFBGateViewController *gate = [ZSFBGateViewController new];
     gate.decision = d; gate.proceed = proceed;
+    gate.modalPresentationStyle = UIModalPresentationFullScreen;
     gFBGate = gate;
     [ZSFBTopmost(presenter) presentViewController:gate animated:NO completion:nil];
 }
 void ZSFBHandleLaunchGates(UIViewController *presenter, void (^proceed)(void)) {
     if (!ZSFBEnabled()) { if (proceed) proceed(); return; }
-    // Cached blocking config gates immediately; fresh fetch can clear it.
-    ZSFBGateDecision cached = ZSFBDecisionForConfig(ZSFBConfig(),
-                                                    ZSFBCurrentBuild(),
-                                                    ZSFBIsAdminCached());
+    // Cached blocking config gates immediately (maintenance before
+    // login; forced update once an account/guest session exists, so
+    // Wi-Fi off + reopen still shows it); a fresh fetch can clear it
+    // only by actually succeeding with a non-forcing config.
+    ZSFBGateDecision cached = ZSFBCurrentGateDecision();
     if (cached != ZSFBGateDecisionNone) {
         ZSFBPresentGateIfNeeded(presenter, proceed);
         ZSFBFetchConfig(YES, ^{
-            if (ZSFBDecisionForConfig(ZSFBConfig(), ZSFBCurrentBuild(),
-                                      ZSFBIsAdminCached()) == ZSFBGateDecisionNone)
+            if (ZSFBCurrentGateDecision() == ZSFBGateDecisionNone)
                 [gFBGate dismissAndProceed];
-            else [gFBGate refreshContent];
+            else if (gFBGate) {
+                gFBGate.decision = ZSFBCurrentGateDecision();
+                [gFBGate refreshContent];
+            }
         });
         return;
     }
     ZSFBFetchConfig(NO, ^{ ZSFBPresentGateIfNeeded(presenter, proceed); });
 }
+void ZSFBCheckGatesAfterAccountVerification(UIViewController *presenter,
+                                            void (^proceed)(void)) {
+    if (!ZSFBEnabled()) { if (proceed) proceed(); return; }
+    // Login has happened (Google or guest). Bootstrap + verify the
+    // account first, then force-fetch config, then gate normal users.
+    // Offline, bootstrap/verify fall back to the cached session and
+    // cached admin verdict, and the cached forced state still gates.
+    ZSAccountFirebaseBootstrap(^(BOOL ok) {
+        ZSFBVerifyAdmin(^(BOOL isAdmin) {
+            ZSFBFetchConfig(YES, ^{
+                ZSFBPresentGateIfNeeded(presenter, proceed);
+            });
+        });
+    });
+}
 void ZSFBRefreshGates(UIViewController *root) {
     if (!ZSFBEnabled() || !root) return;
+    // Foreground: keep device identity/last-seen fresh (throttled)
+    // and re-check the gate. A cached forced update re-presents
+    // immediately for a signed-in/guest normal user even if the
+    // config fetch then fails offline.
+    ZSFBTouchPresenceIfNeeded();
+    if (ZSFBCurrentGateDecision() != ZSFBGateDecisionNone)
+        ZSFBPresentGateIfNeeded(root, nil);
     ZSFBFetchConfig(NO, ^{ ZSFBPresentGateIfNeeded(root, nil); });
 }
 
@@ -979,6 +1240,10 @@ static void ZSFBTouchProfile(NSString *email, NSString *displayName) {
         }
     });
 }
+// Device identity for the admin Users section: model (machine
+// identifier, e.g. iPhone12,1), iOS version, app version + build, and
+// server-time lastSeenAt (firstSeenAt on create). This is exactly the
+// users/{uid}/devices/{deviceId} shape the Firestore rules allow.
 static void ZSFBTouchDevice(void) {
     NSString *uid = ZSFBUserID(); if (!uid) return;
     NSString *deviceID = ZSFBKeychainGet(@"deviceId");
@@ -1004,7 +1269,7 @@ static void ZSFBTouchDevice(void) {
 
 // MARK: - Settings sync (whitelist only, never secrets)
 static NSArray<NSString *> *ZSFBSettingsKeys(void) {
-    return @[@"StudioLanguage", @"ZSAppearanceMode", @"StudioTheme",
+    return @[@"StudioLanguage", 
              @"ZSAccentColorRGBA", @"StudioFont", @"StudioSDKVersion",
              @"StudioDeploymentTarget", @"StudioCxxStandard",
              @"StudioOptimization", @"StudioSymbolPolicy",
@@ -1092,15 +1357,29 @@ static void ZSFBObserveSettingsChanges(void) {
         }];
     });
 }
+static void ZSFBTouchPresenceIfNeeded(void) {
+    if (!ZSFBHasSession()) return;
+    // Throttled presence: first touch per launch, then at most every
+    // 15 minutes (foreground refresh calls this), so last-seen and
+    // device identity stay current and a touch lost to a network
+    // failure is retried instead of being suppressed for the launch.
+    if (gFBLastPresenceTouch &&
+        [gFBLastPresenceTouch timeIntervalSinceNow] > -900)
+        return;
+    gFBLastPresenceTouch = NSDate.date;
+    ZSFBTouchProfile(ZSFBKeychainGet(@"email"), nil);
+    ZSFBTouchDevice();
+}
 void ZSFBOnAuthenticated(NSString *email, NSString *displayName) {
     if (!ZSFBHasSession()) return;
     ZSFBObserveSettingsChanges();
     ZSFBVerifyAdmin(nil);
-    if (!gFBProfileTouchedThisLaunch) {
-        gFBProfileTouchedThisLaunch = YES;
-        ZSFBTouchProfile(email ?: ZSFBKeychainGet(@"email"), displayName);
-        ZSFBTouchDevice();
-    }
+    // Authenticated identity (email/display name) is written on every
+    // auth event; the throttled presence touch keeps last-seen and
+    // the device row fresh between auth events.
+    ZSFBTouchProfile(email ?: ZSFBKeychainGet(@"email"), displayName);
+    ZSFBTouchDevice();
+    gFBLastPresenceTouch = NSDate.date;
     ZSFBSyncSettings(nil);
 }
 NSString *ZSFBSyncStatusSubtitle(void) {

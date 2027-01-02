@@ -822,7 +822,29 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
                 NSString *appSupport=NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory,NSUserDomainMask,YES).firstObject;
                 NSString *swiftModuleCache=[[appSupport stringByAppendingPathComponent:@"DemoStudio"] stringByAppendingPathComponent:@"SwiftModuleCache-27.3"];
                 [NSFileManager.defaultManager createDirectoryAtPath:swiftModuleCache withIntermediateDirectories:YES attributes:nil error:nil];
-                NSMutableArray *swiftArgs=[NSMutableArray arrayWithObjects:@"swift-frontend",@"-c",inputSource,@"-target",[NSString stringWithFormat:@"arm64-apple-ios%@",minimum],@"-sdk",swiftSDK?:@"",@"-resource-dir",ZSSwiftResourceDirPath()?:@"",@"-module-name",@"DemoTweak",@"-Onone",@"-swift-version",@"5",@"-module-cache-path",swiftModuleCache,@"-diagnostic-style",@"llvm",@"-no-color-diagnostics",@"-enable-cross-import-overlays",@"-parse-as-library",@"-o",object,nil];
+                // Build 100: the dylib link below runs the embedded
+                // LLD 14 against the enhanced 16.4 sysroot (mixed
+                // ObjC/Swift tweaks, repeatable in one session; the
+                // one-shot otc_link used by pure-Swift IPA/extensions
+                // is not). LLD 14 has no --ignore-auto-link-option,
+                // and two autolink families can never resolve here:
+                // (a) libswiftCompatibility56/Packs/... are toolchain
+                // static archives that ship in neither the downloaded
+                // 27.3 SDK (verified in its index) nor ToolchainKit's
+                // ResourceDir (clang headers only), and (b)
+                // UIUtilities exists in the 27.3 SDK only as
+                // System/Library/SubFrameworks headers+modulemap with
+                // no .tbd/binary to link. Suppress exactly those
+                // LC_LINKER_OPTION directives at compile time; every
+                // other autolink (SwiftUICore, Symbols,
+                // _LocationEssentials, the Swift runtime libs) is
+                // resolved by the -F/-L search paths added at link
+                // time below. Symbols genuinely referenced from
+                // UIUtilities still resolve in the host process via
+                // the link's -undefined dynamic_lookup (UIKit loads
+                // it), exactly like other private-framework symbols
+                // in a tweak dylib.
+                NSMutableArray *swiftArgs=[NSMutableArray arrayWithObjects:@"swift-frontend",@"-c",inputSource,@"-target",[NSString stringWithFormat:@"arm64-apple-ios%@",minimum],@"-sdk",swiftSDK?:@"",@"-resource-dir",ZSSwiftResourceDirPath()?:@"",@"-module-name",@"DemoTweak",@"-Onone",@"-swift-version",@"5",@"-module-cache-path",swiftModuleCache,@"-diagnostic-style",@"llvm",@"-no-color-diagnostics",@"-enable-cross-import-overlays",@"-disable-autolinking-runtime-compatibility",@"-disable-autolink-framework",@"UIUtilities",@"-parse-as-library",@"-o",object,nil];
                 [commands addObject:swiftArgs];[objects addObject:object];
                 [compileSources addObject:[originalSources[index] substringFromIndex:projectDirectory.length+1]];
                 continue;
@@ -868,18 +890,125 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
         BOOL invalidFramework=NO;
         for(id frameworkValue in config[@"frameworks"]){if(![frameworkValue isKindOfClass:NSString.class])continue;NSString *text=(NSString*)frameworkValue;text=[text stringByReplacingOccurrencesOfString:@"-framework" withString:@" "];for(NSString *part in [text componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@",; \t\r\n"]]){NSString *framework=[[[part stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] stringByReplacingOccurrencesOfString:@".framework" withString:@""] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];if(framework.length&&[knownFrameworkNames containsObject:framework])[normalizedFrameworks addObject:framework];}}
         for(id libraryValue in config[@"libraries"]){if(![libraryValue isKindOfClass:NSString.class])continue;NSString *library=[(NSString*)libraryValue stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];NSString *lower=library.lowercaseString;if([lower containsString:@"26.0"]||[lower containsString:@"ios 26"]||[lower containsString:@"sdk26"])TMCLog(log,"تصحيح مطلوب: القيمة «%s» في المكتبات هي إصدار SDK؛ احذفها من المكتبات؛ الأساس الوحيد SDK Demo المطوّر 16.4.\n",library.UTF8String);else{library=[[library stringByReplacingOccurrencesOfString:@"-l" withString:@""] stringByReplacingOccurrencesOfString:@".dylib" withString:@""];if([knownFrameworkNames containsObject:library])[normalizedFrameworks addObject:library];else if(library.length&&![normalizedLibraries containsObject:library])[normalizedLibraries addObject:library];}}
-        for(NSString *framework in normalizedFrameworks.array){NSString *frameworkPath=[[sdk stringByAppendingPathComponent:@"System/Library/Frameworks"] stringByAppendingPathComponent:[framework stringByAppendingPathExtension:@"framework"]];BOOL exists=[NSFileManager.defaultManager fileExistsAtPath:frameworkPath];if(!exists)exists=[NSFileManager.defaultManager fileExistsAtPath:[[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"VendorFrameworks"] stringByAppendingPathComponent:[framework stringByAppendingPathExtension:@"framework"]]];if(!exists){TMCLog(log,"BUILD FAILED — الإطار «%s» غير موجود في SDK %s المحدد.\n",framework.UTF8String,sdkVersion.UTF8String);invalidFramework=YES;break;}[link addObjectsFromArray:@[@"-framework",framework]];}
+        // Build 100: a Swift dylib may legitimately name a framework
+        // that only exists in the downloaded Swift SDK; the link
+        // search paths below include it as a fallback, so validation
+        // must accept it there too instead of failing the build.
+        BOOL hasSwiftSourceEarly=NO;for(NSString *src in originalSources)if([src.pathExtension.lowercaseString isEqual:@"swift"])hasSwiftSourceEarly=YES;
+        NSString *swiftSDKForFrameworks=hasSwiftSourceEarly?ZSSwiftSDKManager.sharedManager.installedSDKPath:nil;
+        for(NSString *framework in normalizedFrameworks.array){NSString *frameworkPath=[[sdk stringByAppendingPathComponent:@"System/Library/Frameworks"] stringByAppendingPathComponent:[framework stringByAppendingPathExtension:@"framework"]];BOOL exists=[NSFileManager.defaultManager fileExistsAtPath:frameworkPath];if(!exists)exists=[NSFileManager.defaultManager fileExistsAtPath:[[NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"VendorFrameworks"] stringByAppendingPathComponent:[framework stringByAppendingPathExtension:@"framework"]]];if(!exists&&swiftSDKForFrameworks.length){for(NSString *relative in @[@"System/Library/Frameworks",@"System/Library/SubFrameworks"]){if([NSFileManager.defaultManager fileExistsAtPath:[[swiftSDKForFrameworks stringByAppendingPathComponent:relative] stringByAppendingPathComponent:[framework stringByAppendingPathExtension:@"framework"]]]){exists=YES;break;}}}if(!exists){TMCLog(log,"BUILD FAILED — الإطار «%s» غير موجود في SDK %s المحدد.\n",framework.UTF8String,sdkVersion.UTF8String);invalidFramework=YES;break;}[link addObjectsFromArray:@[@"-framework",framework]];}
         for(NSString *library in normalizedLibraries)[link addObject:[@"-l" stringByAppendingString:library]];
         BOOL hasSwiftSource=NO;for(NSString *src in originalSources)if([src.pathExtension.lowercaseString isEqual:@"swift"])hasSwiftSource=YES;
         if(hasSwiftSource){
             NSString *swiftSDK=ZSSwiftSDKManager.sharedManager.installedSDKPath;
             if(swiftSDK){
-                [link addObjectsFromArray:@[@"-L",[swiftSDK stringByAppendingPathComponent:@"usr/lib/swift"],@"-rpath",@"/usr/lib/swift"]];
-                for(NSString *library in @[@"swiftCore",@"swiftFoundation",@"swiftDispatch",@"swiftObjectiveC",@"swiftUIKit",@"swift_Concurrency",@"swiftDarwin",@"swiftos"]){
+                // Build 100 root cause: the Swift object was compiled
+                // against the downloaded 27.3 SDK, so its autolink
+                // directives name 27.3-only frameworks/libraries
+                // (SwiftUICore, Symbols, _LocationEssentials in
+                // System/Library/Frameworks; UIUtilities in
+                // SubFrameworks), but this link only searched the
+                // enhanced 16.4 syslibroot plus VendorFrameworks and
+                // usr/lib/swift — hence "framework/library not found"
+                // after a clean compile. The working Swift IPA route
+                // links with -syslibroot = the 27.3 SDK (pure Swift)
+                // or, for a mixed ObjC host, keeps 16.4 first and
+                // appends the 27.3 framework dir as a fallback -F.
+                // Mirror the mixed-host order here so Foundation/
+                // UIKit/etc. still resolve from enhanced 16.4 (the
+                // dylib keeps its 16.4 stamp and mixed-language
+                // behaviour) and only the Swift-only names fall
+                // through to the downloaded SDK.
+                NSFileManager *linkFM=NSFileManager.defaultManager;
+                [link addObjectsFromArray:@[
+                    @"-F",[sdk stringByAppendingPathComponent:@"System/Library/Frameworks"],
+                    @"-F",[swiftSDK stringByAppendingPathComponent:@"System/Library/Frameworks"],
+                    @"-F",[swiftSDK stringByAppendingPathComponent:@"System/Library/SubFrameworks"],
+                    @"-L",[sdk stringByAppendingPathComponent:@"usr/lib"],
+                    @"-L",[swiftSDK stringByAppendingPathComponent:@"usr/lib"],
+                    @"-L",[swiftSDK stringByAppendingPathComponent:@"usr/lib/swift"],
+                    @"-rpath",@"/usr/lib/swift"]];
+                // PrivateFrameworks is absent from the downloaded
+                // SDK index today; add it only if a future SDK
+                // actually contains it, so the search path is never
+                // a dangling guess.
+                NSString *swiftPrivateFrameworks=[swiftSDK stringByAppendingPathComponent:@"System/Library/PrivateFrameworks"];
+                if([linkFM fileExistsAtPath:swiftPrivateFrameworks])
+                    [link addObjectsFromArray:@[@"-F",swiftPrivateFrameworks]];
+                // Toolchain library dirs, existence-checked the same
+                // way: a ResourceDir that one day ships
+                // lib/swift/iphoneos (compatibility archives) is
+                // picked up automatically instead of failing again.
+                NSString *swiftResourceDir=ZSSwiftResourceDirPath();
+                if(swiftResourceDir.length){
+                    for(NSString *relative in @[@"lib/swift/iphoneos",@"lib/swift",@"usr/lib/swift/iphoneos",@"usr/lib/swift"]){
+                        NSString *dir=[swiftResourceDir stringByAppendingPathComponent:relative];
+                        BOOL isDir=NO;
+                        if([linkFM fileExistsAtPath:dir isDirectory:&isDir]&&isDir)
+                            [link addObjectsFromArray:@[@"-L",dir]];
+                    }
+                }
+                // Weak-link the 27.3-only autolinked frameworks
+                // explicitly (existence-checked) before the objects
+                // are parsed: their load commands stay weak, so the
+                // dylib still loads on an iOS older than the
+                // framework, with symbols resolving in the host
+                // process where the framework exists.
+                for(NSString *framework in @[@"SwiftUICore",@"Symbols",@"_LocationEssentials"]){
+                    NSString *path=[[[swiftSDK stringByAppendingPathComponent:@"System/Library/Frameworks"] stringByAppendingPathComponent:[framework stringByAppendingPathExtension:@"framework"]] stringByAppendingPathComponent:[framework stringByAppendingPathExtension:@"tbd"]];
+                    if([linkFM fileExistsAtPath:path])
+                        [link addObjectsFromArray:@[@"-weak_framework",framework]];
+                }
+                // Same explicit Swift runtime set as the working
+                // Swift IPA/extension link (existence-checked: the
+                // 27.3 index has no libswiftSwiftUI.tbd, for one).
+                for(NSString *library in @[@"swiftCore",@"swiftFoundation",@"swiftDispatch",@"swiftObjectiveC",@"swiftUIKit",@"swiftSwiftUI",@"swift_Concurrency",@"swiftXPC",@"swiftos",@"swiftDarwin",@"swift_errno",@"swift_math",@"swift_StringProcessing",@"swiftRegexBuilder",@"swiftObservation",@"swiftSynchronization"]){
                     NSString *dir=[swiftSDK stringByAppendingPathComponent:@"usr/lib/swift"];
-                    if([NSFileManager.defaultManager fileExistsAtPath:[[dir stringByAppendingPathComponent:[@"lib" stringByAppendingString:library]] stringByAppendingPathExtension:@"tbd"]]||[NSFileManager.defaultManager fileExistsAtPath:[[dir stringByAppendingPathComponent:[@"lib" stringByAppendingString:library]] stringByAppendingPathExtension:@"dylib"]])
+                    NSString *base=[dir stringByAppendingPathComponent:[@"lib" stringByAppendingString:library]];
+                    if([linkFM fileExistsAtPath:[base stringByAppendingPathExtension:@"tbd"]]||[linkFM fileExistsAtPath:[base stringByAppendingPathExtension:@"dylib"]]||[linkFM fileExistsAtPath:[base stringByAppendingPathExtension:@"a"]])
                         [link addObject:[@"-l" stringByAppendingString:library]];
                 }
+                // Availability shim, mirroring the Swift IPA route:
+                // Swift availability checks call
+                // ___isPlatformVersionAtLeast from libclang_rt, which
+                // is not linked here; without our own implementation
+                // -undefined dynamic_lookup would leave it to the
+                // host process. Pure C, headerless, same code as
+                // IPAStudio. Compiled now (tiny, deterministic) so
+                // the command/checkpoint indexing below is untouched;
+                // failure only logs, matching the IPA route.
+                NSString *shimSource=[build stringByAppendingPathComponent:@"DemoAvailability.c"];
+                NSString *shimObject=[build stringByAppendingPathComponent:@"demo-availability.o"];
+                NSString *shimCode=
+                    @"typedef unsigned int uint32_t;\n"
+                    @"typedef long NSInteger;\n"
+                    @"struct DemoOSVersion { NSInteger major; NSInteger minor; NSInteger patch; };\n"
+                    @"extern void *objc_getClass(const char *name);\n"
+                    @"extern void *sel_registerName(const char *name);\n"
+                    @"extern void *objc_msgSend(void *self, void *op, ...);\n"
+                    @"int __isPlatformVersionAtLeast(uint32_t platform, uint32_t major, uint32_t minor, uint32_t subminor) {\n"
+                    @"    (void)platform;\n"
+                    @"    void *cls = objc_getClass(\"NSProcessInfo\");\n"
+                    @"    void *info = objc_msgSend(cls, sel_registerName(\"processInfo\"));\n"
+                    @"    struct DemoOSVersion v = ((struct DemoOSVersion (*)(void *, void *))objc_msgSend)"
+                    @"(info, sel_registerName(\"operatingSystemVersion\"));\n"
+                    @"    if (v.major != (NSInteger)major) return v.major > (NSInteger)major;\n"
+                    @"    if (v.minor != (NSInteger)minor) return v.minor > (NSInteger)minor;\n"
+                    @"    return v.patch >= (NSInteger)subminor;\n"
+                    @"}\n";
+                if([shimCode writeToFile:shimSource atomically:YES encoding:NSUTF8StringEncoding error:nil]){
+                    NSArray *shimArguments=@[@"clang",@"-cc1",@"-triple",
+                        [NSString stringWithFormat:@"%@-apple-ios%@",cpu,minimum],
+                        @"-emit-obj",@"-x",@"c",@"-O2",@"-o",shimObject,shimSource];
+                    int shimStatus=runTool(shimArguments,input,log);
+                    if(shimStatus==0&&[linkFM fileExistsAtPath:shimObject]){
+                        [objects addObject:shimObject];
+                        TMCLog(log,"Swift dylib: availability shim linked (DemoAvailability.c)\n");
+                    }else{
+                        TMCLog(log,"Swift dylib: availability shim failed (exit=%d); availability checks resolve in the host process\n",shimStatus);
+                    }
+                }
+                TMCLog(log,"Swift dylib link: 16.4 sysroot first, downloaded Swift SDK frameworks/libraries as fallback\n");
             }
         }
         [link addObjectsFromArray:objects];
@@ -1063,8 +1192,9 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
 - (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey,id> *)options {if(url.isFileURL){TFIncomingReceive(self.window.rootViewController,url);return YES;}if(([url.scheme isEqual:@"demostudio"]||[url.scheme isEqual:@"tweakforge"])&&[url.host isEqual:@"incoming"]){TFIncomingDrain(self.window.rootViewController);return YES;}return NO;}
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     TFIncomingDrain(self.window.rootViewController);
-    // Build 91: throttled remote-config refresh; maintenance/forced-update
-    // gate re-checks over the topmost screen (fail-open, admin bypass).
+    // Throttled remote-config refresh; maintenance/forced-update gate
+    // re-checks over the topmost screen (normal users only, admin
+    // exempt, cached forced state survives offline).
     ZSFBRefreshGates(self.window.rootViewController);
 }
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
@@ -1077,7 +1207,7 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
 }
 - (BOOL)finishLaunching:(NSDictionary *)options {
     [UIView appearance].semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"StudioTheme":@1, @"StudioFont":@14, @"StudioSDKVersion":@"16.4", @"StudioDeploymentTarget":@"15.0"}];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"StudioFont":@14, @"StudioSDKVersion":@"16.4", @"StudioDeploymentTarget":@"15.0"}];
     NSAssert(self.window.windowScene, @"مركب من طراز UIWindowScene مطلوب قبل البدء");
     self.window.tintColor=[UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *trait){return trait.userInterfaceStyle==UIUserInterfaceStyleDark?[UIColor colorWithRed:0.789 green:0.789 blue:0.789 alpha:1]:[UIColor colorWithRed:0.322 green:0.322 blue:0.322 alpha:1];}];
     NSString *documents=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
@@ -1089,10 +1219,13 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
     BOOL testing = [NSProcessInfo.processInfo.arguments containsObject:@"--self-test"] || [NSProcessInfo.processInfo.arguments containsObject:@"--self-test-project"];
     self.window.rootViewController = testing ? [[TMCNavigationController alloc] initWithRootViewController:[CompilerController new]] : TMCStudioRoot();
     if (!testing) {
-        // Build 91: maintenance/forced-update gate sits ABOVE the account
-        // gate. With empty Firebase config this proceeds immediately and
-        // launch is exactly build 90. Config failures fail open; a valid
-        // existing session is never re-gated by a transient error.
+        // Build 100 gate order: maintenance may sit above the account
+        // gate (admin sign-in bypass), but forced update/disable
+        // version activates only AFTER login + account verification
+        // and only for normal users (admin/management exempt). With
+        // empty Firebase config this proceeds immediately and launch
+        // is exactly build 90. A cached forced state shows on reopen
+        // for an existing session/guest even with Wi-Fi off.
         dispatch_async(dispatch_get_main_queue(), ^{
             UIViewController *root=self.window.rootViewController;
             __weak UIViewController *weakRoot=root;
@@ -1100,17 +1233,19 @@ static BOOL TFFileContainsAny(NSString *path, NSArray<NSString *> *keys){NSStrin
                 if (!ZSAccountHasAccess()) {
                     // Account choice on first launch only; a persisted
                     // Google session or guest choice means it never
-                    // shows again.
+                    // shows again. Forced update is checked only
+                    // after this login completes and the account is
+                    // verified.
                     UIViewController *gate=ZSAccountGateController(^{
                         [weakRoot dismissViewControllerAnimated:YES completion:^{
-                            ZSAccountFirebaseBootstrap(^(BOOL ok) {
+                            ZSFBCheckGatesAfterAccountVerification(weakRoot, ^{
                                 ZSFBPresentAnnouncementsAndUpdateNotice(weakRoot);
                             });
                         }];
                     });
                     [root presentViewController:gate animated:NO completion:nil];
                 } else {
-                    ZSAccountFirebaseBootstrap(^(BOOL ok) {
+                    ZSFBCheckGatesAfterAccountVerification(weakRoot, ^{
                         ZSFBPresentAnnouncementsAndUpdateNotice(weakRoot);
                     });
                 }

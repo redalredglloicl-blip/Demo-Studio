@@ -498,6 +498,9 @@ static NSArray<NSDictionary *> *ZSProjectMetadata(NSString *driveFileID,
             ZSSetGuestMode(YES);
             ZSFBEnsureAnonymous(nil);
             [self.tableView reloadData];
+            // Guest is a normal user: a forced update activates after
+            // this login + verification, exactly like Google sign-in.
+            ZSFBCheckGatesAfterAccountVerification(self, nil);
         }
     }
     else if ([action isEqualToString:@"backup"]) [self backup];
@@ -523,8 +526,14 @@ static NSArray<NSDictionary *> *ZSProjectMetadata(NSString *driveFileID,
 - (void)presentGate {
     __weak typeof(self) weak = self;
     UIViewController *gate = ZSAccountGateController(^{
-        [weak dismissViewControllerAnimated:YES completion:nil];
-        [weak.tableView reloadData];
+        [weak dismissViewControllerAnimated:YES completion:^{
+            [weak.tableView reloadData];
+            // After sign-out + new login (or guest), verify the new
+            // account before any forced-update decision: admin is
+            // exempt, a normal user is gated, and signing out first
+            // is not a bypass.
+            ZSFBCheckGatesAfterAccountVerification(weak, nil);
+        }];
     });
     [self presentViewController:gate animated:YES completion:nil];
 }
@@ -583,7 +592,16 @@ static NSArray<NSDictionary *> *ZSProjectMetadata(NSString *driveFileID,
                                     });
                             [weak.tableView reloadData];
                             if (weak.signInCompletion) { void (^done)(void)=weak.signInCompletion; weak.signInCompletion=nil; done(); }
-                            else [weak alert:ZSAccountLoc(@"تم تسجيل الدخول", @"Signed In") message:ZSAccountLoc(@"مشاريعك تننسخ احتياطياً من هذا القسم، وترجع بتسجيل الدخول بعد إعادة التثبيت.", @"Back up your projects from this section and restore them after reinstalling.")];
+                            else {
+                                // Sign-in/switch from My Account: verify
+                                // the account, then gate a normal user
+                                // if a forced update is active; the
+                                // signed-in alert only shows when the
+                                // gate lets this account through.
+                                ZSFBCheckGatesAfterAccountVerification(weak, ^{
+                                    [weak alert:ZSAccountLoc(@"تم تسجيل الدخول", @"Signed In") message:ZSAccountLoc(@"مشاريعك تننسخ احتياطياً من هذا القسم، وترجع بتسجيل الدخول بعد إعادة التثبيت.", @"Back up your projects from this section and restore them after reinstalling.")];
+                                });
+                            }
                         });
                 });
         }];

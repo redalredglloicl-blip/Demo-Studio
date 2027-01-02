@@ -4812,9 +4812,7 @@ static BOOL IPALuauPreviewActive = NO;
     row.axis = UILayoutConstraintAxisHorizontal; row.spacing = 10; row.alignment = UIStackViewAlignmentCenter;
     row.translatesAutoresizingMaskIntoConstraints = NO;
     UIScrollView *barScroll = [UIScrollView new];
-    barScroll.showsHorizontalScrollIndicator = NO;
-    barScroll.showsVerticalScrollIndicator = NO;
-    barScroll.alwaysBounceHorizontal = YES;
+    [ZSTheme configureHorizontalToolbarScrollView:barScroll];
     barScroll.translatesAutoresizingMaskIntoConstraints = NO;
     [_bar.contentView addSubview:barScroll];
     [barScroll addSubview:row];
@@ -5183,6 +5181,14 @@ static NSDictionary *IPAPendingMove;
         style:UIBarButtonItemStylePlain target:self action:action];
     item.accessibilityLabel = label;
     return item;
+}
+- (UIButton *)projectToolbarButton:(NSString *)symbol label:(NSString *)label action:(SEL)action {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
+    button.tintColor = [symbol isEqual:@"play.fill"] ? ZSTheme.accentColor : UIColor.labelColor;
+    button.accessibilityLabel = label;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
 }
 - (NSString *)projectInfoText {
     NSDictionary *config = IPAReadConfig(self.projectPath);
@@ -5721,15 +5727,29 @@ static NSDictionary *IPAPendingMove;
         [headerStack addArrangedSubview:info];
         UIStackView *actions = [UIStackView new];
         actions.axis = UILayoutConstraintAxisHorizontal; actions.spacing = 8;
-        actions.distribution = UIStackViewDistributionFillEqually;
         actions.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
-        [actions addArrangedSubview:[self projectHeaderButton:@"بناء IPA" symbol:@"play.fill"
-            color:ZSTheme.accentColor action:@selector(projectBuild)]];
-        [actions addArrangedSubview:[self projectHeaderButton:@"نتائج البناء" symbol:@"shippingbox.fill"
-            color:UIColor.systemGreenColor action:@selector(projectResults)]];
-        [actions addArrangedSubview:[self projectHeaderButton:@"فحص الأخطاء" symbol:@"checkmark.shield.fill"
-            color:UIColor.systemOrangeColor action:@selector(projectCheck)]];
-        [headerStack addArrangedSubview:actions];
+        actions.translatesAutoresizingMaskIntoConstraints = NO;
+        for (UIButton *b in @[[self projectHeaderButton:@"بناء IPA" symbol:@"play.fill"
+                color:ZSTheme.accentColor action:@selector(projectBuild)],
+              [self projectHeaderButton:@"نتائج البناء" symbol:@"shippingbox.fill"
+                color:UIColor.systemGreenColor action:@selector(projectResults)],
+              [self projectHeaderButton:@"فحص الأخطاء" symbol:@"checkmark.shield.fill"
+                color:UIColor.systemOrangeColor action:@selector(projectCheck)]]) {
+            [b.widthAnchor constraintEqualToConstant:152].active = YES;
+            [actions addArrangedSubview:b];
+        }
+        UIScrollView *actionsScroll = [UIScrollView new];
+        [ZSTheme configureHorizontalToolbarScrollView:actionsScroll];
+        actionsScroll.translatesAutoresizingMaskIntoConstraints = NO;
+        [actionsScroll.heightAnchor constraintEqualToConstant:46].active = YES;
+        [actionsScroll addSubview:actions];
+        [NSLayoutConstraint activateConstraints:@[
+            [actions.leadingAnchor constraintEqualToAnchor:actionsScroll.contentLayoutGuide.leadingAnchor],
+            [actions.trailingAnchor constraintEqualToAnchor:actionsScroll.contentLayoutGuide.trailingAnchor],
+            [actions.topAnchor constraintEqualToAnchor:actionsScroll.contentLayoutGuide.topAnchor],
+            [actions.bottomAnchor constraintEqualToAnchor:actionsScroll.contentLayoutGuide.bottomAnchor],
+            [actions.heightAnchor constraintEqualToAnchor:actionsScroll.frameLayoutGuide.heightAnchor]]];
+        [headerStack addArrangedSubview:actionsScroll];
     }
     [headerStack addArrangedSubview:_sortControl];
     self.tableView.tableHeaderView = header;
@@ -5795,12 +5815,12 @@ static NSDictionary *IPAPendingMove;
         self.toolbarItems = @[cancel, space, here];
     } else {
         // Same top toolbar as the editor; add/select live in the menu.
-        self.navigationItem.rightBarButtonItems = @[
-            [self projectBarItem:@"play.fill" label:@"بناء IPA" action:@selector(projectBuild)],
-            [self projectBarItem:@"shippingbox" label:@"نتائج البناء" action:@selector(projectResults)],
-            [self projectBarItem:@"terminal" label:@"سجل البناء" action:@selector(projectTerminal)],
-            [self projectBarItem:@"folder" label:@"ملفات المشروع" action:@selector(projectFilesHome)],
-            [self projectBarItem:@"ellipsis.circle" label:@"عمليات المشروع" action:@selector(projectMenu)]];
+        self.navigationItem.rightBarButtonItems = @[[ZSTheme scrollableToolbarItemWithButtons:@[
+            [self projectToolbarButton:@"play.fill" label:@"بناء IPA" action:@selector(projectBuild)],
+            [self projectToolbarButton:@"shippingbox" label:@"نتائج البناء" action:@selector(projectResults)],
+            [self projectToolbarButton:@"terminal" label:@"سجل البناء" action:@selector(projectTerminal)],
+            [self projectToolbarButton:@"folder" label:@"ملفات المشروع" action:@selector(projectFilesHome)],
+            [self projectToolbarButton:@"ellipsis.circle" label:@"عمليات المشروع" action:@selector(projectMenu)]] visibleWidth:168]];
         self.toolbarItems = @[];
     }
     BOOL showBar = _selectionMode || (IPAPendingMove && [IPAPendingMove[@"projectPath"] isEqual:self.projectPath]);
@@ -6093,17 +6113,17 @@ static NSDictionary *IPAPendingMove;
 - (UITextField *)fieldWithTitle:(NSString *)title value:(NSString *)value stack:(UIStackView *)stack ltr:(BOOL)ltr {
     UILabel *label = [UILabel new]; label.text = title; label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline]; label.textColor = UIColor.labelColor; [stack addArrangedSubview:label];
     UITextField *field = [UITextField new]; field.text = value; field.borderStyle = UITextBorderStyleNone;
-    field.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
-    field.layer.cornerRadius = 12; field.layer.borderWidth = 0.5; field.layer.borderColor = UIColor.separatorColor.CGColor; field.clipsToBounds = YES;
+    field.backgroundColor = ZSTheme.cardColor;
+    field.layer.cornerRadius = 14; field.layer.cornerCurve = kCACornerCurveContinuous; field.layer.borderWidth = 0.5; field.layer.borderColor = UIColor.separatorColor.CGColor; field.clipsToBounds = YES;
     field.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     field.textColor = UIColor.labelColor;
     UIView *leftPadding=[UIView new]; leftPadding.frame=CGRectMake(0,0,12,44); field.leftView=leftPadding; field.leftViewMode=UITextFieldViewModeAlways;
     UIView *rightPadding=[UIView new]; rightPadding.frame=CGRectMake(0,0,12,44); field.rightView=rightPadding; field.rightViewMode=UITextFieldViewModeAlways;
     field.autocorrectionType = UITextAutocorrectionTypeNo; field.autocapitalizationType = UITextAutocapitalizationTypeNone;
     if (ltr) { field.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight; field.textAlignment = NSTextAlignmentLeft; } else { field.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft; field.textAlignment = NSTextAlignmentRight; }
-    [field.heightAnchor constraintEqualToConstant:44].active = YES; [stack addArrangedSubview:field]; return field;
+    [field.heightAnchor constraintEqualToConstant:48].active = YES; [stack addArrangedSubview:field]; return field;
 }
-- (void)addSectionHeader:(NSString *)title stack:(UIStackView *)stack { UILabel *label=[UILabel new]; label.text=title; label.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote]; label.textColor=UIColor.secondaryLabelColor; label.textAlignment=NSTextAlignmentRight; label.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft; [stack addArrangedSubview:label]; }
+- (void)addSectionHeader:(NSString *)title stack:(UIStackView *)stack { UILabel *label=[UILabel new]; label.text=title; label.font=[UIFont systemFontOfSize:13 weight:UIFontWeightBold]; label.textColor=ZSTheme.accentColor; label.textAlignment=NSTextAlignmentRight; label.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft; [stack addArrangedSubview:label]; }
 - (UITextField *)hiddenFieldWithValue:(NSString *)value { UITextField *field=[UITextField new]; field.text=value ?: @""; field.hidden=YES; return field; }
 - (UISwitch *)switchRowWithTitle:(NSString *)title on:(BOOL)on stack:(UIStackView *)stack {
     UIStackView *row = [UIStackView new]; row.axis = UILayoutConstraintAxisHorizontal; row.spacing = 12; row.alignment = UIStackViewAlignmentCenter; row.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
@@ -6114,11 +6134,11 @@ static NSDictionary *IPAPendingMove;
 }
 - (UIButton *)buttonWithTitle:(NSString *)title action:(SEL)action stack:(UIStackView *)stack {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem]; [button setTitle:title forState:UIControlStateNormal];
-    button.backgroundColor=UIColor.secondarySystemGroupedBackgroundColor; button.layer.borderColor=UIColor.separatorColor.CGColor; button.layer.borderWidth=0.5; button.layer.cornerRadius=12; button.clipsToBounds=YES; [button setTitleColor:UIColor.labelColor forState:UIControlStateNormal]; [button setTitleColor:UIColor.tertiaryLabelColor forState:UIControlStateDisabled]; button.titleLabel.textAlignment=NSTextAlignmentCenter; button.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline]; button.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
+    button.backgroundColor=ZSTheme.cardColor; button.layer.borderColor=UIColor.separatorColor.CGColor; button.layer.borderWidth=0.5; button.layer.cornerRadius=14; button.layer.cornerCurve=kCACornerCurveContinuous; button.clipsToBounds=YES; [button setTitleColor:UIColor.labelColor forState:UIControlStateNormal]; [button setTitleColor:UIColor.tertiaryLabelColor forState:UIControlStateDisabled]; button.titleLabel.textAlignment=NSTextAlignmentCenter; button.titleLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleHeadline]; button.semanticContentAttribute=UISemanticContentAttributeForceRightToLeft;
     [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     [button addTarget:self action:@selector(settingsButtonPressed:) forControlEvents:UIControlEventTouchDown];
     [button addTarget:self action:@selector(settingsButtonReleased:) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
-    [button.heightAnchor constraintEqualToConstant:44].active = YES; [stack addArrangedSubview:button]; return button;
+    [button.heightAnchor constraintEqualToConstant:50].active = YES; [stack addArrangedSubview:button]; return button;
 }
 - (void)viewDidLoad {
     [super viewDidLoad]; self.title = @"إعدادات IPA"; self.view.backgroundColor = ZSTheme.backgroundColor;
@@ -6131,6 +6151,45 @@ static NSDictionary *IPAPendingMove;
     UIStackView *stack = [UIStackView new]; stack.axis = UILayoutConstraintAxisVertical; stack.spacing = 10;
     stack.translatesAutoresizingMaskIntoConstraints = NO; [scroll addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[[scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor], [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor], [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor], [scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor], [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:16], [stack.leadingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.leadingAnchor constant:16], [stack.trailingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.trailingAnchor constant:-16], [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-16]]];
+    {
+        UIView *summary = [UIView new];
+        summary.backgroundColor = [ZSTheme.accentColor colorWithAlphaComponent:0.12];
+        summary.layer.cornerRadius = 18; summary.layer.cornerCurve = kCACornerCurveContinuous;
+        summary.layer.borderWidth = 0.5;
+        summary.layer.borderColor = [ZSTheme.accentColor colorWithAlphaComponent:0.35].CGColor;
+        UILabel *summaryTitle = [UILabel new];
+        summaryTitle.text = IPAConfigString(config, @"displayName", self.projectPath.lastPathComponent);
+        summaryTitle.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+        summaryTitle.textColor = UIColor.labelColor; summaryTitle.numberOfLines = 1;
+        summaryTitle.textAlignment = NSTextAlignmentRight;
+        summaryTitle.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+        NSDictionary *typeNames = @{@"objc":@"Objective-C",@"objcxx":@"Objective-C++",@"c":@"C",@"cpp":@"C++",
+                                    @"javascript":@"JavaScript",@"swift":@"Swift",@"luau":@"Luau"};
+        NSString *type = IPAConfigString(config, @"projectType", @"objc");
+        UILabel *summaryDetail = [UILabel new];
+        summaryDetail.text = [NSString stringWithFormat:@"%@ · %@",
+            typeNames[type] ?: type, IPAConfigString(config, @"bundleID", @"")];
+        summaryDetail.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+        summaryDetail.textColor = UIColor.secondaryLabelColor; summaryDetail.numberOfLines = 1;
+        summaryDetail.textAlignment = NSTextAlignmentRight;
+        summaryDetail.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+        UIImageView *summaryIcon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"hammer.fill"]];
+        [ZSTheme styleIconView:summaryIcon color:ZSTheme.accentColor size:52];
+        UIStackView *summaryText = [[UIStackView alloc] initWithArrangedSubviews:@[summaryTitle, summaryDetail]];
+        summaryText.axis = UILayoutConstraintAxisVertical; summaryText.spacing = 3;
+        UIStackView *summaryRow = [[UIStackView alloc] initWithArrangedSubviews:@[summaryText, summaryIcon]];
+        summaryRow.axis = UILayoutConstraintAxisHorizontal; summaryRow.spacing = 12;
+        summaryRow.alignment = UIStackViewAlignmentCenter;
+        summaryRow.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+        summaryRow.translatesAutoresizingMaskIntoConstraints = NO;
+        [summary addSubview:summaryRow];
+        [NSLayoutConstraint activateConstraints:@[
+            [summaryRow.leadingAnchor constraintEqualToAnchor:summary.leadingAnchor constant:16],
+            [summaryRow.trailingAnchor constraintEqualToAnchor:summary.trailingAnchor constant:-16],
+            [summaryRow.topAnchor constraintEqualToAnchor:summary.topAnchor constant:14],
+            [summaryRow.bottomAnchor constraintEqualToAnchor:summary.bottomAnchor constant:-14]]];
+        [stack addArrangedSubview:summary];
+    }
     [self addSectionHeader:@"إعدادات المشروع" stack:stack]; _nameField = [self fieldWithTitle:@"اسم التطبيق" value:IPAConfigString(config, @"displayName", self.projectPath.lastPathComponent) stack:stack ltr:NO];
     _bundleField = [self fieldWithTitle:@"معرّف الحزمة (Bundle ID)" value:IPAConfigString(config, @"bundleID", @"com.example.myapp") stack:stack ltr:YES];
     _versionField = [self fieldWithTitle:@"الإصدار" value:IPAConfigString(config, @"version", @"1.0") stack:stack ltr:YES];
@@ -6157,11 +6216,10 @@ static NSDictionary *IPAPendingMove;
     [preCheckButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     _buildButton = [self buttonWithTitle:@"بناء IPA" action:@selector(buildIPA) stack:stack]; _buildButton.backgroundColor=ZSTheme.accentColor; _buildButton.layer.borderColor=ZSTheme.accentColor.CGColor; [_buildButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal]; [_buildButton setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateDisabled];
     if ([IPAConfigString(IPAReadConfig(self.projectPath), @"projectType", @"") isEqual:@"luau"]) {
-        // Same design/size as Build IPA, directly below it; green by
-        // default, follows the app accent color once one is picked.
+        // Same design/size as Build IPA, directly below it, in the
+        // fixed vivid-purple primary color.
         _previewButton = [self buttonWithTitle:@"معاينة" action:@selector(openLuauPreview) stack:stack];
-        BOOL hasAccent = [NSUserDefaults.standardUserDefaults objectForKey:@"ZSAccentColorRGBA"] != nil;
-        _previewButton.backgroundColor = hasAccent ? ZSTheme.accentColor : UIColor.systemGreenColor;
+        _previewButton.backgroundColor = ZSTheme.accentColor;
         _previewButton.layer.borderColor = _previewButton.backgroundColor.CGColor;
         [_previewButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
         [_previewButton setTitleColor:UIColor.secondaryLabelColor forState:UIControlStateDisabled];
@@ -6976,26 +7034,19 @@ if (![authSession start]) { strongSelf->_githubAuthSession=nil; [strongSelf fini
 }
 - (void)pushProjectAtPath:(NSString *)path {
     if (!path) return;
-    // Build 99: entering a project (new or existing) opens its files
-    // list first; settings/build are one tap away in its toolbar.
-    IPAFileListViewController *detail = [IPAFileListViewController new];
+    // Build 100: files-first is for dylib projects only. Entering an
+    // IPA project returns to exactly the pre-build-99 entry — the
+    // project page (settings / build / results) first, with project
+    // files one tap away inside it — polished, not reordered.
+    IPAProjectViewController *detail = [IPAProjectViewController new];
     detail.projectPath = path;
-    if (UIAccessibilityIsReduceMotionEnabled() || !self.navigationController) {
-        [self.navigationController pushViewController:detail animated:YES];
-        return;
-    }
-    // Gentle fade (with the incoming view easing from a slight scale)
-    // instead of the stock slide, matching the tab fade in Studio.
-    CATransition *fade = [CATransition animation];
-    fade.type = kCATransitionFade;
-    fade.duration = 0.28;
-    fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    [self.navigationController.view.layer addAnimation:fade forKey:@"IPAProjectOpenFade"];
-    detail.view.transform = CGAffineTransformMakeScale(0.98, 0.98);
-    [self.navigationController pushViewController:detail animated:NO];
-    [UIView animateWithDuration:0.28 delay:0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
-        detail.view.transform = CGAffineTransformIdentity;
-    } completion:nil];
+    detail.view.transform = CGAffineTransformIdentity;
+    detail.view.alpha = 1;
+    // Opaque UIKit slide only. The build-99 CATransition fade on the
+    // whole navigation layer cross-dissolved old and new screens into
+    // each other (overlapping/ghosting text); never reintroduce it.
+    [self.navigationController pushViewController:detail
+                                         animated:!UIAccessibilityIsReduceMotionEnabled()];
 }
 - (void)openLatestProject { [self pushProjectAtPath:_latestProjectPath]; }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
